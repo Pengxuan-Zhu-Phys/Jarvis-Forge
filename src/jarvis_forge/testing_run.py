@@ -455,6 +455,7 @@ def append_index(home, row):
 def _gate_checks(card, profile, ids):
     if profile not in testing.GATE_PROFILES:
         return
+    testing.check_feature_gate(card)
     for item_id in ids:
         group = card["groups"].get(item_id)
         if group is not None and group["skip_allow"] is None:
@@ -487,14 +488,13 @@ def load_rerun(home, run_id):
 
 
 def preflight(home, path, *, profile=None, groups=(), batch=None, acceptance_id=None,
-              environment_name=None, root=None, project=None, rerun_failed=None, full=False, strict=False):
-    if profile and groups:
-        raise ForgeError("--profile and --group are mutually exclusive.")
+              environment_name=None, root=None, project=None, rerun_failed=None, full=False, strict=False,
+              features=(), feature_set=None, promote_baseline=False):
     previous = None
     if rerun_failed is not None:
-        if profile or groups or batch or full or acceptance_id is not None:
+        if profile or groups or features or feature_set or batch or full or acceptance_id is not None or promote_baseline:
             raise ForgeError("--rerun-failed takes its selection and shard from the run; it does not combine with "
-                             "--profile, --group, --batch, --full or --acceptance-id.",
+                             "--profile, --group, --feature, --feature-set, --batch, --full, --acceptance-id or --promote-baseline.",
                              hint="A rerun never joins an acceptance. Run the profile again for acceptance evidence.")
         home.require_initialized()
         previous = load_rerun(home, rerun_failed)
@@ -525,10 +525,19 @@ def preflight(home, path, *, profile=None, groups=(), batch=None, acceptance_id=
         try:
             if previous is not None:
                 request = previous["request"]
-                selection = testing.select(card, request.get("profile"), () if request.get("profile")
-                                           else request.get("seeds") or request.get("groups") or ())
+                if request.get("features"):
+                    selection = testing.select(card, features=request["features"])
+                    selection["feature_set"] = request.get("feature_set")
+                else:
+                    selection = testing.select(card, request.get("profile"), () if request.get("profile")
+                                               else request.get("seeds") or request.get("groups") or ())
             else:
-                selection = testing.select(card, profile, groups)
+                selection = testing.select(card, profile, groups, features=features, feature_set=feature_set)
+            if promote_baseline:
+                if not card.get("feature_gate"):
+                    raise ForgeError("--promote-baseline requires feature_gate: true.")
+                if not selection.get("features") and selection.get("profile") not in testing.GATE_PROFILES:
+                    raise ForgeError("--promote-baseline applies to a feature selection or a gate profile.")
             testing.check_intersections(card, selection["ids"], selection["profile"])
             for item_id in selection["ids"]:
                 group = card["groups"].get(item_id)
@@ -545,7 +554,8 @@ def preflight(home, path, *, profile=None, groups=(), batch=None, acceptance_id=
             raise ForgeError(testing._context(entry, catalog) + str(exc), hint=exc.hint) from exc
         plans.append({"entry": entry, "card": card, "selection": selection, "environment_name": name,
                       "key": card_key(card, name), "previous": previous})
-    return {"target": target, "config": config, "index": index, "count": count, "plans": plans}
+    return {"target": target, "config": config, "index": index, "count": count, "plans": plans,
+            "promote_baseline": promote_baseline}
 
 
 # Execution
@@ -559,10 +569,12 @@ def _sigterm(signum, frame):
 
 
 def run(home, path, *, profile=None, groups=(), batch=None, acceptance_id=None, full=False,
-        environment_name=None, root=None, project=None, jobs=1, progress=None, rerun_failed=None, strict=False):
+        environment_name=None, root=None, project=None, jobs=1, progress=None, rerun_failed=None, strict=False,
+        features=(), feature_set=None, promote_baseline=False):
     prepared = preflight(home, path, profile=profile, groups=groups, batch=batch, acceptance_id=acceptance_id,
                          environment_name=environment_name, root=root, project=project,
-                         rerun_failed=rerun_failed, full=full, strict=strict)
+                         rerun_failed=rerun_failed, full=full, strict=strict, features=features,
+                         feature_set=feature_set, promote_baseline=promote_baseline)
     target, index, count = prepared["target"], prepared["index"], prepared["count"]
     generated = acceptance_id is None and rerun_failed is None
     if generated and target["kind"] == "catalog":
@@ -579,7 +591,8 @@ def run(home, path, *, profile=None, groups=(), batch=None, acceptance_id=None, 
                 locks.acquire(_step_lock(home, plan["key"], step),
                               message=f"Test step is busy: {step}")
         for plan in prepared["plans"]:
-            run_record = _CardRun(home, prepared, plan, acceptance_id, full, jobs, progress, locks, strict=strict)
+            run_record = _CardRun(home, prepared, plan, acceptance_id, full, jobs, progress, locks, strict=strict,
+                                  promote_baseline=prepared.get("promote_baseline", False))
             try:
                 run_record.execute()
             except _Interrupted:
@@ -606,8 +619,10 @@ def run(home, path, *, profile=None, groups=(), batch=None, acceptance_id=None, 
 
 
 class _CardRun:
-    def __init__(self, home, prepared, plan, acceptance_id, full, jobs, progress, locks, *, strict=False):
+    def __init__(self, home, prepared, plan, acceptance_id, full, jobs, progress, locks, *, strict=False,
+                 promote_baseline=False):
         self.home, self.plan, self.full, self.jobs, self.progress, self.locks = home, plan, full, jobs, progress, locks
+        self.promote_baseline = promote_baseline
         self.card, self.selection, self.key = plan["card"], plan["selection"], plan["key"]
         self.index, self.count = prepared["index"], prepared["count"]
         self.project = Path(self.card["project"])
@@ -622,7 +637,9 @@ class _CardRun:
         self.acceptance_id = None if self.previous else acceptance_id or self.run_id
         self.directory = home.root / "runs" / self.run_id
         self.config = prepared["config"]
+        # A null profile is not a gate. Feature runs keep that and still snapshot in _prepare.
         self.gate = self.selection["profile"] in testing.GATE_PROFILES and self.previous is None
+        self.promote_baseline = bool(promote_baseline) and self.previous is None
         self.strict = strict
         self.packages = {}
         self.cases = []
@@ -645,6 +662,7 @@ class _CardRun:
             "rerun_of": self.previous["run_id"] if self.previous else None,
             "host": {"host_id": self.config["host_id"], "platform": f"{platform.system().lower()}-{platform.machine()}"},
             "environment": None, "source": identity, "packages_digest": None, "started_at": now()}
+        self._note_features()
         write_json(directory / "request.json", self.request)
         (directory / "checker.yaml").write_text(card["text"])
         self.result = {**self.request, "path": str(directory), "status": "running", "steps": [], "warnings": []}
@@ -665,6 +683,40 @@ class _CardRun:
         if interrupted:
             raise _Interrupted
 
+    def _note_features(self):
+        features = list(self.selection.get("features") or [])
+        feature_set = self.selection.get("feature_set")
+        if (not features and self.card.get("feature_gate") and self.selection["profile"] in testing.GATE_PROFILES
+                and self.previous is None):
+            features = testing.required_feature_ids(self.card, self.selection["profile"])
+            feature_set = None
+        if not features:
+            return
+        self.request["features"] = features
+        self.request["feature_set"] = feature_set
+        self.request["feature_gate"] = bool(self.card.get("feature_gate"))
+        if self.previous is None:
+            self.request["promote_baseline"] = bool(self.promote_baseline)
+
+    def _owning_feature(self, item_id):
+        for feature in self.card.get("features") or []:
+            if item_id in feature["groups"] or item_id in feature["checks"]:
+                return feature
+        return None
+
+    def _group_evidence(self, group_id):
+        evidence = self.request.get("evidence")
+        feature = self._owning_feature(group_id)
+        if not isinstance(evidence, dict) or feature is None:
+            return None
+        return testing_evidence.feature_evidence(evidence, feature)
+
+    def _promote_group(self, group_id):
+        if not self.request.get("promote_baseline"):
+            return False
+        feature = self._owning_feature(group_id)
+        return feature is not None and feature["id"] in self.request.get("features", [])
+
     def _prepare(self):
         from .test_metadata import project_metadata
         if project_metadata(self.project)["digest"] != self.test_metadata["digest"]:
@@ -679,7 +731,8 @@ class _CardRun:
         self.request["environment"] = {key: value for key, value in origin.items() if key != "files"}
         packages = self._packages(self._step_environment(None, None, None), self.project)
         self.request["packages_digest"] = packages
-        if self.gate:
+        # Feature runs are not gates, but summarize needs this snapshot to slice.
+        if self.gate or (self.request.get("features") and self.previous is None):
             subject, evidence, problems = self._evidence((environment, observed, origin), self.request["source"])
             self.request.update(source=subject, evidence=evidence, evidence_problems=problems)
         write_json(self.directory / "request.json", self.request)
@@ -690,7 +743,7 @@ class _CardRun:
         self.context = {"project": self.project, "card_dir": Path(card["path"]).parent, "environment": environment,
                         "environment_origin": origin, "observed": observed, "env_script": script,
                         "environment_name": name, "jobs": self.jobs, "run_dir": self.directory,
-                        "acceptance": self.request.get("evidence")}
+                        "acceptance": self.request.get("evidence") if self.gate else None}
         from .test_reports import prepare_run
         prepare_run(self)
         write_json(self.directory / "request.json", self.request)
@@ -816,6 +869,10 @@ class _CardRun:
         cached = None if partial else read_state(self.home, self.key)["checks"].get(check["id"])
         if cached and (cached.get("test_metadata_digest") != self.test_metadata["digest"] or not (self.home.run_path(cached.get("run_id", "missing")) / "steps" / step_dir.name / "test-report-v1/inventory.json").exists()):
             cached = None
+        if self.request.get("features") and cached is not None:
+            source_key = (self.request.get("source") or {}).get("source_key")
+            if not source_key or cached.get("source_key") != source_key:
+                cached = None
         context = {**self.context, "packages": self._packages, "step_environment": self._step_environment}
         exclusive = check.get("exclusive", [])
         with self._resources(exclusive):
@@ -824,7 +881,10 @@ class _CardRun:
                 run_id=self.run_id, progress=self.progress, event=self.event,
                 executors={"package": testing_package.executor()})
         record["kind"] = testing.check_kind(check)
-        if slot is not None: slot["test_metadata_digest"] = self.test_metadata["digest"]
+        if slot is not None:
+            slot["test_metadata_digest"] = self.test_metadata["digest"]
+            if self.request.get("features"):
+                slot["source_key"] = (self.request.get("source") or {}).get("source_key")
 
         def change(state):
             if slot is not None:
@@ -978,11 +1038,13 @@ class _CardRun:
                 for file in evidence_files(step_dir / "test-report-v1"):
                     evidence[str(file)] = digest(file)
                 new_slot = {"fingerprint": fingerprint, "packages_digest": packages,
-                            "acceptance": self.request.get("evidence"),
+                            "acceptance": self.request.get("evidence") if self.gate else None,
                             "source_key": None if record["tree_modified"] else source_key,
                             "run_id": self.run_id, "step_id": step, "junit": str(step_dir / "junit.xml"),
                             "rootdir": str(rootdir), "evidence": evidence, "counts": counts,
                             "dependency_token": token}
+                if self.request.get("features"):
+                    new_slot["group_evidence"] = self._group_evidence(group["id"])
         elif status == "passed":
             token = builds.fingerprint({"signature": fingerprint, "execution": self.run_id})
 
@@ -1002,8 +1064,16 @@ class _CardRun:
     def _reusable(self, group, slot, fingerprint, source_key, gate, step):
         if self.full or not group["cache"] or not slot or slot.get("fingerprint") != fingerprint:
             return None
-        if gate and (not slot.get("source_key") or slot["source_key"] != source_key
-                     or slot.get("acceptance") != self.request.get("evidence")):
+        if self._promote_group(group["id"]):
+            return None
+        if self.request.get("features"):
+            # Same source and the feature slice, not the whole selection. No-feature cards stay below.
+            if not source_key or slot.get("source_key") != source_key or slot.get("group_evidence") != self._group_evidence(group["id"]):
+                return None
+            if self.card.get("feature_gate") and not _slot_matches_baseline(self.home, self.card, group["id"], slot, self.plan["environment_name"]):
+                return None
+        elif gate and (not slot.get("source_key") or slot["source_key"] != source_key
+                       or slot.get("acceptance") != self.request.get("evidence")):
             return None
         for filename, sha in slot.get("evidence", {}).items():
             if not Path(filename).is_file() or digest(Path(filename)) != sha:
@@ -1057,7 +1127,8 @@ class _CardRun:
             "source_key": (start or {}).get("source_key"), "packages_digest": self.request["packages_digest"],
             "environment": self.request["environment"], "host": self.request["host"],
             "reused": [s["id"] for s in steps if s["status"] == "reused"],
-            "executed": [s["id"] for s in steps if s["status"] in {"passed", "failed"}]})
+            "executed": [s["id"] for s in steps if s["status"] in {"passed", "failed"}],
+            **({"features": self.request["features"]} if self.request.get("features") else {})})
 
 
 # Reports
@@ -1119,6 +1190,638 @@ def report_markdown(report):
 
 # Records, summaries and status
 
+_KIND_BY_SUFFIX = {
+    ".png": "figure", ".jpg": "figure", ".jpeg": "figure", ".svg": "figure", ".webp": "figure", ".gif": "figure",
+    ".pdf": "pdf", ".json": "json", ".csv": "table", ".html": "html", ".txt": "text",
+}
+
+
+def acceptance_batch(count, indexes):
+    """Observed shards for one feature. The shape stays {count, indexes} when shards are missing."""
+    return {"count": int(count), "indexes": sorted({int(index) for index in indexes})}
+
+
+def output_kind(entry):
+    """Kind of one registered entry. css and js match nothing, so they never satisfy an output alone."""
+    return _KIND_BY_SUFFIX.get(PurePosixPath(str(entry)).suffix.lower())
+
+
+def assign_output(expected_id, entry, outputs):
+    """Return the declared output id for one file, or None when the evidence is unscoped."""
+    kind = output_kind(entry)
+    if kind is None:
+        return None
+    declared = [item for item in outputs if item.get("kind") == kind]
+    if expected_id:
+        return expected_id if any(item.get("id") == expected_id for item in declared) else None
+    if len(declared) == 1:
+        return declared[0]["id"]
+    return None
+
+
+def reports_accepted(entries):
+    # all([]) is True. An empty entry list must not make a report accepted.
+    return bool(entries) and all(entry.get("accepted") for entry in entries)
+
+
+def baseline_reasons(observed, baseline):
+    reasons = []
+    recorded = baseline or {}
+    for output_id in sorted(set(observed) | set(recorded)):
+        if output_id not in observed:
+            reasons.append(f"missing baseline output {output_id}")
+        elif output_id not in recorded:
+            reasons.append(f"extra baseline output {output_id}")
+        elif observed[output_id] != recorded[output_id]:
+            reasons.append(f"output baseline mismatch {output_id}")
+    return reasons
+
+
+def _merge_sha(maps):
+    merged, conflict = {}, False
+    for item in maps:
+        for path, sha in (item or {}).items():
+            if path in merged and merged[path] != sha:
+                conflict = True
+            merged[path] = sha
+    return merged, conflict
+
+
+def _artifact_entry(plugin_href, artifact_id):
+    prefix = f"artifacts/{artifact_id}/"
+    text = str(plugin_href or "")
+    if text.startswith(prefix):
+        return text[len(prefix):]
+    return PurePosixPath(text).name
+
+
+def _read_reports(home):
+    reports = []
+    directory = home.root / "checker" / "reports"
+    if not directory.is_dir():
+        return reports
+    for file in directory.glob("*.json"):
+        try:
+            reports.append(read_json(file))
+        except ForgeError:
+            continue
+    return reports
+
+
+def _report_env_name(report, suite_id):
+    for entry in report.get("entries") or []:
+        if entry.get("suite_id") == suite_id:
+            return (entry.get("environment") or {}).get("name"), True
+    return None, False
+
+
+def _latest_sections(reports, suite_id, feature_ids, environment_name):
+    rows = []
+    for report in reports:
+        if report.get("schema_version") != 2 or report.get("kind") != "feature-acceptance":
+            continue
+        env_name, found = _report_env_name(report, suite_id)
+        if not found or env_name != environment_name:
+            continue
+        for section in report.get("features") or []:
+            if section.get("id") in feature_ids:
+                rows.append((report.get("created_at") or "", report.get("acceptance_id") or "", section))
+    rows.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    latest, seen = {}, None
+    for created, acceptance, section in rows:
+        if seen is None:
+            seen = acceptance
+        latest.setdefault(section["id"], section)
+    return latest, seen
+
+
+def current_baseline(reports, suite_id, feature_id, environment_name, *, exclude=None):
+    """Last promoted output map. The lookup may use an older source_key and does not carry its pass."""
+    best, best_key = None, None
+    for report in reports:
+        if exclude and report.get("acceptance_id") == exclude:
+            continue
+        if report.get("schema_version") != 2 or report.get("kind") != "feature-acceptance":
+            continue
+        env_name, found = _report_env_name(report, suite_id)
+        if not found or env_name != environment_name:
+            continue
+        for section in report.get("features") or []:
+            if section.get("id") != feature_id or not (section.get("baseline") or {}).get("promoted"):
+                continue
+            key = (report.get("created_at") or "", report.get("acceptance_id") or "")
+            if best_key is None or key > best_key:
+                best_key = key
+                best = (section.get("baseline") or {}).get("current") or {}
+    return best
+
+
+def _registered_map(section):
+    observed = {}
+    for output in (section or {}).get("outputs") or []:
+        if output.get("status") != "registered":
+            continue
+        merged, _ = _merge_sha(artifact.get("sha256") for artifact in output.get("artifacts") or [])
+        if merged:
+            observed[output["id"]] = merged
+    return observed
+
+
+def _feature_counted(section, fresh, baseline, source_key):
+    if not section or not section.get("accepted") or not source_key:
+        return False
+    evidence = section.get("evidence")
+    if not isinstance(evidence, dict) or evidence.get("subject") != source_key or evidence != fresh:
+        return False
+    # Cards that are not comparing baselines omit the object. A promoted map still has to match.
+    if "baseline" not in section and baseline is None:
+        return True
+    recorded = baseline if baseline is not None else {}
+    return _registered_map(section) == recorded
+
+
+def _command_argv(home, run_id, step_id, reused_from=None):
+    for candidate in (run_id, reused_from):
+        if not candidate:
+            continue
+        path = named_path(home.run_path(candidate) / "steps", step_id) / "command-1.json"
+        if path.is_file():
+            argv = read_json(path).get("argv")
+            if isinstance(argv, list):
+                return argv
+    return None
+
+
+def _case_records(home, run_id, step_id):
+    from .test_reports import directory
+    root = directory(home, run_id, step_id)
+    inventory_path = root / "inventory.json"
+    if not inventory_path.is_file():
+        return [], []
+    try:
+        inventory = read_json(inventory_path)
+    except ForgeError:
+        return [], []
+    cases, artifacts = [], []
+    for item in inventory.get("items") or []:
+        storage_key = item.get("storage_key")
+        if not storage_key:
+            continue
+        result_path = root / "cases" / storage_key / "result.json"
+        try:
+            result = read_json(result_path) if result_path.is_file() else item
+        except ForgeError:
+            result = item
+        cases.append({"instance_id": result.get("instance_id"), "native_id": result.get("native_id"),
+                      "run_id": run_id, "step_id": step_id, "outcome": result.get("outcome"),
+                      "result_href": f"steps/{step_id}/test-report-v1/cases/{storage_key}/result.json"})
+        for artifact in result.get("artifacts") or []:
+            plugin_href = artifact.get("relative_href") or ""
+            entry = _artifact_entry(plugin_href, artifact.get("id"))
+            artifacts.append({
+                "case_instance_id": result.get("instance_id"), "artifact_id": artifact.get("id"),
+                "name": artifact.get("name"), "sha256": artifact.get("sha256") or {},
+                "storage_key": storage_key, "plugin_href": plugin_href,
+                "relative_href": f"steps/{step_id}/test-report-v1/cases/{storage_key}/artifacts/{artifact.get('id')}/{entry}",
+                "run_id": run_id, "step_id": step_id, "expected_id": artifact.get("expected_id"), "entry": entry})
+    return cases, artifacts
+
+
+def _declared_inputs(card, feature):
+    patterns = []
+    if feature.get("inputs") is None:
+        for group_id in feature["groups"]:
+            for pattern in card["groups"][group_id]["inputs"]:
+                if pattern not in patterns:
+                    patterns.append(pattern)
+        for check_id in feature["checks"]:
+            for pattern in card["checks"][check_id].get("inputs") or []:
+                if pattern not in patterns:
+                    patterns.append(pattern)
+    else:
+        patterns = list(feature["inputs"])
+    try:
+        manifest = checker.input_manifest(Path(card["project"]), patterns)
+    except (ForgeError, OSError):
+        manifest = {pattern: [] for pattern in patterns}
+    inputs, seen = [], set()
+    for pattern in patterns:
+        for path, sha in manifest.get(pattern, []):
+            if path in seen:
+                continue
+            seen.add(path)
+            inputs.append({"path": Path(path).as_posix(), "sha256": sha, "glob": pattern})
+    return patterns, inputs
+
+
+def _item_steps(runs, item_id, *, group=False):
+    found = []
+    for request, result in runs:
+        if not result:
+            continue
+        for step in result.get("steps") or []:
+            if group and step.get("group_id") == item_id:
+                found.append((request, step))
+            elif not group and step.get("id") == item_id and step.get("kind") != "pytest":
+                found.append((request, step))
+    found.sort(key=lambda pair: ((pair[1].get("batch") or {}).get("index") or 0, pair[1].get("id") or ""))
+    return found
+
+
+def _origin_acceptance(home, run_id):
+    path = home.run_path(run_id) / "request.json"
+    if not path.is_file():
+        return None
+    try:
+        return read_json(path).get("acceptance_id")
+    except ForgeError:
+        return None
+
+
+def _output_assignment(artifacts, outputs):
+    grouped = {output["id"]: [] for output in outputs}
+    unscoped = False
+    for artifact in artifacts:
+        output_id = assign_output(artifact.get("expected_id"), artifact.get("entry"), outputs)
+        if output_id is None:
+            unscoped = True
+            continue
+        grouped[output_id].append(artifact)
+    observed, conflicts = {}, []
+    rendered = []
+    for output in outputs:
+        items = grouped[output["id"]]
+        merged, conflict = _merge_sha(item.get("sha256") for item in items)
+        if conflict:
+            conflicts.append(output["id"])
+        if merged:
+            observed[output["id"]] = merged
+        public = [{key: value for key, value in item.items() if key not in {"expected_id", "entry"}} for item in items]
+        rendered.append({"id": output["id"], "kind": output["kind"], "required": output["required"],
+                         "status": "registered" if public else "missing", "artifacts": public})
+    return rendered, observed, unscoped, conflicts
+
+
+def _maps_subset(observed, baseline):
+    for output_id, paths in observed.items():
+        recorded = (baseline or {}).get(output_id)
+        if recorded is None:
+            return False
+        for path, sha in paths.items():
+            if recorded.get(path) != sha:
+                return False
+    return True
+
+
+def _output_map_from_step(home, run_id, step_id, feature):
+    _, artifacts = _case_records(home, run_id, step_id)
+    _, observed, unscoped, conflicts = _output_assignment(artifacts, feature.get("outputs") or [])
+    if unscoped or conflicts:
+        return None
+    return observed
+
+
+def _slot_matches_baseline(home, card, group_id, slot, environment_name):
+    """Registered bytes for this group still equal the current feature baseline. No baseline yet passes."""
+    feature = next((item for item in card.get("features") or [] if group_id in item["groups"]), None)
+    if feature is None or not card.get("feature_gate") or not slot or not slot.get("run_id"):
+        return True
+    name = environment_name or card["environment"].get("name")
+    baseline = current_baseline(_read_reports(home), card["id"], feature["id"], name)
+    if baseline is None:
+        return True
+    observed = _output_map_from_step(home, slot["run_id"], slot.get("step_id"), feature)
+    if observed is None or not _maps_subset(observed, baseline):
+        return False
+    if feature["groups"] == [group_id] and not feature["checks"]:
+        return observed == baseline
+    return True
+
+
+def _feature_input_globs(card, feature):
+    return _declared_inputs(card, feature)
+
+
+def _section_for_feature(home, card, feature, runs, entry, environment_name, *, exclude):
+    requests = [request for request, _ in runs]
+    first = requests[0]
+    source = first.get("source")
+    dirty = bool(source and source.get("dirty"))
+    source_changed = any(bool(result and result.get("source_changed")) for _, result in runs)
+    incomplete = any(result is None or result.get("status") == "running" or not result.get("finished_at")
+                     for _, result in runs)
+    evidence_problems = list(dict.fromkeys(problem for request in requests
+                                           for problem in request.get("evidence_problems") or []))
+    if any(problem == "The project has uncommitted changes." for problem in evidence_problems):
+        dirty = True
+    other_problems = [problem for problem in evidence_problems if problem != "The project has uncommitted changes."]
+    snapshot = next((request.get("evidence") for request in requests if isinstance(request.get("evidence"), dict)), None)
+    evidence = testing_evidence.feature_evidence(snapshot, feature) if snapshot else None
+    own_groups = [_item_steps(runs, group_id, group=True) for group_id in feature["groups"]]
+    own_checks = [_item_steps(runs, check_id, group=False) for check_id in feature["checks"]]
+    own_steps = [pair for bucket in (*own_groups, *own_checks) for pair in bucket]
+    reasons = []
+    for group_id, steps in zip(feature["groups"], own_groups):
+        if not steps:
+            reasons.append(f"{group_id} has no result")
+        for reason in entry.get("reasons") or []:
+            if reason.startswith(f"group {group_id} misses shard") and reason not in reasons:
+                reasons.append(reason)
+        for _, step in steps:
+            if step.get("status") == "failed":
+                text = step.get("reason") or f"failed: {step['id']}"
+                if text not in reasons:
+                    reasons.append(text)
+    for check_id, steps in zip(feature["checks"], own_checks):
+        if not steps:
+            reasons.append(f"{check_id} has no result")
+        for _, step in steps:
+            if step.get("status") not in PASSING:
+                text = f"{check_id}: {step.get('reason') or step.get('error') or 'check did not pass'}"
+                if text not in reasons:
+                    reasons.append(text)
+    owned = set(feature["groups"]) | set(feature["checks"])
+    prerequisites = []
+    prereq_blocked = False
+    for item_id in feature.get("closure") or []:
+        if item_id in owned:
+            continue
+        steps = _item_steps(runs, item_id, group=item_id in card["groups"])
+        if not steps:
+            prerequisites.append({"id": item_id, "status": "missing", "run_id": None, "reused_run": None})
+            prereq_blocked = True
+            continue
+        request, step = steps[-1]
+        prerequisites.append({"id": item_id, "status": step.get("status"), "run_id": request["run_id"],
+                              "reused_run": step.get("reused_from")})
+        if step.get("status") not in PASSING:
+            prereq_blocked = True
+    # A blocked group whose only problem is a prerequisite is not a proof failure of this feature.
+    own_blocked = any(step.get("status") == "blocked" and step.get("reason") != "A prerequisite did not pass."
+                      for _, step in own_steps)
+    own_failed = any(step.get("status") not in PASSING and step.get("status") != "blocked" for _, step in own_steps)
+    proof_failed = incomplete or own_failed or any(
+        reason.endswith("has no result") or reason.startswith("group ")
+        or any(reason.startswith(f"{check_id}:") for check_id in feature["checks"]) for reason in reasons)
+    cases, artifacts = [], []
+    for request, step in own_steps:
+        step_cases, step_artifacts = _case_records(home, request["run_id"], step["id"])
+        cases.extend(step_cases)
+        artifacts.extend(step_artifacts)
+    rendered, observed, unscoped, conflicts = _output_assignment(artifacts, feature.get("outputs") or [])
+    if unscoped and "unscoped evidence" not in reasons:
+        reasons.append("unscoped evidence")
+    for output in feature.get("outputs") or []:
+        if output["required"] and output["id"] not in observed:
+            text = f"missing required output {output['id']}"
+            if text not in reasons:
+                reasons.append(text)
+    for output_id in conflicts:
+        text = f"output baseline mismatch {output_id}"
+        if text not in reasons:
+            reasons.append(text)
+    reused_whole = bool(own_steps) and all(step.get("status") == "reused" for _, step in own_steps)
+    origins, origin_acceptance = [], None
+    for _, step in own_steps:
+        origin = step.get("reused_from")
+        if origin and origin not in origins:
+            origins.append(origin)
+            if origin_acceptance is None:
+                origin_acceptance = _origin_acceptance(home, origin)
+    status = "passed"
+    if proof_failed or own_failed or incomplete:
+        status = "failed"
+        if dirty and "uncommitted changes" not in reasons:
+            reasons.append("uncommitted changes")
+    elif own_blocked or prereq_blocked:
+        status = "blocked"
+        for item in prerequisites:
+            if item["status"] not in PASSING:
+                text = f"prerequisite {item['id']} did not pass"
+                if text not in reasons:
+                    reasons.append(text)
+        if dirty and "uncommitted changes" not in reasons:
+            reasons.append("uncommitted changes")
+    elif dirty:
+        status = "blocked"
+        reasons.append("uncommitted changes")
+    elif source_changed:
+        status = "failed"
+        reasons.append("source changed during the run")
+    elif unscoped or conflicts or any(output["required"] and output["id"] not in observed
+                                     for output in feature.get("outputs") or []):
+        status = "failed"
+    elif other_problems or evidence is None:
+        status = "failed"
+        for problem in other_problems:
+            if problem not in reasons:
+                reasons.append(problem)
+        if evidence is None and "evidence missing" not in reasons:
+            reasons.append("evidence missing")
+    elif reused_whole:
+        status = "reused"
+    promote = any(request.get("promote_baseline") for request in requests) and status == "passed"
+    previous_baseline = None
+    baseline = None
+    if card.get("feature_gate"):
+        previous_baseline = current_baseline(_read_reports(home), card["id"], feature["id"], environment_name,
+                                             exclude=exclude)
+        if status == "reused" and previous_baseline is not None:
+            baseline = {"promoted": False, "previous": previous_baseline, "current": previous_baseline}
+        elif status == "passed" and evidence is not None and not other_problems and (previous_baseline is None or promote
+                                                                                     or observed == previous_baseline):
+            promoted = previous_baseline is None or promote
+            baseline = {"promoted": promoted, "previous": previous_baseline, "current": observed}
+        elif status == "passed" and previous_baseline is not None and observed != previous_baseline:
+            status = "failed"
+            for text in baseline_reasons(observed, previous_baseline):
+                if text not in reasons:
+                    reasons.append(text)
+            baseline = {"promoted": False, "previous": previous_baseline, "current": observed}
+        else:
+            baseline = {"promoted": False, "previous": previous_baseline, "current": observed}
+    accepted = status in PASSING and evidence is not None and not other_problems and not source_changed and not dirty
+    if card.get("feature_gate") and (baseline or {}).get("promoted") is False and status == "passed" and previous_baseline is not None and observed != previous_baseline:
+        accepted = False
+    counts = Counter()
+    for group_id in feature["groups"]:
+        row = (entry.get("groups") or {}).get(group_id) or {}
+        for key, value in (row.get("counts") or {}).items():
+            if isinstance(value, int) and not isinstance(value, bool):
+                counts[key] += value
+    indexes = [request["batch"]["index"] for request in requests if feature["id"] in (request.get("features") or [])]
+    count = requests[0]["batch"]["count"] if requests and requests[0].get("batch") else 1
+    if not feature["groups"]:
+        indexes = indexes or [1]
+        count = count or 1
+    run_ids = []
+    for request in requests:
+        if request["run_id"] not in run_ids:
+            run_ids.append(request["run_id"])
+    for origin in origins:
+        if origin not in run_ids:
+            run_ids.append(origin)
+    commands = []
+    for item_id in feature.get("closure") or []:
+        steps = _item_steps(runs, item_id, group=item_id in card["groups"])
+        for request, step in steps:
+            if step.get("reason") == "empty batch":
+                continue
+            argv = _command_argv(home, request["run_id"], step["id"], step.get("reused_from"))
+            if argv is not None:
+                commands.append({"step_id": step["id"], "argv": argv})
+    interpreter = {"path": None, "version": None}
+    for _, step in own_steps:
+        if step.get("python"):
+            interpreter = {"path": step["python"].get("path"), "version": step["python"].get("version")}
+            break
+    input_globs, inputs = _feature_input_globs(card, feature)
+    group_packages = ((evidence or {}).get("packages") or {}).get("groups") or {}
+    section = {
+        "id": feature["id"], "title": feature["title"], "status": status, "accepted": accepted,
+        "reasons": reasons, "gates": list(feature.get("gates") or []),
+        "run": {
+            "card": first.get("card"), "profile": first.get("profile"), "feature_set": first.get("feature_set"),
+            "acceptance_id": first.get("acceptance_id"), "run_ids": run_ids,
+            "groups": list(feature["groups"]), "checks": list(feature["checks"]), "prerequisites": prerequisites,
+            "environment": first.get("environment"), "interpreter": interpreter,
+            "packages_digest": first.get("packages_digest"), "source": source,
+            "batch": acceptance_batch(count, indexes or [1]), "commands": commands},
+        "inputs": inputs, "input_globs": input_globs, "outputs": rendered, "cases": cases,
+        "counts": dict(counts)}
+    if evidence is not None:
+        section["evidence"] = evidence
+    if baseline is not None:
+        section["baseline"] = baseline
+    if group_packages:
+        section["run"]["group_packages"] = group_packages
+    if reused_whole and status == "reused":
+        section["reused_from"] = {"acceptance_id": origin_acceptance, "run_ids": origins}
+    return section
+
+
+def _progress_counts(home, card, profile, environment_name, extra):
+    required = testing.required_feature_ids(card, profile)
+    if not required:
+        return 0, 0
+    selection = testing.select(card, profile)
+    identity, current, _ = testing_evidence.snapshot(home, card, selection, environment_name)
+    source_key = None if not identity or identity.get("dirty") else identity.get("source_key")
+    reports = _read_reports(home)
+    if extra is not None:
+        reports = [item for item in reports if item.get("acceptance_id") != extra.get("acceptance_id")]
+        reports.append(extra)
+    name = environment_name if environment_name is not None else card["environment"].get("name")
+    latest, _ = _latest_sections(reports, card["id"], set(required), name)
+    counted = 0
+    by_id = {feature["id"]: feature for feature in card.get("features") or []}
+    for feature_id in required:
+        fresh = testing_evidence.feature_evidence(current, by_id[feature_id])
+        baseline = current_baseline(reports, card["id"], feature_id, name)
+        if _feature_counted(latest.get(feature_id), fresh, baseline, source_key):
+            counted += 1
+    return counted, len(required)
+
+
+def _summarize_features(home, acceptance_id, entries):
+    summary, sections, per_entry = [], [], {}
+    loaded = {}
+    for name, runs in sorted(entries.items()):
+        entry = _entry(name, runs)
+        summary.append(entry)
+        card = testing.load_card(runs[0][0]["card"])
+        loaded[name] = card
+        wanted = []
+        for request, _ in runs:
+            for feature_id in request.get("features") or []:
+                if feature_id not in wanted:
+                    wanted.append(feature_id)
+        env_name = (entry.get("environment") or {}).get("name")
+        built = []
+        by_id = {feature["id"]: feature for feature in card.get("features") or []}
+        for feature_id in wanted:
+            feature = by_id.get(feature_id)
+            if feature is None:
+                built.append({"id": feature_id, "title": feature_id, "status": "failed", "accepted": False,
+                              "reasons": [f"unknown feature {feature_id}"], "gates": [], "outputs": [], "cases": [],
+                              "inputs": [], "input_globs": [], "counts": {},
+                              "run": {"card": runs[0][0].get("card"), "profile": runs[0][0].get("profile"),
+                                      "acceptance_id": acceptance_id, "run_ids": [], "groups": [], "checks": [],
+                                      "prerequisites": [], "batch": acceptance_batch(1, [1]), "commands": []}})
+                continue
+            built.append(_section_for_feature(home, card, feature, runs, entry, env_name, exclude=acceptance_id))
+        for section in built:
+            for reason in section["reasons"]:
+                if reason not in entry["reasons"]:
+                    entry["reasons"].append(reason)
+            if section["status"] == "failed":
+                entry["status"] = "failed"
+            elif section["status"] == "blocked" and entry["status"] == "passed":
+                entry["status"] = "blocked"
+        per_entry[name] = built
+        sections.extend(built)
+    omitted, seen = [], set()
+    for name, _ in sorted(entries.items()):
+        card = loaded[name]
+        present = {section["id"] for section in per_entry[name]}
+        for feature in card.get("features") or []:
+            if feature["id"] in present or feature["id"] in seen:
+                continue
+            seen.add(feature["id"])
+            omitted.append({"id": feature["id"], "reason": "not in this batch"})
+    statuses = [entry["status"] for entry in summary] + [section["status"] for section in sections]
+    if any(item == "failed" for item in statuses):
+        report_status = "failed"
+    elif any(item == "blocked" for item in statuses):
+        report_status = "blocked"
+    elif sections and all(section["status"] in PASSING for section in sections) and all(
+            entry["status"] == "passed" for entry in summary):
+        report_status = "passed"
+    else:
+        report_status = "failed"
+    profiles = {entry.get("profile") for entry in summary}
+    project_profile = "release" if profiles == {"release"} else "acceptance"
+    gate = bool(summary) and all(entry.get("profile") in testing.GATE_PROFILES for entry in summary)
+    feature_gate = all(card.get("feature_gate") for card in loaded.values()) if loaded else False
+    accepted = False
+    if gate and feature_gate and all(entry.get("accepted") for entry in summary):
+        accepted = True
+        for name, card in loaded.items():
+            profile = next(item["profile"] for item in summary if item["entry"] == name)
+            required = testing.required_feature_ids(card, profile)
+            by_id = {section["id"]: section for section in per_entry[name]}
+            if not required or any(not by_id.get(feature_id, {}).get("accepted") for feature_id in required):
+                accepted = False
+                break
+    if not feature_gate:
+        accepted = False
+    source_key = None
+    if len(loaded) == 1:
+        card = next(iter(loaded.values()))
+        identity = Source(card["project"]).identity()
+        if identity and not identity.get("dirty"):
+            source_key = identity.get("source_key")
+    report = {"schema_version": 2, "kind": "feature-acceptance", "acceptance_id": acceptance_id,
+              "created_at": now(), "forge_version": __version__, "status": report_status, "accepted": accepted,
+              "project": {"accepted": accepted, "profile": project_profile, "progress": {"accepted": 0, "required": 0},
+                          "source_key": source_key, "feature_gate": feature_gate},
+              "features": sections, "omitted": omitted, "entries": summary}
+    counted, required_count = 0, 0
+    for name, card in loaded.items():
+        profile = next(item["profile"] for item in summary if item["entry"] == name)
+        progress_profile = profile if profile in testing.GATE_PROFILES else project_profile
+        env_name = next(item.get("environment") or {} for item in summary if item["entry"] == name).get("name")
+        part_n, part_m = _progress_counts(home, card, progress_profile, env_name, report)
+        counted += part_n
+        required_count += part_m
+    report["project"]["progress"] = {"accepted": counted, "required": required_count}
+    directory = home.root / "checker" / "reports"
+    write_json(directory / f"{acceptance_id}.json", report)
+    (directory / f"{acceptance_id}.md").write_text(summary_markdown(report))
+    report["path"] = str(directory / f"{acceptance_id}.json")
+    return report
+
+
 def test_runs(home):
     """Yield (request, result) for every jforge test run, newest first."""
     base = home.root / "runs"
@@ -1157,13 +1860,15 @@ def summarize(home, acceptance_id, *, rebuild=False, missing_ok=False):
             return None
         raise ForgeError(f"No test runs recorded for acceptance {acceptance_id}.",
                          hint="Pass the --acceptance-id that the runs used.")
+    if any(request.get("features") for runs in entries.values() for request, _ in runs):
+        return _summarize_features(home, acceptance_id, entries)
     summary = []
     for name, runs in sorted(entries.items()):
         summary.append(_entry(name, runs))
     status = "passed" if all(entry["status"] == "passed" for entry in summary) else "failed"
     report = {"schema_version": 1, "acceptance_id": acceptance_id, "created_at": now(),
               "forge_version": __version__, "status": status,
-              "accepted": all(entry["accepted"] for entry in summary), "entries": summary}
+              "accepted": reports_accepted(summary), "entries": summary}
     directory = home.root / "checker" / "reports"
     write_json(directory / f"{acceptance_id}.json", report)
     (directory / f"{acceptance_id}.md").write_text(summary_markdown(report))
@@ -1295,10 +2000,37 @@ def _entry(name, runs):
             "step_seconds": round(step_seconds, 3), "wall_seconds": wall}
 
 
-def summary_markdown(report):
+def _feature_markdown_prelude(report):
+    project = report.get("project") or {}
+    progress = project.get("progress") or {}
+    feature_set = next((section.get("run", {}).get("feature_set") for section in report.get("features") or []
+                        if section.get("run")), None)
+    suite = report["entries"][0]["suite_id"] if report.get("entries") else "-"
+    source = project.get("source_key") or "unknown"
     lines = [f"# Acceptance {report['acceptance_id']}", "",
-             f"- Status: {report['status']}", f"- Accepted: {'yes' if report['accepted'] else 'no'}",
-             f"- Created: {report['created_at']} by Jarvis-Forge {report['forge_version']}", ""]
+             f"suite: {suite}   feature_set: {feature_set or '-'}   acceptance_id: {report['acceptance_id']}",
+             f"project: {'accepted' if project.get('accepted') else 'not accepted'}   "
+             f"features: {progress.get('accepted', 0)}/{progress.get('required', 0)}   source: {source}",
+             "feature   status   accepted   outputs   reused"]
+    for section in report.get("features") or []:
+        outputs = []
+        for output in section.get("outputs") or []:
+            outputs.append(f"{output['kind']} missing" if output.get("status") == "missing" else output["kind"])
+        reused = "yes" if section.get("reused_from") else "no"
+        lines.append(f"{section['id']}   {section['status']}   {'yes' if section.get('accepted') else 'no'}   "
+                     f"{', '.join(outputs) or '-'}   {reused}")
+    lines += ["", f"- Status: {report['status']}", f"- Accepted: {'yes' if report['accepted'] else 'no'}",
+              f"- Created: {report['created_at']} by Jarvis-Forge {report['forge_version']}", ""]
+    return lines
+
+
+def summary_markdown(report):
+    if report.get("schema_version") == 2 and report.get("kind") == "feature-acceptance":
+        lines = _feature_markdown_prelude(report)
+    else:
+        lines = [f"# Acceptance {report['acceptance_id']}", "",
+                 f"- Status: {report['status']}", f"- Accepted: {'yes' if report['accepted'] else 'no'}",
+                 f"- Created: {report['created_at']} by Jarvis-Forge {report['forge_version']}", ""]
     for entry in report["entries"]:
         source = entry.get("source") or {}
         lines += [f"## {entry['entry']}", "",
@@ -1343,7 +2075,8 @@ def rebuild_index(home):
                      "packages_digest": request.get("packages_digest"), "environment": request.get("environment"),
                      "host": request.get("host"),
                      "reused": [s["id"] for s in steps if s.get("status") == "reused"],
-                     "executed": [s["id"] for s in steps if s.get("status") in {"passed", "failed"}]})
+                     "executed": [s["id"] for s in steps if s.get("status") in {"passed", "failed"}],
+                     **({"features": request["features"]} if request.get("features") else {})})
     path = home.root / "checker" / "index.jsonl"
     with builds.file_lock(_locks_dir(home) / "index.lock", blocking=True):
         temporary = path.with_name(".index.jsonl.tmp")
@@ -1351,25 +2084,86 @@ def rebuild_index(home):
         os.replace(temporary, path)
 
 
+def _status_argv(target_path, profile, environment_name, root, project, *, feature_ids=None):
+    command = "run" if feature_ids is not None else "accept"
+    argv = ["jforge", "test", command, target_path]
+    if feature_ids is not None:
+        for feature_id in feature_ids:
+            argv.extend(("--feature", feature_id))
+    for flag, value in (("--profile", None if feature_ids is not None or profile == "acceptance" else profile),
+                        ("--env", environment_name), ("--root", root), ("--project", project)):
+        if value is not None:
+            argv.extend((flag, str(value)))
+    return argv
+
+
+def _feature_gate_row(home, card, entry, profile, environment_name, root, project, acceptance_id, reports):
+    """Cross-report n/m. Schema 1 reports are not evidence once the gate is open."""
+    target_path = card["path"]
+    env = environment_name or entry["env"]
+    required = testing.required_feature_ids(card, profile)
+    selection = testing.select(card, profile)
+    identity, current, problems = testing_evidence.snapshot(home, card, selection, env)
+    name = env or card["environment"].get("name")
+    source_key = None if not identity or identity.get("dirty") else identity.get("source_key")
+    chosen = [report for report in reports if report.get("schema_version") == 2
+              and report.get("kind") == "feature-acceptance"
+              and (acceptance_id is None or report.get("acceptance_id") == acceptance_id)]
+    latest, latest_id = _latest_sections(chosen, card["id"], set(required), name)
+    by_id = {feature["id"]: feature for feature in card.get("features") or []}
+    failing = []
+    for feature_id in required:
+        fresh = testing_evidence.feature_evidence(current, by_id[feature_id])
+        baseline = current_baseline(chosen, card["id"], feature_id, name)
+        if not _feature_counted(latest.get(feature_id), fresh, baseline, source_key):
+            failing.append(feature_id)
+    bench_argv = None
+    for external in (current.get("bench") or {}).values():
+        if external.get("reason"):
+            bench_argv = external.get("next_argv")
+            break
+    counted = len(required) - len(failing)
+    accepted = bool(required) and not failing and not problems and bench_argv is None
+    if bench_argv:
+        verdict, reasons, argv = "blocked", problems, bench_argv
+    elif not latest and not problems:
+        verdict, reasons = "not_run", list(failing) or [f"No {profile} report for this card."]
+        argv = _status_argv(target_path, profile, environment_name, root, project, feature_ids=failing or required)
+    elif problems:
+        verdict = "blocked"
+        reasons = [*problems, *failing]
+        argv = _status_argv(target_path, profile, environment_name, root, project, feature_ids=failing or required)
+    elif accepted:
+        verdict, reasons, argv = "accepted", [], None
+    else:
+        verdict, reasons = "failed", list(failing)
+        argv = _status_argv(target_path, profile, environment_name, root, project, feature_ids=failing)
+    return {"project_id": entry["id"], "suite_id": card["id"], "profile": profile, "environment": name,
+            "source": identity, "accepted": accepted, "status": verdict,
+            "acceptance_id": latest_id, "reason": " ".join(reasons) or None, "reasons": reasons,
+            "next_argv": argv, "progress": {"accepted": counted, "required": len(required)}}
+
+
 def status(home, path, *, profile="acceptance", environment_name=None, root=None, project=None,
            acceptance_id=None):
     target = testing.load_target(path, root=root, project=project)
     home.require_initialized()
-    reports = []
-    for file in (home.root / "checker" / "reports").glob("*.json"):
-        try:
-            reports.append(read_json(file))
-        except ForgeError:
-            continue
+    reports = _read_reports(home)
     cards = []
     for entry in target["entries"]:
         card = entry["card"]
+        if card.get("feature_gate"):
+            cards.append(_feature_gate_row(home, card, entry, profile, environment_name, root, project,
+                                           acceptance_id, reports))
+            continue
         env = environment_name or entry["env"]
         selection = testing.select(card, profile)
         identity, current, problems = testing_evidence.snapshot(home, card, selection, env)
         name = env or card["environment"].get("name")
+        # A feature_gate false card keeps today's report scan. Schema 2 batches are not gate evidence.
         matches = [(report, item) for report in reports for item in report.get("entries", [])
-                   if item.get("suite_id") == card["id"] and item.get("profile") == profile
+                   if report.get("schema_version") != 2 and report.get("kind") != "feature-acceptance"
+                   and item.get("suite_id") == card["id"] and item.get("profile") == profile
                    and (acceptance_id is None or report["acceptance_id"] == acceptance_id)
                    and (entry["id"] is None or item.get("project_id") in (None, entry["id"]))
                    and (item.get("environment") or {}).get("name") == name
@@ -1422,7 +2216,7 @@ def accept(home, path, *, profile="acceptance", full=False, environment_name=Non
     return {**result, **verdict, "accepted": verdict["accepted"] and result["status"] == "passed"}
 
 
-def history(home, *, suite=None, project=None, profile=None, group=None, case=None):
+def history(home, *, suite=None, project=None, profile=None, group=None, case=None, feature=None):
     rows = []
     for request, result in test_runs(home):
         if suite and request["suite_id"] != suite:
@@ -1432,6 +2226,8 @@ def history(home, *, suite=None, project=None, profile=None, group=None, case=No
         if profile and request.get("profile") != profile:
             continue
         if group and group not in request.get("groups", []):
+            continue
+        if feature and feature not in (request.get("features") or []):
             continue
         result = result or {}
         row = {"run_id": request["run_id"], "suite_id": request["suite_id"], "project_id": request.get("project_id"),

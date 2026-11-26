@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 import yaml
@@ -52,7 +53,8 @@ def test_profiles_default_named_and_group_selection_with_prerequisites(tmp_path)
     groups[1]["needs"] = ["lint"]
     path = card(root, groups, [check], profiles={"daily": ["fast"], "acceptance": ["fast", "slow"]}, default_profile="daily")
     loaded = testing.load_card(path)
-    assert testing.select(loaded) == {"profile": "daily", "seeds": ["fast"], "ids": ["fast"]}
+    assert testing.select(loaded) == {"profile": "daily", "seeds": ["fast"], "ids": ["fast"],
+                                      "features": [], "feature_set": None}
     assert testing.select(loaded, "acceptance")["ids"] == ["lint", "fast", "slow"]
     assert testing.select(loaded, groups=["slow"])["ids"] == ["lint", "slow"]
     with pytest.raises(ForgeError, match="no profile 'release'"):
@@ -64,7 +66,8 @@ def test_profiles_default_named_and_group_selection_with_prerequisites(tmp_path)
 def test_cards_without_profiles_select_everything(tmp_path):
     root = project(tmp_path)
     path = card(root, [group("unit")], [{"id": "lint", "argv": ["true"], "cache": False}])
-    assert testing.select(testing.load_card(path)) == {"profile": None, "seeds": ["lint", "unit"], "ids": ["lint", "unit"]}
+    assert testing.select(testing.load_card(path)) == {
+        "profile": None, "seeds": ["lint", "unit"], "ids": ["lint", "unit"], "features": [], "feature_set": None}
 
 
 def test_selection_option_conflicts_exit_2(tmp_path, capsys):
@@ -299,6 +302,103 @@ def test_schema_boundaries_between_checker_and_test(tmp_path, capsys):
     assert main(["test", "plan", str(new), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["command"] == "test plan"
     assert main(["test", "list", str(new), "--json"]) == 2
+
+
+PLOT_GROUPS = ["forest", "pie", "web", "data", "transforms", "cli-config", "cache", "rendering"]
+
+
+def _plot_card(tmp_path, *, unit_in_acceptance=False):
+    root = project(tmp_path, names=())
+    for name in PLOT_GROUPS:
+        slug = name.replace("-", "_")
+        (root / "tests" / f"test_{slug}.py").write_text("def test_ok():\n    pass\n")
+    groups = [group(name, [f"tests/test_{name.replace('-', '_')}.py"], markers="not slow", skip_allow=[],
+                    needs=["release-check"]) for name in PLOT_GROUPS]
+    # Same files as forest. A different marker may stay on daily; the gate marker collides.
+    unit_markers = "not slow" if unit_in_acceptance else "slow"
+    groups.append(group("unit", ["tests/test_forest.py"], markers=unit_markers, skip_allow=[]))
+    checks = [{"id": "release-check", "argv": ["true"], "cache": False},
+              {"id": "wheel-smoke", "cache": False, "check": {"package": {"distribution": "JarvisPLOT"}}}]
+    features = [{"id": name, "title": name, "groups": [name], "gates": ["acceptance"]} for name in PLOT_GROUPS]
+    features.append({"id": "wheel", "title": "Wheel", "checks": ["wheel-smoke"], "gates": ["release"]})
+    acceptance = [*PLOT_GROUPS, "unit"] if unit_in_acceptance else list(PLOT_GROUPS)
+    path = card(root, groups, checks, profiles={"daily": ["unit"], "acceptance": acceptance,
+                                               "release": [*PLOT_GROUPS, "wheel-smoke"]},
+                default_profile="daily", coverage={"paths": ["tests/test_*.py"]},
+                features=features, feature_sets={"figures": {"title": "Figures", "features": ["forest", "pie"]}},
+                feature_gate=True)
+    return root, path
+
+
+def test_checker_yaml_without_features_still_validates():
+    path = Path(__file__).resolve().parents[0] / "checker.yaml"
+    loaded = testing.load_card(path)
+    assert loaded["id"] == "forge-development" and loaded["features"] == [] and loaded["feature_gate"] is False
+    assert testing.validate(path)["cards"][0]["suite_id"] == "forge-development"
+
+
+def test_feature_catalog_shape_errors(tmp_path):
+    root = project(tmp_path)
+    with pytest.raises(ForgeError, match="feature_gate requires a nonempty features list"):
+        testing.load_card(card(root, [group("unit")], feature_gate=True))
+    with pytest.raises(ForgeError, match="Unknown test card fields"):
+        testing.load_card(card(root, [group("unit")], surprise=1))
+    with pytest.raises(ForgeError, match="kind must be"):
+        testing.load_card(card(root, [group("unit")], features=[{
+            "id": "forest", "title": "Forest", "groups": ["unit"],
+            "outputs": [{"id": "log", "kind": "log"}]}]))
+    with pytest.raises(ForgeError, match="belongs to more than one feature"):
+        testing.load_card(card(root, [group("unit")], features=[
+            {"id": "a", "title": "A", "groups": ["unit"]},
+            {"id": "b", "title": "B", "groups": ["unit"]}]))
+    with pytest.raises(ForgeError, match="needs at least one group or check"):
+        testing.load_card(card(root, [group("unit")], features=[{"id": "empty", "title": "Empty"}]))
+    (root / "other.txt").write_text("x\n")
+    with pytest.raises(ForgeError, match="outside its groups and checks"):
+        testing.load_card(card(root, [group("unit")], features=[{
+            "id": "forest", "title": "Forest", "groups": ["unit"], "inputs": ["other.txt"]}]))
+    with pytest.raises(ForgeError, match="longer than 96"):
+        testing.load_card(card(root, [group("unit")], features=[{
+            "id": "f" * 97, "title": "Long", "groups": ["unit"]}]))
+    with pytest.raises(ForgeError, match="names unknown features"):
+        testing.load_card(card(root, [group("unit")], features=[{"id": "forest", "title": "Forest", "groups": ["unit"]}],
+                               feature_sets={"figures": {"title": "Figures", "features": ["missing"]}}))
+
+
+def test_feature_gate_matches_plot_acceptance_and_release_seeds(tmp_path):
+    _, path = _plot_card(tmp_path)
+    loaded = testing.load_card(path)
+    assert testing.validate_card(loaded) == []
+    assert set(testing.feature_seed_ids(loaded, "acceptance")) == set(PLOT_GROUPS)
+    release = set(testing.feature_seed_ids(loaded, "release"))
+    assert release == set(PLOT_GROUPS) | {"wheel-smoke"}
+    assert "release-check" not in release
+    assert testing.required_feature_ids(loaded, "acceptance") == PLOT_GROUPS
+    assert testing.required_feature_ids(loaded, "release") == [*PLOT_GROUPS, "wheel"]
+    overlap = _plot_card(tmp_path / "overlap", unit_in_acceptance=True)[1]
+    with pytest.raises(ForgeError, match="both select"):
+        testing.validate_card(testing.load_card(overlap))
+
+
+def test_feature_selection_is_exclusive_and_plan_marks_shared_needs(tmp_path, capsys):
+    _, path = _plot_card(tmp_path)
+    loaded = testing.load_card(path)
+    with pytest.raises(ForgeError, match="mutually exclusive"):
+        testing.select(loaded, "acceptance", features=["forest"])
+    with pytest.raises(ForgeError, match="mutually exclusive"):
+        testing.select(loaded, feature_set="figures", features=["forest"])
+    selected = testing.select(loaded, feature_set="figures")
+    assert selected["profile"] is None and selected["feature_set"] == "figures"
+    assert selected["features"] == ["forest", "pie"]
+    assert selected["seeds"] == ["forest", "pie"]
+    assert "release-check" in selected["ids"] and "wheel-smoke" not in selected["ids"]
+    assert "mutually exclusive" in failure(["test", "plan", str(path), "--profile", "daily", "--feature", "forest"], capsys)
+    plan = testing.plan(path, features=["forest", "pie"])
+    steps = {step["id"]: step for step in plan["cards"][0]["steps"]}
+    assert steps["release-check"]["shared"] is True
+    assert steps["release-check"]["features"] == ["forest", "pie"]
+    assert steps["forest"] == {**steps["forest"], "shared": False, "features": ["forest"]}
+    assert plan["cards"][0]["profile"] is None and plan["cards"][0]["feature_set"] is None
 
 
 @pytest.mark.parametrize("command", [["test"], ["test", "validate"], ["test", "plan"]])

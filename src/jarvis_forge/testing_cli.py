@@ -47,13 +47,15 @@ def plan(ctx: typer.Context,
          config: Optional[Path] = typer.Argument(None, help="Test card, catalog or project directory.", metavar="[target]"),
          profile: Optional[str] = typer.Option(None, "--profile", help="Select a named profile.", metavar="<name>"),
          group: list[str] = typer.Option([], "--group", help="Select group or check IDs and their prerequisites.", metavar="<id>"),
+         feature: list[str] = typer.Option([], "--feature", help="Select features and the proofs they name.", metavar="<id>"),
+         feature_set: Optional[str] = typer.Option(None, "--feature-set", help="Select the features named by this set.", metavar="<id>"),
          batch: Optional[str] = typer.Option(None, "--batch", help="Show shard k of n for each pytest group.", metavar="<k/n>"),
          project: Optional[str] = typer.Option(None, "--project", help="Select one catalog card.", metavar="<id>"),
          root: Optional[Path] = typer.Option(None, "--root", help="Resolve catalog card paths under this directory.", metavar="<dir>")):
     """Show selected steps, files and shards without running pytest or creating user state."""
     from .cli import emit
     emit(ctx, "test plan", **testing.plan(testing.project_card(config), profile=profile, groups=group, batch=batch,
-                                         root=root, project=project))
+                                         root=root, project=project, features=feature, feature_set=feature_set))
 
 
 @app.command()
@@ -61,6 +63,9 @@ def run(ctx: typer.Context,
         config: Optional[Path] = typer.Argument(None, help="Test card, catalog or project directory.", metavar="[target]"),
         profile: Optional[str] = typer.Option(None, "--profile", help="Select a named profile.", metavar="<name>"),
         group: list[str] = typer.Option([], "--group", help="Select group or check IDs and their prerequisites.", metavar="<id>"),
+        feature: list[str] = typer.Option([], "--feature", help="Accept these features. Not a profile and not a shard.", metavar="<id>"),
+        feature_set: Optional[str] = typer.Option(None, "--feature-set", help="Accept the features named by this set.", metavar="<id>"),
+        promote_baseline: bool = typer.Option(False, "--promote-baseline", help="Replace the output baseline for the selected features."),
         batch: Optional[str] = typer.Option(None, "--batch", help="Run shard k of n for each pytest group.", metavar="<k/n>"),
         acceptance_id: Optional[str] = typer.Option(None, "--acceptance-id", help="Group this run with other shards or cards.", metavar="<id>"),
         full: bool = typer.Option(False, "--full", help="Run every selected step; do not reuse earlier results."),
@@ -75,7 +80,9 @@ def run(ctx: typer.Context,
     if _schema1(config):
         rejected = [name for name, value in (("--profile", profile), ("--batch", batch),
                                               ("--acceptance-id", acceptance_id), ("--rerun-failed", rerun_failed),
-                                              ("--project", project), ("--root", root)) if value is not None]
+                                              ("--project", project), ("--root", root),
+                                              ("--feature", feature or None), ("--feature-set", feature_set),
+                                              ("--promote-baseline", True if promote_baseline else None)) if value is not None]
         if rejected:
             raise ForgeError("Schema 1 cards do not take " + ", ".join(rejected) + ".",
                              hint="Use --group to select check IDs.")
@@ -87,7 +94,8 @@ def run(ctx: typer.Context,
     from . import testing_run
     result = testing_run.run(ctx.obj.home, config, profile=profile, groups=group, batch=batch,
                              acceptance_id=acceptance_id, full=full, environment_name=env, root=root,
-                             project=project, jobs=jobs, rerun_failed=rerun_failed,
+                             project=project, jobs=jobs, rerun_failed=rerun_failed, features=feature,
+                             feature_set=feature_set, promote_baseline=promote_baseline,
                              progress=lambda text: line(_console(stderr=True), text))
     emit(ctx, "test run", ok=result["status"] == "passed", **result)
     raise typer.Exit(0 if result["status"] == "passed" else 130 if result["status"] == "interrupted" else 1)
@@ -101,10 +109,16 @@ def accept(ctx: typer.Context,
            project: Optional[str] = typer.Option(None, "--project", help="Select one catalog card."),
            root: Optional[Path] = typer.Option(None, "--root", help="Resolve catalog card paths under this directory."),
            full: bool = typer.Option(False, "--full", help="Run every selected step again."),
-           jobs: int = typer.Option(1, "--jobs", "-j", min=1, help="Concurrent build jobs inside build checks.")):
+           jobs: int = typer.Option(1, "--jobs", "-j", min=1, help="Concurrent build jobs inside build checks."),
+           feature: list[str] = typer.Option([], "--feature", help="Not accepted here.", metavar="<id>", hidden=True),
+           feature_set: Optional[str] = typer.Option(None, "--feature-set", help="Not accepted here.", hidden=True),
+           promote_baseline: bool = typer.Option(False, "--promote-baseline", help="Not accepted here.", hidden=True)):
     """Run a full gate and succeed only when the current project is accepted."""
     from .cli import _console, emit, line
     from . import testing_run
+    if feature or feature_set or promote_baseline:
+        raise ForgeError("test accept does not take --feature, --feature-set or --promote-baseline.",
+                         hint="Promote with jforge test run --feature, then accept the gate.")
     target = testing.project_card(config)
     console = _console(stderr=True)
     if console.is_terminal and not ctx.obj.as_json:
@@ -151,12 +165,13 @@ def history(ctx: typer.Context,
             project: Optional[str] = typer.Option(None, "--project", help="Filter by catalog card ID.", metavar="<id>"),
             profile: Optional[str] = typer.Option(None, "--profile", help="Filter by profile.", metavar="<name>"),
             group: Optional[str] = typer.Option(None, "--group", help="Filter by selected group or check ID.", metavar="<id>"),
-            case: Optional[str] = typer.Option(None, "--case", help="Show results of test cases whose node ID contains this text.", metavar="<text>")):
+            case: Optional[str] = typer.Option(None, "--case", help="Show results of test cases whose node ID contains this text.", metavar="<text>"),
+            feature: Optional[str] = typer.Option(None, "--feature", help="Show runs whose request names this feature.", metavar="<id>")):
     """List jforge test runs, newest first."""
     from .cli import emit
     from . import testing_run
     emit(ctx, "test history", runs=testing_run.history(ctx.obj.home, suite=suite, project=project, profile=profile,
-                                                       group=group, case=case), case=case)
+                                                       group=group, case=case, feature=feature), case=case)
 
 
 @app.command()
@@ -219,10 +234,13 @@ def discover(ctx: typer.Context,
              target: Optional[Path] = typer.Argument(None, help="Project directory or test card; imports tests explicitly.", metavar="[target]"),
              profile: Optional[str] = typer.Option(None, "--profile", help="Select the same profile as test run.", metavar="<name>"),
              group: list[str] = typer.Option([], "--group", help="Select groups/checks and their prerequisites.", metavar="<id>"),
+             feature: list[str] = typer.Option([], "--feature", help="Select the same features as test run.", metavar="<id>"),
+             feature_set: Optional[str] = typer.Option(None, "--feature-set", help="Select the same feature set as test run.", metavar="<id>"),
              env: Optional[str] = typer.Option(None, "--env", help="Use this existing registered environment.", metavar="<name>")):
     """Collect actual selected items with their selected interpreter; run no test bodies."""
     from .test_discovery import discover_card
     from .cli import emit
-    result = discover_card(ctx.obj.home, testing.project_card(target), profile=profile, groups=group, environment_name=env)
+    result = discover_card(ctx.obj.home, testing.project_card(target), profile=profile, groups=group,
+                           environment_name=env, features=feature, feature_set=feature_set)
     emit(ctx, "test discover", ok=not result["errors"], **result)
     if result["errors"]: raise typer.Exit(1)

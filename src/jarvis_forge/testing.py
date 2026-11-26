@@ -21,12 +21,15 @@ from .suite import UniqueLoader
 
 
 CARD_FIELDS = frozenset({"schema_version", "kind", "id", "project", "environment", "checks", "groups",
-                         "profiles", "default_profile", "coverage", "subject", "card_inputs"})
+                         "profiles", "default_profile", "coverage", "subject", "card_inputs",
+                         "features", "feature_sets", "feature_gate"})
 GROUP_FIELDS = frozenset({"id", "isolate", "import_mode", "match", "omit", "markers", "pythonpath",
                           "distributions", "env", "inputs", "needs", "cache", "timeout_seconds",
                           "pytest_args", "workers", "skip_allow", "exclusive", "artifacts"})
 CATALOG_FIELDS = frozenset({"schema_version", "kind", "id", "root", "cards"})
 GATE_PROFILES = ("acceptance", "release")
+OUTPUT_KINDS = frozenset({"figure", "json", "table", "html", "pdf", "text"})
+FEATURE_GATES = frozenset({"acceptance", "release"})
 GROUP_ID_LIMIT = 96
 BATCH_LIMIT = 9999
 RESERVED_VARIABLES = frozenset({"JFORGE_RUN_DIR", "JFORGE_STEP_DIR", "PYTHONPATH"})
@@ -229,6 +232,204 @@ def _order(items):
     return ordered
 
 
+def _feature_outputs(feature_id, raw):
+    if not isinstance(raw, list):
+        raise ForgeError(f"Feature {feature_id} outputs must be a list.")
+    outputs, seen = [], set()
+    for entry in raw:
+        if not isinstance(entry, dict) or set(entry) - {"id", "kind", "required"}:
+            raise ForgeError(f"Feature {feature_id} outputs accept id, kind and required.")
+        output_id = identifier(entry.get("id", ""))
+        if output_id in seen:
+            raise ForgeError(f"Feature {feature_id} repeats output {output_id}.")
+        seen.add(output_id)
+        kind = entry.get("kind")
+        if kind not in OUTPUT_KINDS:
+            raise ForgeError(f"Feature {feature_id} output {output_id} kind must be "
+                             "figure, json, table, html, pdf or text.",
+                             hint="There is no log kind. css and js files do not satisfy an output.")
+        required = entry.get("required", False)
+        if not isinstance(required, bool):
+            raise ForgeError(f"Feature {feature_id} output {output_id} required must be true or false.")
+        outputs.append({"id": output_id, "kind": kind, "required": required})
+    return outputs
+
+
+def _feature_gates(feature_id, raw):
+    if "gates" not in raw:
+        return ["acceptance"]
+    gates = raw["gates"]
+    if not isinstance(gates, list) or any(gate not in FEATURE_GATES for gate in gates):
+        raise ForgeError(f"Feature {feature_id} gates must be a list of acceptance and/or release.")
+    if len(gates) != len(set(gates)):
+        raise ForgeError(f"Feature {feature_id} repeats a gate.")
+    return list(gates)
+
+
+def _features(config, groups, checks):
+    """Parse the optional feature catalog. Cards that omit it keep today's shape."""
+    raw_features = config.get("features", [])
+    if not isinstance(raw_features, list):
+        raise ForgeError("features must be a list.")
+    features, seen, group_owner, check_owner = [], set(), {}, {}
+    for raw in raw_features:
+        if not isinstance(raw, dict) or set(raw) - {"id", "title", "groups", "checks", "inputs", "outputs", "gates"}:
+            raise ForgeError("Each feature accepts id, title, groups, checks, inputs, outputs and gates.")
+        feature_id = identifier(raw.get("id", ""))
+        if len(feature_id) > GROUP_ID_LIMIT:
+            raise ForgeError(f"Feature ID is longer than {GROUP_ID_LIMIT} characters: {feature_id}")
+        if feature_id in seen:
+            raise ForgeError(f"Feature IDs must be unique: {feature_id}")
+        seen.add(feature_id)
+        title = raw.get("title")
+        if not isinstance(title, str) or not title.strip():
+            raise ForgeError(f"Feature {feature_id} needs a nonempty title.")
+        group_ids = _identifiers(raw.get("groups", []), f"Feature {feature_id} groups")
+        check_ids = _identifiers(raw.get("checks", []), f"Feature {feature_id} checks")
+        if len(group_ids) != len(set(group_ids)) or len(check_ids) != len(set(check_ids)):
+            raise ForgeError(f"Feature {feature_id} repeats a group or check.")
+        if not group_ids and not check_ids:
+            raise ForgeError(f"Feature {feature_id} needs at least one group or check.")
+        for group_id in group_ids:
+            if group_id not in groups:
+                raise ForgeError(f"Feature {feature_id} groups must be pytest groups: {group_id}")
+            if group_id in group_owner:
+                raise ForgeError(f"Group {group_id} belongs to more than one feature.")
+            group_owner[group_id] = feature_id
+        for check_id in check_ids:
+            if check_id not in checks:
+                raise ForgeError(f"Feature {feature_id} checks must be checks: {check_id}")
+            if check_id in check_owner:
+                raise ForgeError(f"Check {check_id} is named by more than one feature.")
+            check_owner[check_id] = feature_id
+        if "inputs" in raw:
+            inputs = _relative(_strings(raw["inputs"], f"Feature {feature_id} inputs"), f"Feature {feature_id} inputs")
+        else:
+            inputs = None
+        features.append({"id": feature_id, "title": title.strip(), "groups": group_ids, "checks": check_ids,
+                         "inputs": inputs, "outputs": _feature_outputs(feature_id, raw.get("outputs", [])),
+                         "gates": _feature_gates(feature_id, raw)})
+    feature_gate = config.get("feature_gate", False)
+    if not isinstance(feature_gate, bool):
+        raise ForgeError("feature_gate must be true or false.")
+    if feature_gate and not features:
+        raise ForgeError("feature_gate requires a nonempty features list.")
+    raw_sets = config.get("feature_sets", {})
+    if not isinstance(raw_sets, dict):
+        raise ForgeError("feature_sets must be a mapping.")
+    feature_sets = {}
+    for set_id, spec in raw_sets.items():
+        set_id = identifier(set_id)
+        if not isinstance(spec, dict) or set(spec) - {"title", "features"} or "features" not in spec:
+            raise ForgeError(f"Feature set {set_id} accepts title and features.")
+        title = spec.get("title")
+        if not isinstance(title, str) or not title.strip():
+            raise ForgeError(f"Feature set {set_id} needs a nonempty title.")
+        members = _identifiers(spec["features"], f"Feature set {set_id}", )
+        if not members:
+            raise ForgeError(f"Feature set {set_id} needs at least one feature.")
+        if len(members) != len(set(members)):
+            raise ForgeError(f"Feature set {set_id} repeats a feature.")
+        unknown = [item for item in members if item not in seen]
+        if unknown:
+            raise ForgeError(f"Feature set {set_id} names unknown features: " + ", ".join(unknown))
+        feature_sets[set_id] = {"id": set_id, "title": title.strip(), "features": members}
+    return features, feature_sets, feature_gate
+
+
+def _closure(card, seeds):
+    wanted, pending = set(), list(seeds)
+    while pending:
+        item_id = pending.pop()
+        if item_id in wanted:
+            continue
+        wanted.add(item_id)
+        pending.extend(_needs(card, item_id))
+    return [item_id for item_id in card["order"] if item_id in wanted]
+
+
+def _bind_feature_inputs(card):
+    for feature in card["features"]:
+        feature["closure"] = _closure(card, [*feature["groups"], *feature["checks"]])
+        if feature["inputs"] is None:
+            continue
+        declared = expand(card, feature["inputs"])
+        allowed = set()
+        for group_id in feature["groups"]:
+            allowed |= expand(card, card["groups"][group_id]["inputs"])
+        for check_id in feature["checks"]:
+            allowed |= expand(card, card["checks"][check_id].get("inputs", []))
+        extra = sorted(declared - allowed)
+        if extra:
+            shown = ", ".join(extra[:5])
+            raise ForgeError(f"Feature {feature['id']} inputs are outside its groups and checks: {shown}",
+                             hint="A feature glob must resolve to a subset of those proofs' input globs.")
+
+
+def feature_seed_ids(card, profile):
+    """Group and direct check ids for one gate. release is cumulative, not profile-symmetric."""
+    wanted = []
+    for feature in card.get("features") or []:
+        gates = feature["gates"]
+        if profile == "acceptance":
+            take = "acceptance" in gates
+        elif profile == "release":
+            take = "acceptance" in gates or "release" in gates
+        else:
+            take = False
+        if not take:
+            continue
+        for item_id in [*feature["groups"], *feature["checks"]]:
+            if item_id not in wanted:
+                wanted.append(item_id)
+    order = card.get("order") or wanted
+    return [item_id for item_id in order if item_id in set(wanted)]
+
+
+def required_feature_ids(card, profile):
+    ids = []
+    for feature in card.get("features") or []:
+        gates = feature["gates"]
+        if profile == "acceptance" and "acceptance" in gates:
+            ids.append(feature["id"])
+        elif profile == "release" and ("acceptance" in gates or "release" in gates):
+            ids.append(feature["id"])
+    return ids
+
+
+def check_feature_gate(card):
+    """When the switch is on, gate profile seeds are the feature closure, not a separate list."""
+    if not card.get("feature_gate"):
+        return
+    if not card.get("features"):
+        raise ForgeError("feature_gate requires a nonempty features list.")
+    for name in GATE_PROFILES:
+        if name not in (card.get("profiles") or {}):
+            continue
+        expected = feature_seed_ids(card, name)
+        actual = list(card["profiles"][name])
+        if set(actual) != set(expected):
+            raise ForgeError(f"Profile {name} must list the {name} feature groups and checks: "
+                             + (", ".join(expected) or "none") + ".",
+                             hint="release includes every feature gated acceptance or release. "
+                                  "An overlapping unit group cannot stay in that profile.")
+
+
+def _step_features(card, feature_ids, item_id):
+    by_id = {feature["id"]: feature for feature in card.get("features") or []}
+    selected = [by_id[feature_id] for feature_id in feature_ids if feature_id in by_id]
+    owners = [feature["id"] for feature in selected
+              if item_id in feature["groups"] or item_id in feature["checks"]]
+    if owners:
+        return {"features": owners, "shared": False}
+    shared = [feature["id"] for feature in selected
+              if item_id in feature.get("closure", []) and item_id not in feature["groups"]
+              and item_id not in feature["checks"]]
+    if shared:
+        return {"features": shared, "shared": True}
+    return {"features": [], "shared": False}
+
+
 # Cards and catalogs
 
 def load_card(path):
@@ -319,10 +520,15 @@ def load_card(path):
             raise ForgeError("coverage.exclude repeats a path.")
         coverage = {"paths": paths, "exclude": entries}
 
-    return {"schema_version": 2, "id": card_id, "path": str(path), "text": text, "project": str(project),
-            "environment": config.get("environment", {}), "groups": {group["id"]: group for group in groups}, "checks": {c["id"]: c for c in raw_checks},
-            "order": order, "profiles": profiles, "default_profile": default, "coverage": coverage,
-            "subject": subject, "card_inputs": card_inputs, "_files": {}}
+    loaded = {"schema_version": 2, "id": card_id, "path": str(path), "text": text, "project": str(project),
+              "environment": config.get("environment", {}), "groups": {group["id"]: group for group in groups},
+              "checks": {c["id"]: c for c in raw_checks},
+              "order": order, "profiles": profiles, "default_profile": default, "coverage": coverage,
+              "subject": subject, "card_inputs": card_inputs, "_files": {}}
+    features, feature_sets, feature_gate = _features(config, loaded["groups"], loaded["checks"])
+    loaded.update(features=features, feature_sets=feature_sets, feature_gate=feature_gate)
+    _bind_feature_inputs(loaded)
+    return loaded
 
 
 def load_catalog(path, root=None):
@@ -415,11 +621,41 @@ def _needs(card, item_id):
     return item.get("needs", [])
 
 
-def select(card, profile=None, groups=()):
-    groups = list(groups)
-    if profile and groups:
-        raise ForgeError("--profile and --group are mutually exclusive.")
-    if groups:
+def select(card, profile=None, groups=(), features=(), feature_set=None):
+    groups, features = list(groups), list(features)
+    if feature_set and features:
+        raise ForgeError("--feature-set and --feature are mutually exclusive.")
+    if bool(profile) + bool(groups) + bool(features or feature_set) > 1:
+        raise ForgeError("--profile, --group and --feature are mutually exclusive.")
+    selected_set = None
+    catalog = {feature["id"]: feature for feature in card.get("features") or []}
+    if feature_set:
+        chosen = (card.get("feature_sets") or {}).get(feature_set)
+        if chosen is None:
+            names = ", ".join(card.get("feature_sets") or {}) or "none"
+            raise ForgeError(f"Card {card['id']} has no feature set {feature_set!r}.", hint=f"Feature sets: {names}.")
+        features = list(chosen["features"])
+        selected_set = feature_set
+    if features or feature_set:
+        if not catalog:
+            raise ForgeError(f"Card {card['id']} has no features.")
+        unknown = [item for item in features if item not in catalog]
+        if unknown:
+            raise ForgeError(f"Card {card['id']} has no feature " + ", ".join(unknown) + ".")
+        ordered = []
+        for item in features:
+            if item not in ordered:
+                ordered.append(item)
+        features = ordered
+        direct = []
+        for feature_id in features:
+            feature = catalog[feature_id]
+            for item_id in [*feature["groups"], *feature["checks"]]:
+                if item_id not in direct:
+                    direct.append(item_id)
+        seeds = [item_id for item_id in card["order"] if item_id in set(direct)]
+        profile = None
+    elif groups:
         unknown = [item_id for item_id in groups if item_id not in card["order"]]
         if unknown:
             raise ForgeError(f"Card {card['id']} has no group or check " + ", ".join(unknown) + ".")
@@ -443,7 +679,7 @@ def select(card, profile=None, groups=()):
     ids = [item_id for item_id in card["order"] if item_id in wanted]
     if not ids:
         raise ForgeError(f"Card {card['id']} selects nothing.")
-    return {"profile": profile, "seeds": list(seeds), "ids": ids}
+    return {"profile": profile, "seeds": list(seeds), "ids": ids, "features": features, "feature_set": selected_set}
 
 
 def expand(card, patterns):
@@ -562,6 +798,7 @@ def validate_card(card, *, require_acceptance=False):
         raise ForgeError(f"Card {card['id']} has a gate profile and pytest groups, so it must declare coverage.")
     if card["coverage"] is not None:
         check_coverage(card)
+    check_feature_gate(card)
     return [f"Group {group_id} matches no files." for group_id, group in card["groups"].items()
             if not group_files(card, group)]
 
@@ -589,9 +826,7 @@ def validate(path, *, root=None):
             "root": target["root"], "cards": cards}
 
 
-def plan(path, *, profile=None, groups=(), batch=None, root=None, project=None):
-    if profile and groups:
-        raise ForgeError("--profile and --group are mutually exclusive.")
+def plan(path, *, profile=None, groups=(), batch=None, root=None, project=None, features=(), feature_set=None):
     index, count = parse_batch(batch)
     target = load_target(path, root=root, project=project)
     catalog = target["kind"] == "catalog"
@@ -599,14 +834,15 @@ def plan(path, *, profile=None, groups=(), batch=None, root=None, project=None):
     for entry in target["entries"]:
         card = entry["card"]
         try:
-            selection = select(card, profile, groups)
+            selection = select(card, profile, groups, features=features, feature_set=feature_set)
             check_intersections(card, selection["ids"], selection["profile"])
             steps = []
             for item_id in selection["ids"]:
                 group = card["groups"].get(item_id)
                 if group is None:
                     check = card["checks"][item_id]
-                    steps.append({"id": item_id, "kind": check_kind(check), "needs": check.get("needs", [])})
+                    steps.append({"id": item_id, "kind": check_kind(check), "needs": check.get("needs", []),
+                                  **_step_features(card, selection["features"], item_id)})
                     continue
                 files = group_files(card, group)
                 if not files:
@@ -617,12 +853,14 @@ def plan(path, *, profile=None, groups=(), batch=None, root=None, project=None):
                               "import_mode": group["import_mode"], "markers": group["markers"],
                               "needs": group["needs"], "files": len(files), "paths": paths,
                               "reason": None if paths else "empty batch",
-                              "shard_set_digest": shard_set_digest(files, count, group["markers"])})
+                              "shard_set_digest": shard_set_digest(files, count, group["markers"]),
+                              **_step_features(card, selection["features"], item_id)})
         except ForgeError as exc:
             raise ForgeError(_context(entry, catalog) + str(exc), hint=exc.hint) from exc
         warnings = [f"Group {group_id} matches no files." for group_id, group in card["groups"].items()
                     if group_id not in selection["ids"] and not group_files(card, group)]
         cards.append({"project_id": entry["id"], "suite_id": card["id"], "path": card["path"],
-                      "env": entry["env"], "profile": selection["profile"], "steps": steps, "warnings": warnings})
+                      "env": entry["env"], "profile": selection["profile"], "features": selection["features"],
+                      "feature_set": selection["feature_set"], "steps": steps, "warnings": warnings})
     return {"target": target["kind"], "path": target["path"], "catalog_id": target["id"],
             "batch": {"index": index, "count": count}, "cards": cards}

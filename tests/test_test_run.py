@@ -537,7 +537,8 @@ def test_rerun_failed_runs_only_what_did_not_pass(tmp_path, home, capsys):
     assert steps(first)["unit"]["status"] == "failed" and steps(first)["unit"]["counts"]["failed"] == 2
     other_slot = slot(home, path, "other")
     assert other_slot is not None
-    for args in (["--full"], ["--acceptance-id", "a1"], ["--profile", "daily"], ["--batch", "1/2"]):
+    for args in (["--full"], ["--acceptance-id", "a1"], ["--profile", "daily"], ["--batch", "1/2"],
+                 ["--promote-baseline"], ["--feature", "forest"], ["--feature-set", "figures"]):
         assert main([*cli, "--rerun-failed", first_id, *args]) == 2
         assert "does not combine" in json.loads(capsys.readouterr().out)["error"]["message"]
     _, elsewhere = project(tmp_path / "elsewhere", tests, id="other-card")
@@ -685,3 +686,131 @@ def test_rerun_failed_passes_absolute_test_ids_in_installed_mode(tmp_path, home,
     step = steps(testing_run.run(home, path, rerun_failed=first["runs"][0]["run_id"]))["inst"]
     assert step["status"] == "passed", step
     assert step["counts"]["tests"] == 1 and step["rerun"]["nodes"] == ["tests/test_inst.py::TestK::test_k"]
+
+
+# Feature batches
+
+
+def _feature_card(tmp_path, source, *, feature_gate=True, outputs=None):
+    groups = [{"id": "unit", "match": ["tests/test_*.py"], "inputs": INPUTS, "skip_allow": []}]
+    checks = [{"id": "wheel-smoke", "cache": False, "check": {"package": {"distribution": "JarvisPLOT"}}}]
+    features = [
+        {"id": "forest", "title": "Forest", "groups": ["unit"], "gates": ["acceptance"], "outputs": outputs or []},
+        {"id": "wheel", "title": "Wheel", "checks": ["wheel-smoke"], "gates": ["release"]}]
+    return project(tmp_path, {"test_a.py": source}, groups=groups, checks=checks, features=features,
+                   feature_gate=feature_gate, profiles={"acceptance": ["unit"], "release": ["unit", "wheel-smoke"]},
+                   coverage={"paths": ["tests/test_*.py"]})
+
+
+def test_assignment_batch_and_empty_entries_cannot_accept():
+    figure = {"id": "forest-figure", "kind": "figure", "required": True}
+    other = {"id": "other-figure", "kind": "figure", "required": True}
+    assert testing_run.assign_output("forest-figure", "forest.png", [figure]) == "forest-figure"
+    assert testing_run.assign_output(None, "forest.png", [figure]) == "forest-figure"
+    assert testing_run.assign_output(None, "forest.png", [figure, other]) is None
+    assert testing_run.assign_output(None, "site.css", [figure]) is None
+    assert testing_run.assign_output("missing", "forest.png", [figure]) is None
+    assert testing_run.reports_accepted([]) is False
+    assert testing_run.reports_accepted([{"accepted": False}]) is False
+    assert testing_run.reports_accepted([{"accepted": True}]) is True
+    assert testing_run.acceptance_batch(4, [3, 1, 1]) == {"count": 4, "indexes": [1, 3]}
+
+
+def test_accept_and_promote_flags_are_rejected(tmp_path, home, capsys):
+    assert main(["--home", str(home.root), "--json", "test", "accept", "--promote-baseline"]) == 2
+    assert "promote-baseline" in json.loads(capsys.readouterr().out)["error"]["message"]
+    assert main(["--home", str(home.root), "--json", "test", "accept", "--feature", "forest"]) == 2
+    _, path = project(tmp_path)
+    with pytest.raises(ForgeError, match="requires feature_gate"):
+        testing_run.preflight(home, path, promote_baseline=True)
+
+
+def test_feature_gate_false_status_ignores_schema_2(tmp_path, home):
+    from jarvis_forge.storage import write_json
+    _, path = project(tmp_path, groups=[{"id": "unit", "match": ["tests/test_*.py"], "inputs": INPUTS, "skip_allow": []}],
+                      profiles={"acceptance": ["unit"]}, coverage={"paths": ["tests/test_*.py"]})
+    write_json(home.root / "checker" / "reports" / "fake-features.json", {
+        "schema_version": 2, "kind": "feature-acceptance", "acceptance_id": "fake-features",
+        "created_at": "2099-01-01T00:00:00+00:00", "status": "passed", "accepted": True,
+        "entries": [{"suite_id": "demo", "profile": "acceptance", "status": "passed", "accepted": True,
+                     "complete": True, "environment": {}, "evidence": {"version": 1},
+                     "finished_at": "2099-01-01T00:00:00+00:00", "reasons": [], "project_id": None}]})
+    value = testing_run.status(home, path)
+    assert value["accepted"] is False and value["cards"][0]["status"] == "not_run"
+
+
+def test_dirty_feature_run_is_blocked_and_summarize_exits_1(tmp_path, home):
+    root, path = _feature_card(tmp_path, "def test_ok():\n    pass\n")
+    (root / "src" / "lib.py").write_text("VALUE = 9\n")
+    result = testing_run.run(home, path, features=["forest"])
+    section = result["summary"]["features"][0]
+    assert section["status"] == "blocked" and section["accepted"] is False
+    assert "uncommitted changes" in section["reasons"]
+    assert result["summary"]["status"] != "passed" and result["summary"]["accepted"] is False
+    assert result["summary"]["project"]["accepted"] is False
+    assert section["baseline"]["promoted"] is False
+    assert main(["--home", str(home.root), "--json", "test", "summarize",
+                 "--acceptance-id", result["acceptance_id"]]) == 1
+
+
+def test_feature_baseline_reuse_mismatch_and_promote(tmp_path, home):
+    source = (
+        "def test_forest(jforge_evidence):\n"
+        "    import os\n"
+        "    from pathlib import Path\n"
+        "    payload = Path('src/lib.py').read_bytes()\n"
+        "    dest = Path(os.environ['JFORGE_STEP_DIR']) / 'forest.png'\n"
+        "    dest.write_bytes(payload)\n"
+        "    jforge_evidence(dest, expected_id='forest-figure')\n")
+    root, path = _feature_card(tmp_path, source, outputs=[{"id": "forest-figure", "kind": "figure", "required": True}])
+    first = testing_run.run(home, path, features=["forest"])
+    report = first["summary"]
+    section = report["features"][0]
+    assert report["schema_version"] == 2 and report["kind"] == "feature-acceptance"
+    assert report["status"] == "passed" and report["accepted"] is False and report["project"]["accepted"] is False
+    assert report["entries"][0]["accepted"] is False
+    assert section["accepted"] is True and section["baseline"]["promoted"] is True
+    assert section["baseline"]["previous"] is None and "forest.png" in section["baseline"]["current"]["forest-figure"]
+    assert section["run"]["batch"] == {"count": 1, "indexes": [1]}
+    artifact = section["outputs"][0]["artifacts"][0]
+    assert artifact["relative_href"].startswith("steps/unit/test-report-v1/cases/")
+    assert artifact["relative_href"].endswith("/artifacts/evidence-A1/forest.png")
+    assert artifact["plugin_href"] == "artifacts/evidence-A1/forest.png"
+    case = next(Path(first["runs"][0]["path"]).glob("steps/unit/test-report-v1/cases/*/result.json"))
+    stored = json.loads(case.read_text())["artifacts"][0]
+    assert stored["expected_id"] == "forest-figure"
+    again = testing_run.run(home, path, features=["forest"])
+    assert steps(again)["unit"]["status"] == "reused"
+    reused = again["summary"]["features"][0]
+    assert reused["status"] == "reused" and reused["baseline"]["promoted"] is False
+    assert reused["baseline"]["previous"] == reused["baseline"]["current"] == section["baseline"]["current"]
+    assert [row["run_id"] for row in testing_run.history(home, feature="forest")] == [
+        again["runs"][0]["run_id"], first["runs"][0]["run_id"]]
+    assert testing_run.history(home, feature="wheel") == []
+    assert main(["--home", str(home.root), "--json", "test", "history", "--feature", "wheel"]) == 0
+    (root / "src" / "lib.py").write_text("VALUE = 2\n")
+    commit(root)
+    mismatch = testing_run.run(home, path, features=["forest"])
+    failed = mismatch["summary"]["features"][0]
+    assert mismatch["summary"]["status"] == "failed" and failed["accepted"] is False
+    assert failed["baseline"]["promoted"] is False
+    assert "output baseline mismatch forest-figure" in failed["reasons"]
+    assert failed["baseline"]["previous"] == section["baseline"]["current"]
+    assert failed["baseline"]["current"] != section["baseline"]["current"]
+    promoted = testing_run.run(home, path, features=["forest"], promote_baseline=True)
+    replaced = promoted["summary"]["features"][0]
+    assert replaced["baseline"]["promoted"] is True
+    assert replaced["baseline"]["previous"] == section["baseline"]["current"]
+    assert replaced["baseline"]["current"] == failed["baseline"]["current"]
+    assert replaced["accepted"] is True and promoted["summary"]["accepted"] is False
+
+
+def test_release_status_stays_open_until_wheel_passes(tmp_path, home):
+    _, path = _feature_card(tmp_path, "def test_ok():\n    pass\n")
+    testing_run.run(home, path, features=["forest"])
+    acceptance = testing_run.status(home, path, profile="acceptance")
+    release = testing_run.status(home, path, profile="release")
+    assert acceptance["accepted"] is True and acceptance["cards"][0]["progress"] == {"accepted": 1, "required": 1}
+    assert release["accepted"] is False
+    assert release["cards"][0]["progress"] == {"accepted": 1, "required": 2}
+    assert "wheel" in release["cards"][0]["reasons"]

@@ -185,6 +185,42 @@ _RUNTIME_VARIABLES = {
 }
 
 
+def feature_evidence(snapshot, feature):
+    """Slice one feature out of a selection snapshot. Does not recompute hashes.
+
+    The slice is what a feature section stores and what status compares. It is not
+    the whole selection, so two batches can share a feature without looking like
+    "the selected checks changed".
+    """
+    if not isinstance(snapshot, dict) or not isinstance(feature, dict):
+        return None
+    closure = list(feature.get("closure") or [*feature.get("groups", []), *feature.get("checks", [])])
+    present = snapshot.get("steps")
+    steps = [item for item in closure if item in present] if isinstance(present, list) else closure
+    inputs = snapshot.get("inputs") if isinstance(snapshot.get("inputs"), dict) else {}
+    packages = snapshot.get("packages") if isinstance(snapshot.get("packages"), dict) else {}
+    editable = snapshot.get("editable") if isinstance(snapshot.get("editable"), dict) else {}
+    group_packages = packages.get("groups") if isinstance(packages.get("groups"), dict) else {}
+    group_editables = editable.get("groups") if isinstance(editable.get("groups"), dict) else {}
+    evidence = {
+        "subject": snapshot.get("subject"),
+        "card": snapshot.get("card"),
+        "card_inputs": snapshot.get("card_inputs"),
+        "steps": steps,
+        "inputs": {item: inputs[item] for item in steps if item in inputs},
+        "environment": snapshot.get("environment"),
+        "variables": snapshot.get("variables"),
+        "tools": snapshot.get("tools"),
+        "packages": {"base": packages.get("base"), "groups": {item: group_packages[item] for item in steps if item in group_packages}},
+        "editable": {"base": editable.get("base"), "groups": {item: group_editables[item] for item in steps if item in group_editables}},
+    }
+    bench = snapshot.get("bench") if isinstance(snapshot.get("bench"), dict) else {}
+    owned = {item: bench[item] for item in steps if item in bench}
+    if owned:
+        evidence["bench"] = owned
+    return evidence
+
+
 def changes(recorded, current):
     if not recorded or recorded.get("version") != current["version"]:
         return ["The report predates the current evidence format."]

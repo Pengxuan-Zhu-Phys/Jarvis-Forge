@@ -76,8 +76,9 @@ def watch_matches(watch):
                     for values in watch.get('editable',{}).values() for item in values))
 
 
-def discover_card(home,target,*,profile=None,groups=(),environment_name=None,work=None):
-    prepared=testing_run.preflight(home,target,profile=profile,groups=groups,environment_name=environment_name)
+def discover_card(home,target,*,profile=None,groups=(),environment_name=None,work=None,features=(),feature_set=None):
+    prepared=testing_run.preflight(home,target,profile=profile,groups=groups,environment_name=environment_name,
+                                   features=features,feature_set=feature_set)
     if len(prepared['plans'])!=1:raise ForgeError('Discover one project card at a time; select the project in its library.')
     plan=prepared['plans'][0];card=plan['card'];project=Path(card['project']);metadata=test_metadata.project_metadata(project)
     if work is None:work=home.root/'test-discoveries'/new_id('discovery',root=home.root/'test-discoveries')

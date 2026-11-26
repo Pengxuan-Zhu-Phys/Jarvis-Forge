@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:jarvis-forge:feature-acceptance:v1",
+  "title": "Feature acceptance report",
+  "description": "Schema 2 batch report written by jforge test summarize when a run names features. Schema 1 test reports stay in test-report.schema.json.",
+  "type": "object",
+  "required": ["schema_version", "kind", "acceptance_id", "created_at", "forge_version", "status", "accepted", "project", "features", "omitted", "entries"],
+  "properties": {
+    "schema_version": {"const": 2},
+    "kind": {"const": "feature-acceptance"},
+    "acceptance_id": {"type": "string"},
+    "created_at": {"type": "string"},
+    "forge_version": {"type": "string"},
+    "status": {"enum": ["passed", "failed", "blocked"]},
+    "accepted": {"type": "boolean"},
+    "project": {
+      "type": "object",
+      "required": ["accepted", "profile", "progress", "source_key", "feature_gate"],
+      "properties": {
+        "accepted": {"type": "boolean"},
+        "profile": {"enum": ["acceptance", "release"]},
+        "progress": {
+          "type": "object",
+          "required": ["accepted", "required"],
+          "properties": {
+            "accepted": {"type": "integer", "minimum": 0},
+            "required": {"type": "integer", "minimum": 0}
+          }
+        },
+        "source_key": {"type": ["string", "null"]},
+        "feature_gate": {"type": "boolean"}
+      }
+    },
+    "features": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/feature"}
+    },
+    "omitted": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "reason"],
+        "properties": {
+          "id": {"type": "string"},
+          "reason": {"const": "not in this batch"}
+        }
+      }
+    },
+    "entries": {"type": "array"}
+  },
+  "$defs": {
+    "feature": {
+      "type": "object",
+      "required": ["id", "title", "status", "accepted", "reasons", "gates", "run", "inputs", "input_globs", "outputs", "cases", "counts"],
+      "properties": {
+        "id": {"type": "string", "maxLength": 96},
+        "title": {"type": "string"},
+        "status": {"enum": ["passed", "reused", "failed", "blocked"]},
+        "accepted": {"type": "boolean"},
+        "reasons": {"type": "array", "items": {"type": "string"}},
+        "reused_from": {
+          "type": "object",
+          "required": ["acceptance_id", "run_ids"],
+          "properties": {
+            "acceptance_id": {"type": ["string", "null"]},
+            "run_ids": {"type": "array", "items": {"type": "string"}}
+          }
+        },
+        "gates": {"type": "array", "items": {"enum": ["acceptance", "release"]}},
+        "evidence": {"type": "object"},
+        "baseline": {
+          "type": "object",
+          "required": ["promoted", "previous", "current"],
+          "properties": {
+            "promoted": {"type": "boolean"},
+            "previous": {"type": ["object", "null"]},
+            "current": {"type": "object"}
+          }
+        },
+        "run": {"type": "object"},
+        "inputs": {"type": "array"},
+        "input_globs": {"type": "array", "items": {"type": "string"}},
+        "outputs": {"type": "array"},
+        "cases": {"type": "array"},
+        "counts": {"type": "object"}
+      }
+    },
+    "outputKind": {"enum": ["figure", "json", "table", "html", "pdf", "text"]},
+    "batch": {
+      "type": "object",
+      "required": ["count", "indexes"],
+      "properties": {
+        "count": {"type": "integer", "minimum": 1},
+        "indexes": {"type": "array", "items": {"type": "integer", "minimum": 1}}
+      }
+    }
+  }
+}

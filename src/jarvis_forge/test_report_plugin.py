@@ -159,8 +159,10 @@ def jforge_evidence(request):
             if row is None: raise ValueError('This test has no report instance.')
             if criterion_id and criterion_id not in {item['criterion_id'] for item in row['criteria']}:
                 raise ValueError('Unknown criterion ID.')
-            expected={item.get('id') if isinstance(item,dict) else item for item in row.get('expected_evidence',[])}
-            if expected_id and expected_id not in expected:raise ValueError('Unknown expected evidence ID.')
+            listed=row.get('expected_evidence') or []
+            if expected_id and listed:
+                known={item.get('id') if isinstance(item,dict) else item for item in listed}
+                if expected_id not in known:raise ValueError('Unknown expected evidence ID.')
             number=len(row['artifacts'])+1
             name=f'evidence-A{number}'
             target=root/'cases'/row['storage_key']/'artifacts'/name
