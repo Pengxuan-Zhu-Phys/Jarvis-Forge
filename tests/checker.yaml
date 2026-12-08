@@ -143,6 +143,7 @@ groups:
   - tests/test_apt_progress.py
   - tests/test_homebrew_backend.py
   - src/jarvis_forge/homebrew_backend.py
+  - src/jarvis_forge/card/homebrew_checks.json
   - src/jarvis_forge/build_catalog.py
   - src/jarvis_forge/parallelism.py
   - tests/test_parallelism.py
@@ -341,6 +342,7 @@ groups:
   - src/jarvis_forge/socket_runtime.py
   - src/jarvis_forge/apt_cli.py
   - src/jarvis_forge/homebrew_backend.py
+  - src/jarvis_forge/card/homebrew_checks.json
   - src/jarvis_forge/spack_bridge.py
   - src/jarvis_forge/spack_entry.py
   skip_allow: []

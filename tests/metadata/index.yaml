@@ -11,3 +11,4 @@ documents:
 - package-progress.yaml
 - gambit-presets.yaml
 - macos-bootstrap.yaml
+- homebrew-runtime.yaml

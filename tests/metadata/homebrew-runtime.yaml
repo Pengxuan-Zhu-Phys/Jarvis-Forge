@@ -1,0 +1,377 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  source: tests/test_homebrew_backend.py
+  component: homebrew-runtime
+  preconditions: Disposable native backend and setup fixtures; the Mach-O scenario requires
+    a macOS compiler.
+definitions:
+- id: forge.homebrew.reuse-resolves-recorded-dependencies-to-the-active-compatible-keg
+  title: Resolve historical requirements to the active compatible keg
+  purpose: Resolve historical requirements to the active compatible keg.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_reuse_resolves_recorded_dependencies_to_the_active_compatible_keg
+  scenario: &id001
+    inputs:
+      environment: Isolated Cellar, native receipts, opt links and executable fixtures
+    action: Invoke the installation or activation boundary and inspect native calls, persisted
+      state and runtime validation.
+  criteria:
+  - id: contract
+    expected: Resolve historical requirements to the active compatible keg.
+    verification: automated
+  failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
+    boundary.
+  limitations: &id002
+  - Does not certify Homebrew or Node first installation on a fresh user machine.
+  review: &id003
+    status: draft
+- id: forge.homebrew.historical-certificate-receipt-reuses-updated-installed-data
+  title: Reuse updated certificate data after the historical version has been cleaned
+  purpose: Reuse updated certificate data after the historical version has been cleaned.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_historical_certificate_receipt_reuses_updated_installed_data
+  scenario:
+    inputs:
+      environment: Isolated Cellar, native receipts, opt links and executable fixtures
+    action: Invoke the installation or activation boundary and inspect native calls, persisted
+      state and runtime validation.
+  criteria:
+  - id: contract
+    expected: Reuse updated certificate data after the historical version has been cleaned.
+    verification: automated
+  failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
+    boundary.
+  limitations:
+  - Does not certify Homebrew or Node first installation on a fresh user machine.
+  review:
+    status: draft
+- id: forge.homebrew.stale-opt-link-is-repaired-before-node-is-published
+  title: Preview a stale opt link without mutation, repair it once, and publish only a healthy
+    closure
+  purpose: Preview a stale opt link without mutation, repair it once, and publish only a healthy
+    closure.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_stale_opt_link_is_repaired_before_node_is_published
+  scenario:
+    inputs:
+      environment: Isolated Cellar, native receipts, opt links and executable fixtures
+    action: Invoke the installation or activation boundary and inspect native calls, persisted
+      state and runtime validation.
+  criteria:
+  - id: contract
+    expected: Preview a stale opt link without mutation, repair it once, and publish only a
+      healthy closure.
+    verification: automated
+  failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
+    boundary.
+  limitations:
+  - Does not certify Homebrew or Node first installation on a fresh user machine.
+  review:
+    status: draft
+- id: forge.homebrew.failed-native-repair-preserves-profile-and-existing-keg-and-link
+  title: A failed native repair restores replaced target content and captured links while retaining
+    the previous profile
+  purpose: A failed native repair restores replaced target content and captured links while
+    retaining the previous profile.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_failed_native_repair_preserves_profile_and_existing_keg_and_link
+  scenario:
+    inputs:
+      environment: Isolated Cellar, native receipts, opt links and executable fixtures
+    action: Invoke the installation or activation boundary and inspect native calls, persisted
+      state and runtime validation.
+  criteria:
+  - id: contract
+    expected: A failed native repair restores replaced target content and captured links while
+      retaining the previous profile.
+    verification: automated
+  failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
+    boundary.
+  limitations:
+  - Does not certify Homebrew or Node first installation on a fresh user machine.
+  review:
+    status: draft
+- id: forge.homebrew.startup-failure-has-one-repair-attempt-and-never-publishes
+  title: Stop after one unsuccessful repair of a formula and retain the complete startup failure
+  purpose: Stop after one unsuccessful repair of a formula and retain the complete startup failure.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_startup_failure_has_one_repair_attempt_and_never_publishes
+  scenario:
+    inputs:
+      environment: Isolated Cellar, native receipts, opt links and executable fixtures
+    action: Invoke the installation or activation boundary and inspect native calls, persisted
+      state and runtime validation.
+  criteria:
+  - id: contract
+    expected: Stop after one unsuccessful repair of a formula and retain the complete startup
+      failure.
+    verification: automated
+  failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
+    boundary.
+  limitations:
+  - Does not certify Homebrew or Node first installation on a fresh user machine.
+  review:
+    status: draft
+- id: forge.homebrew.runtime-repair-refuses-kegs-referenced-by-another-profile
+  title: Protect another registered profile from automatic native replacement
+  purpose: Protect another registered profile from automatic native replacement.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_runtime_repair_refuses_kegs_referenced_by_another_profile
+  scenario:
+    inputs:
+      environment: Isolated Cellar, native receipts, opt links and executable fixtures
+    action: Invoke the installation or activation boundary and inspect native calls, persisted
+      state and runtime validation.
+  criteria:
+  - id: contract
+    expected: Protect another registered profile from automatic native replacement.
+    verification: automated
+  failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
+    boundary.
+  limitations:
+  - Does not certify Homebrew or Node first installation on a fresh user machine.
+  review:
+    status: draft
+- id: forge.homebrew.runtime-repair-does-not-downgrade-a-newer-installed-keg
+  title: Never downgrade an existing keg during automatic recovery
+  purpose: Never downgrade an existing keg during automatic recovery.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_runtime_repair_does_not_downgrade_a_newer_installed_keg
+  scenario:
+    inputs:
+      environment: Isolated Cellar, native receipts, opt links and executable fixtures
+    action: Invoke the installation or activation boundary and inspect native calls, persisted
+      state and runtime validation.
+  criteria:
+  - id: contract
+    expected: Never downgrade an existing keg during automatic recovery.
+    verification: automated
+  failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
+    boundary.
+  limitations:
+  - Does not certify Homebrew or Node first installation on a fresh user machine.
+  review:
+    status: draft
+- id: forge.homebrew.incompatible-dependency-repairs-consumer-instead-of-accepting-newer-abi
+  title: Repair the consumer when its known dependency compatibility identity no longer matches
+  purpose: Repair the consumer when its known dependency compatibility identity no longer matches.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_incompatible_dependency_repairs_consumer_instead_of_accepting_newer_abi
+  scenario:
+    inputs:
+      environment: Isolated Cellar, native receipts, opt links and executable fixtures
+    action: Invoke the installation or activation boundary and inspect native calls, persisted
+      state and runtime validation.
+  criteria:
+  - id: contract
+    expected: Repair the consumer when its known dependency compatibility identity no longer
+      matches.
+    verification: automated
+  failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
+    boundary.
+  limitations:
+  - Does not certify Homebrew or Node first installation on a fresh user machine.
+  review:
+    status: draft
+- id: forge.homebrew.homebrew-dependency-minimum-version-is-conservative
+  title: Respect numeric releases, dated releases, revisions and conservative opaque-version
+    handling
+  purpose: Respect numeric releases, dated releases, revisions and conservative opaque-version
+    handling.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_homebrew_dependency_minimum_version_is_conservative
+  scenario:
+    inputs:
+      environment: Isolated Cellar, native receipts, opt links and executable fixtures
+    action: Invoke the installation or activation boundary and inspect native calls, persisted
+      state and runtime validation.
+  criteria:
+  - id: contract
+    expected: Respect numeric releases, dated releases, revisions and conservative opaque-version
+      handling.
+    verification: automated
+  failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
+    boundary.
+  limitations:
+  - Does not certify Homebrew or Node first installation on a fresh user machine.
+  review:
+    status: draft
+- id: forge.homebrew.missing-transitive-formula-is-installed-without-rebuilding-consumer
+  title: Install a missing runtime formula through the bottle path without rebuilding its existing
+    consumer
+  purpose: Install a missing runtime formula through the bottle path without rebuilding its
+    existing consumer.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_missing_transitive_formula_is_installed_without_rebuilding_consumer
+  scenario:
+    inputs:
+      environment: Isolated Cellar, native receipts, opt links and executable fixtures
+    action: Invoke the installation or activation boundary and inspect native calls, persisted
+      state and runtime validation.
+  criteria:
+  - id: contract
+    expected: Install a missing runtime formula through the bottle path without rebuilding its
+      existing consumer.
+    verification: automated
+  failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
+    boundary.
+  limitations:
+  - Does not certify Homebrew or Node first installation on a fresh user machine.
+  review:
+    status: draft
+- id: forge.homebrew.login-activation-does-not-require-a-working-brew-launcher
+  title: Validate persisted links and receipts for shell activation without executing brew
+  purpose: Validate persisted links and receipts for shell activation without executing brew.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_login_activation_does_not_require_a_working_brew_launcher
+  scenario:
+    inputs:
+      environment: Isolated Cellar, native receipts, opt links and executable fixtures
+    action: Invoke the installation or activation boundary and inspect native calls, persisted
+      state and runtime validation.
+  criteria:
+  - id: contract
+    expected: Validate persisted links and receipts for shell activation without executing brew.
+    verification: automated
+  failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
+    boundary.
+  limitations:
+  - Does not certify Homebrew or Node first installation on a fresh user machine.
+  review:
+    status: draft
+- id: forge.homebrew.activation-detects-link-changes-without-receipt-changes
+  title: Reject changed opt targets even when installation receipt hashes remain unchanged
+  purpose: Reject changed opt targets even when installation receipt hashes remain unchanged.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_activation_detects_link_changes_without_receipt_changes
+  scenario:
+    inputs:
+      environment: Isolated Cellar, native receipts, opt links and executable fixtures
+    action: Invoke the installation or activation boundary and inspect native calls, persisted
+      state and runtime validation.
+  criteria:
+  - id: contract
+    expected: Reject changed opt targets even when installation receipt hashes remain unchanged.
+    verification: automated
+  failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
+    boundary.
+  limitations:
+  - Does not certify Homebrew or Node first installation on a fresh user machine.
+  review:
+    status: draft
+- id: forge.homebrew.declared-runtime-probe-detects-real-missing-symbol-with-loader-overrides-removed
+  title: A real Mach-O missing-symbol error is detected by a declared startup probe with loader
+    overrides removed
+  purpose: A real Mach-O missing-symbol error is detected by a declared startup probe with loader
+    overrides removed.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_declared_runtime_probe_detects_real_missing_symbol_with_loader_overrides_removed
+  scenario:
+    inputs:
+      environment: Isolated Cellar, native receipts, opt links and executable fixtures
+    action: Invoke the installation or activation boundary and inspect native calls, persisted
+      state and runtime validation.
+  criteria:
+  - id: contract
+    expected: A real Mach-O missing-symbol error is detected by a declared startup probe with
+      loader overrides removed.
+    verification: automated
+  failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
+    boundary.
+  limitations:
+  - Does not certify Homebrew or Node first installation on a fresh user machine.
+  review:
+    status: draft
+- id: forge.homebrew.macos-missing-homebrew-uses-official-installer-once-and-reports-permissions
+  title: Download the official installer only when Homebrew is missing, reuse the result, and
+    retain permission failures
+  purpose: Download the official installer only when Homebrew is missing, reuse the result,
+    and retain permission failures.
+  binding:
+    adapter: pytest
+    selector: tests/test_pyenv_setup.py::test_macos_missing_homebrew_uses_official_installer_once_and_reports_permissions
+  scenario:
+    inputs:
+      environment: Isolated Cellar, native receipts, opt links and executable fixtures
+    action: Invoke the installation or activation boundary and inspect native calls, persisted
+      state and runtime validation.
+  criteria:
+  - id: contract
+    expected: Download the official installer only when Homebrew is missing, reuse the result,
+      and retain permission failures.
+    verification: automated
+  failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
+    boundary.
+  limitations:
+  - Does not certify Homebrew or Node first installation on a fresh user machine.
+  review:
+    status: draft
+- id: forge.homebrew.macos-homebrew-bootstrap-requires-command-line-tools-first
+  title: Report missing Command Line Tools before downloading or running the Homebrew installer
+  purpose: Report missing Command Line Tools before downloading or running the Homebrew installer.
+  binding:
+    adapter: pytest
+    selector: tests/test_pyenv_setup.py::test_macos_homebrew_bootstrap_requires_command_line_tools_first
+  scenario:
+    inputs:
+      environment: Isolated Cellar, native receipts, opt links and executable fixtures
+    action: Invoke the installation or activation boundary and inspect native calls, persisted
+      state and runtime validation.
+  criteria:
+  - id: contract
+    expected: Report missing Command Line Tools before downloading or running the Homebrew installer.
+    verification: automated
+  failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
+    boundary.
+  limitations:
+  - Does not certify Homebrew or Node first installation on a fresh user machine.
+  review:
+    status: draft
+- id: forge.homebrew.automatic-repair-protects-shared-dependencies-that-native-reinstall-would-upgrade
+  title: Protect shared transitive dependencies that a native repair could upgrade
+  purpose: Protect shared transitive dependencies that a native repair could upgrade.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_automatic_repair_protects_shared_dependencies_that_native_reinstall_would_upgrade
+  scenario: *id001
+  criteria:
+  - id: contract
+    expected: Protect shared transitive dependencies that a native repair could upgrade.
+    verification: automated
+  failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
+    boundary.
+  limitations: *id002
+  review: *id003
+- id: forge.homebrew.automatic-repair-reuses-a-newer-dependency-than-cached-formula-metadata
+  title: Repair the consumer while preserving a newer installed dependency than cached formula
+    metadata
+  purpose: Repair the consumer while preserving a newer installed dependency than cached formula
+    metadata.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_automatic_repair_reuses_a_newer_dependency_than_cached_formula_metadata
+  scenario: *id001
+  criteria:
+  - id: contract
+    expected: Repair the consumer while preserving a newer installed dependency than cached
+      formula metadata.
+    verification: automated
+  failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
+    boundary.
+  limitations: *id002
+  review: *id003

@@ -24,7 +24,7 @@ The five commands are `profile check [NAME]`, `create NAME`, `use NAME`, `show [
 
 The standalone `tools/jforge-pyenv-setup.sh` prepares pyenv and installs Forge from PyPI into its base interpreter. Forge itself never creates a Python environment. Select Python before creating a profile; use a separate Forge home when a preset needs another Python identity.
 
-On macOS, install Homebrew and Xcode Command Line Tools first. Run the setup script from a dedicated directory; it prepares missing native Python build libraries automatically. After sourcing `./activate.sh`, create and select the `macos` profile, then run `jforge apt install node@24`. Node uses the official Homebrew bottle and keeps the selected pyenv Python. See the [bootstrap guide](https://github.com/Pengxuan-Zhu-Phys/Jarvis-Books/blob/main/Docs/Jarvis-Forge/ENVIRONMENTS.md) for the complete sequence.
+On macOS, prepare Xcode Command Line Tools first. Run the setup script from a dedicated directory; it installs missing Homebrew through the official installer, then prepares native Python build libraries. Initial Homebrew prefix provisioning may require administrator authorization. After sourcing `./activate.sh`, create and select the `macos` profile, then run `jforge apt install node@24`. Node uses the official Homebrew bottle and keeps the selected pyenv Python. Native dependency links and startup checks are verified before activation; affected installations are repaired within the package transaction. See the [bootstrap guide](https://github.com/Pengxuan-Zhu-Phys/Jarvis-Books/blob/main/Docs/Jarvis-Forge/ENVIRONMENTS.md) for the complete sequence.
 
 ## Packages and applications
 

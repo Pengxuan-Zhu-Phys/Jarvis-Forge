@@ -9,6 +9,9 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+
+from packaging.version import InvalidVersion, Version
 
 from . import cmake
 from .package_operations import _inside, locked, operation
@@ -50,6 +53,42 @@ class UnusableKeg(ForgeError):
     """A root or its installed dependencies cannot be activated."""
 
 
+class RepairableKeg(UnusableKeg):
+    """A native installation, rather than Python policy, needs repair."""
+
+    def __init__(self, formula, message):
+        super().__init__(message, code=1, hint=f"Repeat jforge apt install {formula} to repair the native installation.")
+        self.formula = formula
+
+
+def _version_at_least(actual, required):
+    """Compare numeric Brew releases/revisions; fail closed for opaque versions."""
+    numeric = r"([0-9]+(?:[.-][0-9]+)*)(?:_([0-9]+))?"
+    left, right = re.fullmatch(numeric, actual), re.fullmatch(numeric, required)
+    if left and right:
+        a = tuple(map(int, re.split(r"[.-]", left[1])))
+        b = tuple(map(int, re.split(r"[.-]", right[1])))
+        width = max(len(a), len(b))
+        return (a + (0,) * (width - len(a)), int(left[2] or 0)) >= (
+            b + (0,) * (width - len(b)), int(right[2] or 0)
+        )
+    try:
+        return Version(actual.replace("_", ".post")) >= Version(required.replace("_", ".post"))
+    except InvalidVersion:
+        return actual == required
+
+
+def _opt_keg(config, name):
+    link = Path(config["prefix"]) / "opt" / name
+    try:
+        target = link.resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise RepairableKeg(name, f"Homebrew opt link is missing or invalid: {link}") from None
+    if not link.is_symlink() or target.parent != Path(config["cellar"]) / name:
+        raise RepairableKeg(name, f"Homebrew opt link points outside the formula's Cellar: {link} -> {target}")
+    return target
+
+
 def configured(home):
     return (home.root / "homebrew.json").is_file()
 
@@ -59,11 +98,15 @@ def _darwin():
         raise ForgeError("Forge Homebrew profiles require macOS.")
 
 
-def _invoke(brew, args, *, timeout=60, logs=None, jobs=None, forbidden=()):
+def _invoke(brew, args, *, timeout=60, logs=None, jobs=None, forbidden=(), clean_loader=False, label="Homebrew"):
     from .runner import _stop
 
     argv = [str(brew), *args]
+    command = args[0] if args else Path(brew).name
     env = {**os.environ, **BREW_ENV}
+    if clean_loader:
+        env = {key: value for key, value in env.items()
+               if not key.startswith("DYLD_") and key not in {"LD_PRELOAD", "LD_LIBRARY_PATH"}}
     if forbidden:
         blocked = set(env.get("HOMEBREW_FORBIDDEN_FORMULAE", "").split()) | set(forbidden)
         env["HOMEBREW_FORBIDDEN_FORMULAE"] = " ".join(sorted(blocked))
@@ -82,7 +125,7 @@ def _invoke(brew, args, *, timeout=60, logs=None, jobs=None, forbidden=()):
         )
     except OSError as exc:
         raise ForgeError(
-            f"Cannot run the Homebrew launcher {brew}: {exc}", code=1
+            f"Cannot run the {label} launcher {brew}: {exc}", code=1
         ) from exc
     with process:
         try:
@@ -96,7 +139,7 @@ def _invoke(brew, args, *, timeout=60, logs=None, jobs=None, forbidden=()):
             if isinstance(exc, KeyboardInterrupt):
                 raise
             raise ForgeError(
-                f"Homebrew {args[0]} timed out after {timeout:g} seconds.", code=1
+                f"{label} {command} timed out after {timeout:g} seconds.", code=1
             ) from exc
     if logs:
         (logs / "brew.stdout.log").write_bytes(out)
@@ -106,7 +149,7 @@ def _invoke(brew, args, *, timeout=60, logs=None, jobs=None, forbidden=()):
             err.decode(errors="replace").strip() or out.decode(errors="replace").strip()
         )
         raise ForgeError(
-            f"Homebrew {args[0]} failed (exit {process.returncode})."
+            f"{label} {command} failed (exit {process.returncode})."
             + (f"\n{detail}" if detail else ""),
             code=1,
         )
@@ -327,36 +370,40 @@ def _core_installations(config):
     }
 
 
-def _selected_kegs(config, installed, names, *, roots, deferred=None):
-    """Follow the recorded runtime dependency versions of installed Core kegs."""
+def _selected_kegs(config, installed, names, *, roots, deferred=None, repairs=None):
+    """Audit the active kegs against recorded dependency requirements."""
     packages = {}
 
-    def visit(selection, name, root, version=None):
+    def visit(selection, name, root, requirement=None, consumer=None):
         name = _formula(name)
         _forbid_python(name, root)
         row = installed.get(name)
         if not row:
-            raise UnusableKeg(
-                f"Required Homebrew formula {name!r} is missing for {root!r}."
-            )
+            raise RepairableKeg(name, f"Required Homebrew formula {name!r} is missing for {root!r}.")
         versions = row.get("installed", [])
-        if version is None:
-            opt = Path(config["prefix"]) / "opt" / name
-            try:
-                version = opt.resolve(strict=True).name
-            except FileNotFoundError:
-                if len(versions) != 1:
-                    raise UnusableKeg(
-                        f"Cannot select the active Homebrew keg for {name!r}."
-                    ) from None
-                version = versions[0]["version"]
-        match = next(
-            (item for item in versions if item.get("version") == version), None
-        )
+        target = _opt_keg(config, name)
+        version = target.name
+        match = next((item for item in versions if item.get("version") == version), None)
         if match is None or not isinstance(match.get("runtime_dependencies"), list):
-            raise UnusableKeg(
-                f"Cannot audit the Homebrew installation of {name}@{version}."
-            )
+            raise RepairableKeg(name, f"Cannot audit the active Homebrew keg {name}@{version}.")
+        if requirement:
+            expected = requirement.get("pkg_version") or requirement.get("version")
+            if not requirement.get("pkg_version") and requirement.get("revision"):
+                expected = f"{expected}_{requirement['revision']}"
+            if not isinstance(expected, str) or not expected:
+                raise ForgeError(f"Missing Homebrew dependency version for {name!r}.")
+            if not _version_at_least(version, expected):
+                raise RepairableKeg(name, f"Homebrew dependency {name} requires at least {expected}; opt selects {version}.")
+            required_abi = requirement.get("compatibility_version")
+            receipt = target / "INSTALL_RECEIPT.json"
+            source = read_json(receipt).get("source", {}) if receipt.is_file() else {}
+            if not isinstance(source, dict) or not isinstance(source.get("versions", {}), dict):
+                raise RepairableKeg(name, f"Invalid Homebrew installation evidence: {receipt}")
+            actual_abi = source.get("versions", {}).get("compatibility_version")
+            if actual_abi is None and row.get("versions", {}).get("stable") == version.split("_", 1)[0]:
+                actual_abi = row.get("compatibility_version")
+            if required_abi is not None and actual_abi is not None and actual_abi != required_abi:
+                raise RepairableKeg(consumer or root, f"Homebrew dependency {name}@{version} has compatibility version {actual_abi}; {consumer or root} records {required_abi}.")
         if name == "node@24" and match.get("poured_from_bottle") is not True:
             raise UnusableKeg(
                 "Node.js 24 requires an official Homebrew bottle.",
@@ -370,14 +417,12 @@ def _selected_kegs(config, installed, names, *, roots, deferred=None):
             return
         record = _keg(config, row, match)
         prefix = Path(record["prefix"])
-        if (
-            not prefix.is_dir()
-            or not prefix.resolve().is_relative_to(Path(config["cellar"]))
-            or not record["receipt_sha256"]
-        ):
+        if not prefix.is_dir() or not prefix.resolve().is_relative_to(Path(config["cellar"])):
             raise UnusableKeg(
                 f"Missing Homebrew installation evidence for {name}@{version}."
             )
+        if not record["receipt_sha256"]:
+            raise RepairableKeg(name, f"Missing Homebrew installation receipt for {name}@{version}.")
         dependencies = []
         for dep in match["runtime_dependencies"]:
             if not isinstance(dep, dict) or not isinstance(dep.get("full_name"), str):
@@ -386,30 +431,37 @@ def _selected_kegs(config, installed, names, *, roots, deferred=None):
             _forbid_python(dependency, root)
             dep_version = dep.get("pkg_version") or dep.get("version")
             if not isinstance(dep_version, str) or not dep_version:
-                raise ForgeError(
-                    f"Missing Homebrew dependency version for {dependency!r}."
-                )
-            dependencies.append((dependency, dep_version))
-        record["node"] = {"dependencies": [{"name": dep[0]} for dep in dependencies]}
+                raise ForgeError(f"Missing Homebrew dependency version for {dependency!r}.")
+            dependencies.append((dependency, dep))
+        record["node"] = {"dependencies": [
+            {"name": dep, "recorded_version": requirement.get("pkg_version") or requirement.get("version"),
+             "compatibility_version": requirement.get("compatibility_version")}
+            for dep, requirement in dependencies
+        ]}
         record["hash"] = record["install_id"]
         selection[name] = {**record, "automatic": name not in roots}
-        for dependency, dep_version in dependencies:
-            visit(selection, dependency, root, dep_version)
+        for dependency, requirement in dependencies:
+            visit(selection, dependency, root, requirement, name)
 
     for name in names:
         candidate = packages.copy() if deferred is not None else packages
         try:
             visit(candidate, name, name)
+            if deferred is not None:
+                _runtime_checks(config, list(candidate.values()))
         except UnusableKeg as exc:
-            if deferred is None:
+            if repairs is not None and isinstance(exc, RepairableKeg):
+                repairs[exc.formula] = str(exc)
+            elif deferred is not None:
+                deferred[name] = str(exc)
+            else:
                 raise
-            deferred[name] = str(exc)
         else:
             packages = candidate
     return list(packages.values())
 
 
-def _audit_install(config, roots):
+def _audit_install(config, roots, *, bottle_only=False):
     audited = {}
     for name in roots:
         _forbid_python(name, name)
@@ -431,7 +483,7 @@ def _audit_install(config, roots):
         # Node's official bottle does not use its source recipe's Python tools.
         # Retain the full list so Brew itself can veto a Python install at execution.
         runtime = dependencies
-        if name == "node@24":
+        if bottle_only or name == "node@24":
             runtime = _invoke(
                 config["brew"], ["deps", "--formula", "--full-name", target]
             ).splitlines()
@@ -448,7 +500,7 @@ def _audit_install(config, roots):
                 f"Cannot audit official Homebrew formula {name!r}. Use its canonical formula name."
             )
         keys = ["dependencies", "recommended_dependencies"]
-        if name != "node@24":
+        if not bottle_only and name != "node@24":
             keys.append("build_dependencies")
         else:
             dependencies = list(dict.fromkeys([
@@ -462,18 +514,165 @@ def _audit_install(config, roots):
     return audited
 
 
-def _brew_transaction(config, verb, names, audited, *, preview=False, **options):
+def _brew_transaction(config, verb, names, audited, *, preview=False, bottle_only=False, **options):
     args = [verb]
     if preview:
         args.append("--dry-run")
     args.append("--formula")
-    if "node@24" in names:
+    if bottle_only or "node@24" in names:
         args.append("--force-bottle")
         options["forbidden"] = PYTHON_TOOLS | {
-            dep for dep in audited["node@24"] if PYTHON.match(dep)
+            dep for dependencies in audited.values() for dep in dependencies if PYTHON.match(dep)
         }
     args.extend("homebrew/core/" + name for name in names)
     return _invoke(config["brew"], args, **options)
+
+
+def _runtime_checks(config, packages, *, logs=None):
+    """Validate actual links and declared bounded startup probes, without loader overrides."""
+    policies = read_json(Path(__file__).parent / "card/homebrew_checks.json")["formulae"]
+    evidence = []
+    for row in packages:
+        name = row["name"]
+        _forbid_python(name, name)
+        target = _opt_keg(config, name)
+        if target != Path(row["prefix"]):
+            raise RepairableKeg(name, f"Homebrew opt selects {target}; profile audit selected {row['prefix']}.")
+        receipt = Path(row["receipt"])
+        if not receipt.is_file() or digest(receipt) != row["receipt_sha256"]:
+            raise RepairableKeg(name, f"Homebrew receipt changed during runtime verification: {receipt}")
+        directory = logs / name if logs else None
+        if directory:
+            directory.mkdir(parents=True, exist_ok=True)
+        try:
+            _invoke(config["brew"], ["linkage", "--test", "homebrew/core/" + name],
+                    logs=directory, clean_loader=True)
+        except ForgeError as exc:
+            raise RepairableKeg(name, f"Homebrew runtime linkage failed for {name}:\n{exc}") from exc
+        probes = []
+        for index, check in enumerate(policies.get(name, {}).get("checks", []), 1):
+            executable = target / check["argv"][0]
+            if not executable.is_file() or not executable.resolve().is_relative_to(target):
+                raise RepairableKeg(name, f"Runtime executable is missing or leaves its keg: {executable}")
+            probe_logs = directory / f"{index:04d}-check" if directory else None
+            if probe_logs:
+                probe_logs.mkdir(parents=True, exist_ok=True)
+            try:
+                output = _invoke(executable, check["argv"][1:], timeout=30, logs=probe_logs,
+                                 clean_loader=True, label="Runtime check")
+            except ForgeError as exc:
+                raise RepairableKeg(name, f"Homebrew startup check failed for {name}:\n{exc}") from exc
+            if not re.search(check.get("stdout_pattern", ""), output):
+                raise RepairableKeg(name, f"Unexpected startup check output for {name}: {output.strip()}")
+            probes.append({"argv": [str(executable), *check["argv"][1:]],
+                           "executable_sha256": digest(executable), "stdout": output.strip()})
+        evidence.append({"name": name, "opt_target": str(target), "linkage": "passed", "checks": probes})
+    return evidence
+
+
+def _healthy_packages(home, config, roots, directory, *, timeout, jobs, progress=None):
+    """Repair each affected formula at most once, then verify the complete closure."""
+    attempted, history, backups, links = set(), [], {}, {}
+    completed = False
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            installed = _core_installations(config)
+            problems = {}
+            packages = _selected_kegs(config, installed, roots, roots=roots, repairs=problems)
+            if not problems:
+                try:
+                    _runtime_checks(config, packages, logs=directory / "runtime-checks")
+                except RepairableKeg as exc:
+                    problems[exc.formula] = str(exc)
+            if not problems:
+                completed = True
+                return packages, history
+            if attempted & problems.keys():
+                raise ForgeError("Homebrew runtime repair did not restore a working installation.\n" +
+                                 "\n".join(problems.values()), code=1)
+            targets = list(problems)
+            audited = _audit_install(config, targets, bottle_only=True)
+            resolved = _resolved_packages(config, targets)
+            available = {row["name"]: row for row in resolved}
+            _, ownership = _ownership(config)
+            other_refs = {prefix for scope, prefixes in ownership["references"].items()
+                          if scope != str(home.root) and (Path(scope) / "packages.json").is_file()
+                          for prefix in prefixes}
+            affected = []
+            for name in available:
+                candidates = installed.get(name, {}).get("installed", [])
+                if name not in targets:
+                    try:
+                        active = _opt_keg(config, name)
+                    except RepairableKeg:
+                        active = None
+                    if active is not None and _version_at_least(active.name, available[name]["version"]):
+                        continue
+                for item in candidates:
+                    record = _keg(config, installed[name], item)
+                    if record["prefix"] in other_refs:
+                        raise ForgeError(f"Cannot automatically repair shared Homebrew formula {name}; another profile references {record['prefix']}.")
+                    if not _version_at_least(available[name]["version"], record["version"]):
+                        raise ForgeError(f"Homebrew offers {name}@{available[name]['version']}, older than installed {record['version']}; automatic repair will not downgrade it.")
+                    affected.append({**record, "hash": record["install_id"]})
+            from .package_lifecycle import protect_apps
+            protect_apps(home, affected)
+            _writable(config)
+            # Preserve only the native kegs that a same-version reinstall can replace.
+            # New dependency kegs may remain installed after failure, as with install.
+            for name in targets:
+                prefix = Path(config["cellar"]) / name / available[name]["version"]
+                if prefix.is_dir() and prefix not in backups:
+                    backup = directory / "rollback" / f"{name}-{available[name]['version']}"
+                    backup.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copytree(prefix, backup, symlinks=True)
+                    backups[prefix] = backup
+            for row in resolved:
+                link = Path(config["prefix"]) / "opt" / row["name"]
+                if link not in links:
+                    if link.exists() and not link.is_symlink():
+                        raise ForgeError(f"Homebrew opt entry is not a symlink; preserving it: {link}")
+                    links[link] = os.readlink(link) if link.is_symlink() else None
+            if progress:
+                progress("Repair Homebrew runtime · " + ", ".join(targets))
+            attempt = directory / "native-repairs" / f"{len(history) + 1:04d}-repair"
+            attempt.mkdir(parents=True, exist_ok=True)
+            absent = [name for name in targets if not installed.get(name, {}).get("installed")]
+            present = [name for name in targets if name not in absent]
+            entry = {"formulae": targets, "reasons": problems, "install": absent,
+                     "reinstall": present, "bottle_only": True}
+            history.append(entry)
+            write_json(directory / "native-repairs.json", history)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ForgeError("Homebrew runtime repair exceeded the operation timeout.", code=1)
+            try:
+                for verb, batch in (("install", absent), ("reinstall", present)):
+                    if batch:
+                        logs = attempt / verb
+                        logs.mkdir()
+                        _brew_transaction(config, verb, batch, audited, bottle_only=True,
+                                          timeout=max(0.1, deadline - time.monotonic()), jobs=jobs, logs=logs)
+            finally:
+                _remember_owned(config, installed, _core_installations(config))
+            attempted.update(targets)
+    except BaseException:
+        for prefix, backup in backups.items():
+            if prefix.exists():
+                shutil.rmtree(prefix)
+            backup.rename(prefix)
+        for link, target in links.items():
+            if link.is_symlink():
+                link.unlink()
+            if target is not None and not link.exists():
+                link.symlink_to(target)
+        raise
+    finally:
+        if completed:
+            for backup in backups.values():
+                if backup.exists():
+                    shutil.rmtree(backup)
 
 
 def _activation_paths(packages):
@@ -492,6 +691,7 @@ def _activation_paths(packages):
 
 def _publish(home, roots, packages, revision):
     directory = _inside(home, home.root / "runtime")
+    checks = _runtime_checks(config=settings(home), packages=packages)
     paths = _activation_paths(packages)
     adapter = cmake.write_environment(
         directory / "homebrew-environment.sh", paths=paths
@@ -503,6 +703,7 @@ def _publish(home, roots, packages, revision):
         "packages": packages,
         "activation": str(entry),
         "paths": paths,
+        "runtime_checks": checks,
         "script_sha256": {path.name: digest(path) for path in (entry, adapter)},
     }
     write_json(
@@ -561,6 +762,9 @@ def environment_path(home):
             hint="jforge env repair",
         )
     for row in state["packages"]:
+        opt = Path(row["opt_prefix"])
+        if not opt.is_symlink() or opt.resolve() != Path(row["prefix"]):
+            raise RepairableKeg(row["name"], f"Homebrew opt no longer selects the recorded keg: {row['prefix']}")
         receipt = Path(row["receipt"])
         if not receipt.is_file() or digest(receipt) != row["receipt_sha256"]:
             raise ForgeError(
@@ -689,13 +893,25 @@ def transact(
             if action == "remove"
             else [name for name in roots if name not in installed]
         )
+        native_repairs = {} if action != "remove" else None
         packages = _selected_kegs(
             config,
             installed,
             [name for name in roots if name not in missing],
             roots=roots,
             deferred=deferred,
+            repairs=native_repairs,
         )
+        if native_repairs is not None and not native_repairs:
+            try:
+                _runtime_checks(config, packages)
+            except RepairableKeg as exc:
+                native_repairs[exc.formula] = str(exc)
+        repair_rows = _resolved_packages(config, list(native_repairs)) if native_repairs else []
+        if native_repairs:
+            repair_audit = _audit_install(config, list(native_repairs), bottle_only=True)
+            _brew_transaction(config, "install", list(native_repairs), repair_audit,
+                              preview=True, bottle_only=True)
         audited = _audit_install(config, missing)
         resolved = _resolved_packages(config, missing) if missing else []
         native = (
@@ -709,13 +925,14 @@ def transact(
             "roots": roots,
             "packages": packages,
             "would_install": missing,
+            "would_repair": native_repairs or {},
             "audited_dependencies": audited,
             "deferred_roots": deferred or {},
             "dry_run": dry_run or action == "check",
             "parallelism": parallel,
             "resolved_packages": resolved,
             "native_plan": native,
-            "changes": {"install": resolved, "rebuild": [], "remove": removals},
+            "changes": {"install": resolved, "rebuild": repair_rows, "remove": removals},
         }
 
     if preview:
@@ -765,12 +982,12 @@ def transact(
                     # Those kegs still belong to Forge and can later be reclaimed.
                     _remember_owned(config, before_install, _core_installations(config))
             packages = plan["packages"]
-            if plan["would_install"]:
-                after_install = _core_installations(config)
-                _remember_owned(config, before_install, after_install)
-                packages = _selected_kegs(
-                    config, after_install, plan["roots"], roots=plan["roots"]
+            if action != "remove":
+                packages, native_repairs = _healthy_packages(
+                    home, config, plan["roots"], directory,
+                    timeout=timeout, jobs=jobs, progress=progress,
                 )
+                result["native_repairs"] = native_repairs
             if progress:
                 progress("[4/4] Publish Homebrew activation")
             previous_files = _profile_files(home)
@@ -1303,9 +1520,10 @@ def _upgrade_or_rebuild(
                     )
                 finally:
                     _remember_owned(config, before, _core_installations(config))
-            packages = _selected_kegs(
-                config, _core_installations(config), plan["roots"], roots=plan["roots"]
+            packages, native_repairs = _healthy_packages(
+                home, config, plan["roots"], op, timeout=timeout, jobs=jobs, progress=progress,
             )
+            result["native_repairs"] = native_repairs
             state = _publish(home, plan["roots"], packages, op.name)
             _remember_reference(home, config, packages)
             from .unified_profiles import refresh_activation, sync_definition

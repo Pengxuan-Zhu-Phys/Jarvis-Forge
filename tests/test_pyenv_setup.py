@@ -129,6 +129,20 @@ esac
             probe = 'source "$1/activate.sh"; source "$1/activate.sh"; jforge --version; command python -m jarvis_forge --version'
             assert run([executable, *options, "-c", probe, "probe", str(root)]).stdout.splitlines() == [
                 "Jarvis-Forge 1.2.3", "Jarvis-Forge 1.2.3"]
+    chosen = tmp_path / "caller-python/bin"
+    chosen.mkdir(parents=True)
+    selected = chosen / "python"
+    selected.write_text("#!/bin/sh\necho selected-by-caller\n")
+    selected.chmod(0o755)
+    foreign_env = {**env, "PYENV_ROOT": str(tmp_path / "caller-pyenv"),
+                   "PATH": str(chosen) + os.pathsep + env["PATH"]}
+    for shell, options in (("bash", ["--noprofile", "--norc"]), ("zsh", ["-f"])):
+        if executable := shutil.which(shell):
+            result = subprocess.run([executable, *options, "-c",
+                                     'source "$1/activate.sh"; source "$1/activate.sh"; command python',
+                                     "probe", str(root)], env=foreign_env, cwd=root,
+                                    capture_output=True, text=True, check=True)
+            assert result.stdout.strip() == "selected-by-caller"
     assert list(login.iterdir()) == []
 
 
@@ -323,3 +337,47 @@ def test_bootstrap_budget_obeys_affinity_and_ancestor_cgroup_limits(tmp_path, le
 def test_bootstrap_budget_caps_unrestricted_compiles(tmp_path):
     result = run_helpers(tmp_path, 'getconf() { printf "64\\n"; }\navailable_build_jobs absent-proc\n')
     assert result.returncode == 0 and result.stdout.strip() == "16", result.stderr
+
+
+@pytest.mark.parametrize("installer_fails", [False, True])
+def test_macos_missing_homebrew_uses_official_installer_once_and_reports_permissions(tmp_path, installer_fails):
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    xcode = tools / "xcode-select"
+    xcode.write_text("#!/bin/sh\nexit 0\n")
+    xcode.chmod(0o755)
+    installer = tmp_path / "official-installer"
+    installer.write_text("#!/bin/bash\necho official-installer-output\n" + (
+        "echo administrator-permission-required >&2\nexit 43\n" if installer_fails else
+        "mkdir -p native/bin\nprintf '#!/bin/sh\\nexit 0\\n' > native/bin/brew\nchmod +x native/bin/brew\n"))
+    curl = tools / "curl"
+    curl.write_text('#!/bin/sh\nprintf \'%s\\n\' "$*" >> curl-call\nwhile [ "$#" -gt 0 ]; do\n    if [ "$1" = --output ]; then destination=$2; shift 2; else shift; fi\ndone\ncp "$INSTALLER_FIXTURE" "$destination"\n')
+    curl.chmod(0o755)
+    commands = 'platform=Darwin\nfind_homebrew() {\n    if [[ -x "$bootstrap_root/native/bin/brew" ]]; then\n        printf \'%s\\n\' "$bootstrap_root/native/bin/brew"\n    else\n        return 1\n    fi\n}\nensure_homebrew\nensure_homebrew\n'
+    result = run_helpers(tmp_path, commands, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}",
+                         INSTALLER_FIXTURE=str(installer))
+    calls = (tmp_path / "curl-call").read_text().splitlines()
+    assert len(calls) == 1
+    assert calls[0].endswith("https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh")
+    log = tmp_path / "jforge-bootstrap/logs/homebrew-install.log"
+    assert "official-installer-output" in log.read_text()
+    if installer_fails:
+        assert result.returncode != 0
+        assert "administrator permission" in result.stderr
+        assert "administrator-permission-required" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+        assert (tmp_path / "native/bin/brew").is_file()
+
+
+def test_macos_homebrew_bootstrap_requires_command_line_tools_first(tmp_path):
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    executable = tools / "xcode-select"
+    executable.write_text("#!/bin/sh\nexit 2\n")
+    executable.chmod(0o755)
+    result = run_helpers(tmp_path, "platform=Darwin\nensure_homebrew\n",
+                         PATH=f"{tools}{os.pathsep}{os.environ['PATH']}")
+    assert result.returncode != 0
+    assert "xcode-select --install" in result.stderr
+    assert not (tmp_path / "jforge-bootstrap/homebrew-install.sh").exists()

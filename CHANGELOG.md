@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.8
+
+### Added
+
+- The standalone macOS setup script installs missing Homebrew through its official installer and makes it available after activation while preserving the selected pyenv Python. Initial system-prefix setup may require administrator authorization.
+
+### Fixed
+
+- Resolve Homebrew runtime dependencies to active, compatible kegs instead of requiring every historical version in an installation receipt to remain installed.
+- Check native dependency links and declared startup probes before activating packages. Recover missing or damaged installations with bounded bottle-only repairs; failed repairs preserve the previous profile state and restore replaced target kegs and captured links.
+- Refuse automatic repair that would downgrade an installation or replace kegs referenced by another profile or an enabled application. Native repair logs and runtime-check evidence are retained with the operation.
+
 ## 1.2.7
 
 ### Added

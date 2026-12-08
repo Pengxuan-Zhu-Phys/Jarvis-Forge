@@ -41,8 +41,10 @@ if verb == "--prefix":
 elif verb == "--cellar":
     print(prefix / "Cellar")
 elif verb == "info":
+    metadata = prefix / "formula-metadata.json"
+    extra = json.loads(metadata.read_text()).get(target,{}) if metadata.exists() else {}
     print(json.dumps({"formulae": list(rows.values()) if options[-1] == "--installed"
-                      else [{"name": target, "tap": "homebrew/core", "versions":{"stable":json.loads((prefix/"available.json").read_text()).get(target,"1.0")} if (prefix/"available.json").exists() else {"stable":"1.0"}, "dependencies":[]}]}))
+                      else [{"name": target, "tap": "homebrew/core", "versions":{"stable":json.loads((prefix/"available.json").read_text()).get(target,"1.0")} if (prefix/"available.json").exists() else {"stable":"1.0"}, "dependencies":[], **extra}]}))
 elif verb == "formulae":
     print("eigen\\ngsl\\nneeds-python\\nroot")
 elif verb == "deps":
@@ -55,6 +57,10 @@ elif verb == "deps":
             print("python@3.13")
     if target == "needs-python":
         print("native-library\\npython@3.14")
+elif verb == "linkage":
+    failures = prefix / "linkage-fail.json"
+    if failures.exists() and target in json.loads(failures.read_text()):
+        sys.exit("broken runtime linkage for " + target)
 elif verb == "search":
     print("eigen: Linear algebra")
 elif verb in {"install","upgrade","reinstall"}:
@@ -77,6 +83,17 @@ elif verb in {"install","upgrade","reinstall"}:
         (prefix / "opt" / name).symlink_to(keg)
         rows[name] = {"name": name, "tap": "homebrew/core",
                       "installed": ([item for item in rows.get(name,{}).get("installed",[]) if item["version"]!=version]+[{"version":version,"runtime_dependencies":[],"poured_from_bottle":not bool(os.environ.get("FAKE_NODE_SOURCE"))}])}
+        repaired = prefix / "repair-rows.json"
+        if repaired.exists() and name in json.loads(repaired.read_text()):
+            rows[name]["installed"][-1]["runtime_dependencies"] = json.loads(repaired.read_text())[name]
+        if name == "node@24":
+            (keg / "bin").mkdir()
+            node = keg / "bin/node"
+            node.write_text(chr(10).join(["#!/bin/sh", 'if [ -n "$FAKE_NODE_RUNTIME_FAIL" ]; then echo missing-symbol >&2; exit 1; fi', "echo v24.0.0", ""]))
+            node.chmod(0o755)
+        failures = prefix / "linkage-fail.json"
+        if (prefix / "repair-fixes-linkage").is_file() and failures.is_file():
+            failures.write_text(json.dumps([item for item in json.loads(failures.read_text()) if item != name]))
         installed.write_text(json.dumps(rows))
         if os.getenv("FAKE_BREW_FAIL"):
             sys.stderr.write("simulated install failure after writing a keg\\n")
@@ -330,7 +347,7 @@ def test_spack_build_step_reports_homebrew_boundary(setup_brew, tmp_path):
     assert not writes()
 
 
-def test_reuse_preserves_recorded_dependency_version(setup_brew):
+def test_reuse_resolves_recorded_dependencies_to_the_active_compatible_keg(setup_brew):
     cli, prefix, _, writes = setup_brew
     cli("apt", "install", "gsl")
     inventory = prefix / "installed.json"
@@ -349,9 +366,9 @@ def test_reuse_preserves_recorded_dependency_version(setup_brew):
     other("profile","use","macos")
     selected = other("apt", "install", "eigen")["packages"]
     dependency = next(row for row in selected if row["name"] == "gsl")
-    assert dependency["version"] == "1.0"
+    assert dependency["version"] == "2.0"
     assert dependency["automatic"]
-    assert other("apt", "install", "gsl", status=2)["error"]["message"].endswith("keg of 'gsl'.")
+    assert other("apt", "install", "gsl")["roots"] == ["eigen", "gsl"]
     assert [call["args"][0] for call in writes()] == ["install"]
 
 
@@ -480,3 +497,246 @@ def test_node_reuse_audits_actual_transitive_runtime_dependencies(setup_brew, de
     with pytest.raises(brew.UnusableKeg, match=dependency):
         brew._selected_kegs(brew.settings(home), rows, ["node@24"], roots=["node@24"])
     assert writes() == before
+
+
+def native_keg(prefix, rows, name, version, dependencies=(), *, active=False, abi=None):
+    keg = prefix / "Cellar" / name / version
+    (keg / "lib/pkgconfig").mkdir(parents=True)
+    receipt = {"source": {"versions": {"compatibility_version": abi}}}
+    (keg / "INSTALL_RECEIPT.json").write_text(json.dumps(receipt))
+    rows.setdefault(name, {"name": name, "tap": "homebrew/core", "installed": []})["installed"].append({
+        "version": version, "poured_from_bottle": True,
+        "runtime_dependencies": [{"full_name": n, "pkg_version": v} for n, v in dependencies],
+    })
+    if active:
+        link = prefix / "opt" / name
+        link.unlink(missing_ok=True)
+        link.symlink_to(keg)
+    if name == "node@24":
+        (keg / "bin").mkdir()
+        node = keg / "bin/node"
+        node.write_text("#!/bin/sh\necho v24.23.0\n")
+        node.chmod(0o755)
+    return keg
+
+
+def test_historical_certificate_receipt_reuses_updated_installed_data(setup_brew):
+    cli, prefix, home, writes = setup_brew
+    rows = read_json(prefix / "installed.json")
+    native_keg(prefix, rows, "ca-certificates", "2026-12-03", active=True)
+    native_keg(prefix, rows, "openssl@4", "4.1.1", [("ca-certificates", "2026-11-05")], active=True)
+    native_keg(prefix, rows, "node@24", "24.23.0", [("openssl@4", "4.1.1")], active=True)
+    write_json(prefix / "installed.json", rows)
+    result = cli("apt", "install", "node@24")
+    assert next(p for p in result["packages"] if p["name"] == "ca-certificates")["version"] == "2026-12-03"
+    assert result["native_repairs"] == []
+    assert not writes()
+    assert len(brew.current(home)["runtime_checks"]) == 3
+
+
+def test_stale_opt_link_is_repaired_before_node_is_published(setup_brew):
+    cli, prefix, home, writes = setup_brew
+    rows = read_json(prefix / "installed.json")
+    old = native_keg(prefix, rows, "openssl@4", "4.0.1", active=True)
+    native_keg(prefix, rows, "openssl@4", "4.1.1")
+    native_keg(prefix, rows, "node@24", "24.23.0", [("openssl@4", "4.1.1")], active=True)
+    write_json(prefix / "installed.json", rows)
+    write_json(prefix / "available.json", {"openssl@4": "4.1.1"})
+    preview = cli("apt", "install", "node@24", "--dry-run")
+    assert list(preview["would_repair"]) == ["openssl@4"]
+    assert (prefix / "opt/openssl@4").resolve() == old and not writes()
+    result = cli("apt", "install", "node@24")
+    assert (prefix / "opt/openssl@4").resolve().name == "4.1.1"
+    assert [call["args"] for call in writes()] == [["reinstall", "--formula", "--force-bottle", "homebrew/core/openssl@4"]]
+    assert result["native_repairs"][0]["formulae"] == ["openssl@4"]
+    assert (Path(result["path"]) / "native-repairs.json").is_file()
+    assert brew.environment_path(home)
+    assert cli("apt", "install", "node@24")["native_repairs"] == []
+    assert len(writes()) == 1
+
+
+def test_failed_native_repair_preserves_profile_and_existing_keg_and_link(setup_brew, monkeypatch):
+    cli, prefix, home, writes = setup_brew
+    cli("apt", "install", "eigen")
+    previous = (home.root / "packages.json").read_bytes()
+    rows = read_json(prefix / "installed.json")
+    old = native_keg(prefix, rows, "gsl", "1.0", active=True)
+    target = native_keg(prefix, rows, "gsl", "2.0")
+    (target / "original").write_text("keep")
+    native_keg(prefix, rows, "app", "1.0", [("gsl", "2.0")], active=True)
+    write_json(prefix / "installed.json", rows)
+    write_json(prefix / "available.json", {"gsl": "2.0"})
+    monkeypatch.setenv("FAKE_BREW_FAIL", "1")
+    result = cli("apt", "install", "app", status=1)
+    assert "simulated install failure" in result["error"]["message"]
+    assert (target / "original").read_text() == "keep"
+    assert (prefix / "opt/gsl").resolve() == old
+    assert (home.root / "packages.json").read_bytes() == previous
+    assert len(writes()) == 1
+
+
+def test_startup_failure_has_one_repair_attempt_and_never_publishes(setup_brew, monkeypatch):
+    cli, prefix, home, writes = setup_brew
+    before = (home.root / "packages.json").read_bytes()
+    monkeypatch.setenv("FAKE_NODE_RUNTIME_FAIL", "1")
+    result = cli("apt", "install", "node@24", status=1)
+    assert "did not restore" in result["error"]["message"]
+    assert "missing-symbol" in result["error"]["message"]
+    assert [call["args"][0] for call in writes()] == ["install", "reinstall"]
+    assert (home.root / "packages.json").read_bytes() == before
+
+
+def test_runtime_repair_refuses_kegs_referenced_by_another_profile(setup_brew):
+    cli, prefix, home, writes = setup_brew
+    cli("apt", "install", "eigen")
+    other = cli.in_home("other-forge")
+    other("profile", "create", "macos")
+    other("profile", "use", "macos")
+    other("apt", "install", "eigen")
+    write_json(prefix / "linkage-fail.json", ["eigen"])
+    before = (home.root / "packages.json").read_bytes()
+    result = cli("apt", "install", "eigen", status=2)
+    assert "another profile references" in result["error"]["message"]
+    assert (home.root / "packages.json").read_bytes() == before and not writes()
+
+
+def test_runtime_repair_does_not_downgrade_a_newer_installed_keg(setup_brew):
+    cli, prefix, _, writes = setup_brew
+    rows = read_json(prefix / "installed.json")
+    native_keg(prefix, rows, "gsl", "3.0", active=True)
+    write_json(prefix / "installed.json", rows)
+    write_json(prefix / "available.json", {"gsl": "2.0"})
+    write_json(prefix / "linkage-fail.json", ["gsl"])
+    result = cli("apt", "install", "gsl", status=2)
+    assert "will not downgrade" in result["error"]["message"]
+    assert not writes()
+
+
+def test_incompatible_dependency_repairs_consumer_instead_of_accepting_newer_abi(setup_brew):
+    cli, prefix, _, writes = setup_brew
+    rows = read_json(prefix / "installed.json")
+    native_keg(prefix, rows, "gsl", "2.0", active=True, abi=2)
+    native_keg(prefix, rows, "app", "1.0", [("gsl", "1.0")], active=True)
+    rows["app"]["installed"][0]["runtime_dependencies"][0]["compatibility_version"] = 1
+    write_json(prefix / "installed.json", rows)
+    result = cli("apt", "install", "app")
+    assert result["native_repairs"][0]["formulae"] == ["app"]
+    assert writes()[0]["args"][-1] == "homebrew/core/app"
+
+
+@pytest.mark.parametrize("actual,required,expected", [
+    ("2026-12-03", "2026-11-05", True), ("4.0.1", "4.1.1", False),
+    ("4.1.1_1", "4.1.1", True), ("4.1.1", "4.1.1_1", False),
+    ("4.1", "4.1.0", True), ("unknown-new", "unknown-old", False),
+])
+def test_homebrew_dependency_minimum_version_is_conservative(actual, required, expected):
+    assert brew._version_at_least(actual, required) is expected
+
+
+def test_missing_transitive_formula_is_installed_without_rebuilding_consumer(setup_brew):
+    cli, prefix, _, writes = setup_brew
+    rows = read_json(prefix / "installed.json")
+    native_keg(prefix, rows, "app", "1.0", [("gsl", "2.0")], active=True)
+    write_json(prefix / "installed.json", rows)
+    write_json(prefix / "available.json", {"gsl": "2.0"})
+    result = cli("apt", "install", "app")
+    assert next(row for row in result["packages"] if row["name"] == "gsl")["version"] == "2.0"
+    assert [call["args"] for call in writes()] == [["install", "--formula", "--force-bottle", "homebrew/core/gsl"]]
+    assert result["native_repairs"][0]["install"] == ["gsl"]
+
+
+def test_login_activation_does_not_require_a_working_brew_launcher(setup_brew):
+    cli, prefix, home, _ = setup_brew
+    cli("apt", "install", "eigen")
+    (prefix / "bin/brew").unlink()
+    assert Path(brew.environment_path(home)).is_file()
+
+
+def test_activation_detects_link_changes_without_receipt_changes(setup_brew):
+    cli, prefix, home, _ = setup_brew
+    cli("apt", "install", "eigen")
+    rows = read_json(prefix / "installed.json")
+    replacement = native_keg(prefix, rows, "eigen", "2.0")
+    link = prefix / "opt/eigen"
+    link.unlink()
+    link.symlink_to(replacement)
+    with pytest.raises(brew.RepairableKeg, match="no longer selects"):
+        brew.environment_path(home)
+
+
+@pytest.mark.skipif(sys.platform != "darwin" or shutil.which("cc") is None, reason="requires macOS Mach-O compiler")
+def test_declared_runtime_probe_detects_real_missing_symbol_with_loader_overrides_removed(setup_brew, tmp_path, monkeypatch):
+    import os
+
+    _, prefix, _, writes = setup_brew
+    rows = read_json(prefix / "installed.json")
+    provider = native_keg(prefix, rows, "fixture-lib", "1.0", active=True)
+    app = native_keg(prefix, rows, "fixture-app", "1.0", [("fixture-lib", "1.0")], active=True)
+    native = tmp_path / "native"
+    native.mkdir()
+    newest = native / "libfixture.dylib"
+    source = native / "provider.c"
+    source.write_text("int added_fixture_symbol(void) { return 42; }\n")
+    install_name = str(prefix / "opt/fixture-lib/lib/libfixture.dylib")
+    subprocess.run([shutil.which("cc"), "-dynamiclib", str(source), "-Wl,-install_name,"+install_name,
+                    "-o", str(newest)], check=True, capture_output=True)
+    consumer = native / "consumer.c"
+    consumer.write_text("extern int added_fixture_symbol(void); int check(void) { return added_fixture_symbol(); }\n")
+    consumer_lib = app / "lib/consumer.dylib"
+    subprocess.run([shutil.which("cc"), "-dynamiclib", str(consumer), str(newest), "-o", str(consumer_lib)],
+                   check=True, capture_output=True)
+    source.write_text("int old_fixture_symbol(void) { return 1; }\n")
+    subprocess.run([shutil.which("cc"), "-dynamiclib", str(source), "-Wl,-install_name,"+install_name,
+                    "-o", str(provider / "lib/libfixture.dylib")], check=True, capture_output=True)
+    (app / "bin").mkdir()
+    probe = app / "bin/check-runtime"
+    probe.write_text(f"#!{sys.executable}\nimport ctypes, os\nctypes.CDLL({str(consumer_lib)!r}, mode=os.RTLD_NOW)\n")
+    probe.chmod(0o755)
+    original = brew.read_json
+    monkeypatch.setattr(brew, "read_json", lambda path: {
+        "formulae": {"fixture-app": {"checks": [{"argv": ["bin/check-runtime"]}]}}
+    } if Path(path).name == "homebrew_checks.json" else original(path))
+    # This override could conceal the bad provider if a probe inherited it.
+    monkeypatch.setenv("DYLD_LIBRARY_PATH", str(native))
+    packages = brew._selected_kegs({"prefix": str(prefix), "cellar": str(prefix / "Cellar")},
+                                   rows, ["fixture-app"], roots=["fixture-app"])
+    with pytest.raises(brew.RepairableKeg, match="added_fixture_symbol"):
+        brew._runtime_checks({"prefix": str(prefix), "cellar": str(prefix / "Cellar"),
+                              "brew": str(prefix / "bin/brew")}, packages)
+    assert not writes()
+
+
+def test_automatic_repair_protects_shared_dependencies_that_native_reinstall_would_upgrade(setup_brew):
+    cli, prefix, home, writes = setup_brew
+    cli("apt", "install", "gsl")
+    other = cli.in_home("shared-dependency")
+    other("profile", "create", "macos")
+    other("profile", "use", "macos")
+    other("apt", "install", "gsl")
+    rows = read_json(prefix / "installed.json")
+    native_keg(prefix, rows, "app", "1.0", active=True)
+    write_json(prefix / "installed.json", rows)
+    write_json(prefix / "linkage-fail.json", ["app"])
+    write_json(prefix / "formula-metadata.json", {"app": {"dependencies": ["gsl"]}})
+    write_json(prefix / "available.json", {"gsl": "2.0"})
+    before = len(writes())
+    result = cli("apt", "install", "app", status=2)
+    assert "another profile references" in result["error"]["message"]
+    assert len(writes()) == before
+
+
+def test_automatic_repair_reuses_a_newer_dependency_than_cached_formula_metadata(setup_brew):
+    cli, prefix, _, writes = setup_brew
+    rows = read_json(prefix / "installed.json")
+    native_keg(prefix, rows, "gsl", "3.0", active=True)
+    native_keg(prefix, rows, "app", "1.0", [("gsl", "2.0")], active=True)
+    write_json(prefix / "installed.json", rows)
+    write_json(prefix / "formula-metadata.json", {"app": {"dependencies": ["gsl"]}})
+    write_json(prefix / "available.json", {"gsl": "2.0"})
+    write_json(prefix / "linkage-fail.json", ["app"])
+    (prefix / "repair-fixes-linkage").touch()
+    write_json(prefix / "repair-rows.json", {"app": [{"full_name": "gsl", "pkg_version": "2.0"}]})
+    result = cli("apt", "install", "app")
+    assert result["native_repairs"][0]["formulae"] == ["app"]
+    assert [call["args"][-1] for call in writes()] == ["homebrew/core/app"]
+    assert (prefix / "opt/gsl").resolve().name == "3.0"

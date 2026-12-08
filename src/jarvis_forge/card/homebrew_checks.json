@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "formulae": {
+    "node@24": {
+      "checks": [
+        {
+          "argv": [
+            "bin/node",
+            "--version"
+          ],
+          "stdout_pattern": "^v24\\."
+        }
+      ]
+    }
+  }
+}

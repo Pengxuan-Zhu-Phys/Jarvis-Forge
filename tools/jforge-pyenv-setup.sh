@@ -6,6 +6,7 @@ usage() {
 Usage: bash jforge-pyenv-setup.sh [OPTIONS]
 Install pyenv, Python and the latest PyPI Jarvis-Forge release under the current directory.
 Source ./activate.sh after installation to load this installation.
+On macOS, prepare Xcode Command Line Tools first; missing Homebrew is installed automatically.
 
 Options
   --home <path>            Initial Forge data home (default: ./jforge; saved separately).
@@ -100,18 +101,60 @@ cleanup() {
 }
 trap cleanup EXIT
 
-install_build_deps() {
-    if [[ "$platform" == Darwin ]]; then
-        xcode-select -p >/dev/null 2>&1 || fail 'Run xcode-select --install, then retry.'
-        if ! command -v brew >/dev/null; then
-            if [[ -x /opt/homebrew/bin/brew ]]; then
-                export PATH="/opt/homebrew/bin:$PATH"
-            elif [[ -x /usr/local/bin/brew ]]; then
-                export PATH="/usr/local/bin:$PATH"
-            else
-                fail 'Install Homebrew from https://brew.sh/ and retry.'
+find_homebrew() {
+    command -v brew 2>/dev/null || {
+        if [[ -x /opt/homebrew/bin/brew ]]; then
+            printf '%s\n' /opt/homebrew/bin/brew
+        elif [[ -x /usr/local/bin/brew ]]; then
+            printf '%s\n' /usr/local/bin/brew
+        else
+            return 1
+        fi
+    }
+}
+
+ensure_homebrew() {
+    local launcher permission_path
+    xcode-select -p >/dev/null 2>&1 || fail 'Run xcode-select --install, then retry.'
+    if ! launcher=$(find_homebrew); then
+        command -v curl >/dev/null || fail 'curl is required to download the official Homebrew installer.'
+        mkdir -p "$state_dir/logs"
+        printf 'Install Homebrew using the official installer · log %s\n' "$state_dir/logs/homebrew-install.log" >&2
+        curl --fail --location --silent --show-error --retry 3 \
+            --output "$state_dir/homebrew-install.sh" \
+            https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh ||
+            fail 'Could not download the official Homebrew installer; retry setup.'
+        # Prepare authentication only when an interactive first installation
+        # needs a protected system prefix. The official installer owns all
+        # privileged filesystem operations; the setup script never runs as root.
+        if [[ -t 0 && -t 2 && -z "${NONINTERACTIVE-}${HOMEBREW_NO_SUDO-}" ]]; then
+            if [[ "$(uname -m)" == arm64 ]]; then permission_path=/opt/homebrew; else permission_path=/usr/local; fi
+            while [[ ! -e "$permission_path" && "$permission_path" != / ]]; do
+                permission_path=$(dirname "$permission_path")
+            done
+            if [[ ! -w "$permission_path" ]] && command -v sudo >/dev/null && ! sudo -n -v >/dev/null 2>&1; then
+                printf 'Homebrew first installation needs administrator authorization for its system prefix.\n' >&2
+                sudo -v || fail 'Could not authorize Homebrew prefix setup; retry when administrator access is available.'
             fi
         fi
+        if ! NONINTERACTIVE=1 HOMEBREW_NO_ANALYTICS=1 /bin/bash "$state_dir/homebrew-install.sh" \
+            > "$state_dir/logs/homebrew-install.log" 2>&1; then
+            cat "$state_dir/logs/homebrew-install.log" >&2
+            fail "Homebrew installation failed. First installation may require administrator permission to prepare its system prefix; complete the permission setup, then retry. Log: $state_dir/logs/homebrew-install.log"
+        fi
+        launcher=$(find_homebrew) || fail 'The Homebrew installer finished, but brew was not found; check jforge-bootstrap/logs/homebrew-install.log.'
+    fi
+    [[ -f "$launcher" && -x "$launcher" ]] || fail "Homebrew launcher is not executable: $launcher"
+    bootstrap_brew="$(cd "$(dirname "$launcher")" && pwd -P)/$(basename "$launcher")"
+    case ":$PATH:" in
+        *":$(dirname "$bootstrap_brew"):"*) ;;
+        *) export PATH="$(dirname "$bootstrap_brew"):$PATH" ;;
+    esac
+}
+
+install_build_deps() {
+    if [[ "$platform" == Darwin ]]; then
+        ensure_homebrew
         local formula
         local missing=()
         for formula in openssl@3 readline sqlite xz tcl-tk@8 pkgconf; do
@@ -343,6 +386,10 @@ export MAKE_INSTALL_OPTS="-j$build_jobs"
 printf 'Python build policy: %s jobs · scratch %s\n' "$build_jobs" "$build_stage" >&2
 export PIP_CACHE_DIR="$bootstrap_root/cache/pip"
 
+if [[ "$platform" == Darwin ]]; then
+    ensure_homebrew
+fi
+
 if [[ ! -x "$pyenv_bin" ]]; then
     printf 'Installing pyenv in %s\n' "$pyenv_root" >&2
     command -v git >/dev/null || fail 'Install Git and retry.'
@@ -429,7 +476,7 @@ PY
 PYENV_ROOT="$pyenv_root" "$pyenv_bin" rehash
 
 # Publish installer-owned entries; Forge does not manage or repair this Python setup.
-"$base_python" -I - "$bootstrap_root" "$pyenv_root" "$pyenv_bin" "$base_python" "$forge_home_option" "$build_jobs" "$stage_root" <<'PY_SETUP'
+"$base_python" -I - "$bootstrap_root" "$pyenv_root" "$pyenv_bin" "$base_python" "$forge_home_option" "$build_jobs" "$stage_root" "${bootstrap_brew-}" <<'PY_SETUP'
 import json
 import os
 from pathlib import Path
@@ -451,8 +498,15 @@ def launcher(data):
 
 def activation(data):
     quote = shlex.quote
+    brew_path = ""
+    if data.get("homebrew"):
+        brew_path = (f'_jforge_bootstrap_brew={quote(str(Path(data["homebrew"]).parent))}\n'
+                     'case ":${PATH-}:" in\n'
+                     '    *":$_jforge_bootstrap_brew:"*) ;;\n'
+                     '    *) export PATH="${PATH:+$PATH:}$_jforge_bootstrap_brew" ;;\n'
+                     'esac\nunset _jforge_bootstrap_brew\n')
     return (ACTIVATION_HEADER + f'export JFORGE_CONFIG_HOME={quote(data["config_home"])}\n'
-            f'export PIP_CACHE_DIR={quote(str(Path(data["root"]) / "cache/pip"))}\n' + r'''
+            f'export PIP_CACHE_DIR={quote(str(Path(data["root"]) / "cache/pip"))}\n' + brew_path + r'''
 _jforge_bootstrap_prepend() {
     local _jfp_bin=$1 _jfp_path
     _jfp_path=${PATH:+":$PATH:"}
@@ -489,7 +543,8 @@ data = {"schema_version": 1, "kind": "pyenv-installer", "root": str(root),
         "python_version": sys.version.split()[0], "initial_forge_home": sys.argv[5],
         "launcher": str(root / "jforge-bootstrap/bin/jforge"),
         "activation": str(root / "activate.sh"), "config_home": str(root / "config"),
-        "build": {"jobs": int(sys.argv[6]), "stage": sys.argv[7]}}
+        "build": {"jobs": int(sys.argv[6]), "stage": sys.argv[7]},
+        "homebrew": sys.argv[8] or None}
 for key, header in (("launcher", LAUNCHER_HEADER), ("activation", ACTIVATION_HEADER)):
     path = Path(data[key])
     if path.is_symlink() or path.exists() and (not path.is_file() or not path.read_text().startswith(header)):
