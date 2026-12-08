@@ -59,11 +59,14 @@ def _darwin():
         raise ForgeError("Forge Homebrew profiles require macOS.")
 
 
-def _invoke(brew, args, *, timeout=60, logs=None, jobs=None):
+def _invoke(brew, args, *, timeout=60, logs=None, jobs=None, forbidden=()):
     from .runner import _stop
 
     argv = [str(brew), *args]
     env = {**os.environ, **BREW_ENV}
+    if forbidden:
+        blocked = set(env.get("HOMEBREW_FORBIDDEN_FORMULAE", "").split()) | set(forbidden)
+        env["HOMEBREW_FORBIDDEN_FORMULAE"] = " ".join(sorted(blocked))
     if jobs is not None:
         env["HOMEBREW_MAKE_JOBS"] = str(jobs)
     if logs:
@@ -354,6 +357,11 @@ def _selected_kegs(config, installed, names, *, roots, deferred=None):
             raise UnusableKeg(
                 f"Cannot audit the Homebrew installation of {name}@{version}."
             )
+        if name == "node@24" and match.get("poured_from_bottle") is not True:
+            raise UnusableKeg(
+                "Node.js 24 requires an official Homebrew bottle.",
+                hint="Replace the source-built Node 24 keg with an official Homebrew bottle, then retry.",
+            )
         if name in selection:
             if selection[name]["version"] != version:
                 raise UnusableKeg(
@@ -420,8 +428,15 @@ def _audit_install(config, roots):
         dependencies = list(
             dict.fromkeys(_formula(dependency) for dependency in raw.splitlines())
         )
-        for dependency in dependencies:
-            _forbid_python(dependency, name)
+        # Node's official bottle does not use its source recipe's Python tools.
+        # Retain the full list so Brew itself can veto a Python install at execution.
+        runtime = dependencies
+        if name == "node@24":
+            runtime = _invoke(
+                config["brew"], ["deps", "--formula", "--full-name", target]
+            ).splitlines()
+        for dependency in runtime:
+            _forbid_python(_formula(dependency), name)
         # Explicitly check formula identity, including when brew resolved an alias.
         metadata = _info(config, ["--formula", target])
         if (
@@ -432,11 +447,33 @@ def _audit_install(config, roots):
             raise ForgeError(
                 f"Cannot audit official Homebrew formula {name!r}. Use its canonical formula name."
             )
-        for key in ("dependencies", "build_dependencies", "recommended_dependencies"):
+        keys = ["dependencies", "recommended_dependencies"]
+        if name != "node@24":
+            keys.append("build_dependencies")
+        else:
+            dependencies = list(dict.fromkeys([
+                *dependencies,
+                *(_formula(dep) for dep in metadata[0].get("build_dependencies", [])),
+            ]))
+        for key in keys:
             for dependency in metadata[0].get(key, []):
                 _forbid_python(_formula(dependency), name)
         audited[name] = dependencies
     return audited
+
+
+def _brew_transaction(config, verb, names, audited, *, preview=False, **options):
+    args = [verb]
+    if preview:
+        args.append("--dry-run")
+    args.append("--formula")
+    if "node@24" in names:
+        args.append("--force-bottle")
+        options["forbidden"] = PYTHON_TOOLS | {
+            dep for dep in audited["node@24"] if PYTHON.match(dep)
+        }
+    args.extend("homebrew/core/" + name for name in names)
+    return _invoke(config["brew"], args, **options)
 
 
 def _activation_paths(packages):
@@ -662,15 +699,7 @@ def transact(
         audited = _audit_install(config, missing)
         resolved = _resolved_packages(config, missing) if missing else []
         native = (
-            _invoke(
-                config["brew"],
-                [
-                    "install",
-                    "--dry-run",
-                    "--formula",
-                    *["homebrew/core/" + name for name in missing],
-                ],
-            )
+            _brew_transaction(config, "install", missing, audited, preview=True)
             if missing
             else ""
         )
@@ -725,16 +754,8 @@ def transact(
                 if progress:
                     progress("[3/4] Install " + ", ".join(plan["would_install"]))
                 try:
-                    _invoke(
-                        config["brew"],
-                        [
-                            "install",
-                            "--formula",
-                            *[
-                                "homebrew/core/" + name
-                                for name in plan["would_install"]
-                            ],
-                        ],
+                    _brew_transaction(
+                        config, "install", plan["would_install"], plan["audited_dependencies"],
                         timeout=timeout,
                         logs=directory,
                         jobs=jobs,
@@ -1167,14 +1188,9 @@ def _upgrade_or_rebuild(
         audited = _audit_install(config, targets)
         resolved = _resolved_packages(config, targets)
         native = (
-            _invoke(
-                config["brew"],
-                [
-                    "upgrade" if action == "upgrade" else "install",
-                    "--dry-run",
-                    "--formula",
-                    *["homebrew/core/" + name for name in targets],
-                ],
+            _brew_transaction(
+                config, "upgrade" if action == "upgrade" else "install",
+                targets, audited, preview=True,
             )
             if targets
             else ""
@@ -1278,13 +1294,9 @@ def _upgrade_or_rebuild(
                         else "Rebuild native Homebrew packages"
                     )
                 try:
-                    _invoke(
-                        config["brew"],
-                        [
-                            "upgrade" if action == "upgrade" else "reinstall",
-                            "--formula",
-                            *["homebrew/core/" + name for name in plan["targets"]],
-                        ],
+                    _brew_transaction(
+                        config, "upgrade" if action == "upgrade" else "reinstall",
+                        plan["targets"], plan["audited_dependencies"],
                         timeout=timeout,
                         jobs=jobs,
                         logs=op,

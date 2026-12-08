@@ -10,3 +10,4 @@ documents:
 - rpath.yaml
 - package-progress.yaml
 - gambit-presets.yaml
+- macos-bootstrap.yaml

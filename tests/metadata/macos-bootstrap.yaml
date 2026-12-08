@@ -1,0 +1,168 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  source: tests/test_homebrew_backend.py
+  component: macos-bootstrap
+  preconditions: Existing development Python and isolated executable fixtures; no native installation
+    or interpreter download.
+definitions:
+- id: forge.macos.node-bottle-build-python-excluded
+  title: Node 24 excludes source-only Python dependencies
+  purpose: Use the official bottle and retain the existing forbidden-formula policy; reject
+    Python runtime dependencies.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_node_bottle_keeps_build_python_out_of_profile
+  scenario:
+    inputs:
+      environment: Disposable Homebrew Cellar or installer executable fixtures
+    action: Invoke the public entry point or its native transaction boundary and check persistent
+      state and native calls.
+  criteria:
+  - id: contract
+    expected: Use the official bottle and retain the existing forbidden-formula policy; reject
+      Python runtime dependencies.
+    verification: automated
+  failure_meaning: The macOS native-package or Python bootstrap boundary does not follow the
+    documented policy.
+  limitations:
+  - Does not certify first installation on a clean macOS host.
+  review:
+    status: draft
+- id: forge.macos.node-bottle-transaction-policy
+  title: Node bottle policy covers every transaction
+  purpose: Installation, upgrade and reinstall previews and writes force the official bottle
+    and forbid Python installation.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_node_bottle_policy_applies_to_preview_and_every_write
+  scenario:
+    inputs:
+      environment: Disposable Homebrew Cellar or installer executable fixtures
+    action: Invoke the public entry point or its native transaction boundary and check persistent
+      state and native calls.
+  criteria:
+  - id: contract
+    expected: Installation, upgrade and reinstall previews and writes force the official bottle
+      and forbid Python installation.
+    verification: automated
+  failure_meaning: The macOS native-package or Python bootstrap boundary does not follow the
+    documented policy.
+  limitations:
+  - Does not certify first installation on a clean macOS host.
+  review:
+    status: draft
+- id: forge.macos.node-bottle-required
+  title: Missing Node bottle fails without source fallback
+  purpose: A failed native bottle installation does not retry from source or publish profile
+    state.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_node_missing_bottle_does_not_publish_or_retry_from_source
+  scenario:
+    inputs:
+      environment: Disposable Homebrew Cellar or installer executable fixtures
+    action: Invoke the public entry point or its native transaction boundary and check persistent
+      state and native calls.
+  criteria:
+  - id: contract
+    expected: A failed native bottle installation does not retry from source or publish profile
+      state.
+    verification: automated
+  failure_meaning: The macOS native-package or Python bootstrap boundary does not follow the
+    documented policy.
+  limitations:
+  - Does not certify first installation on a clean macOS host.
+  review:
+    status: draft
+- id: forge.macos.node-bottle-receipt-required
+  title: Node activation requires bottle evidence
+  purpose: A Node keg without bottle provenance cannot become an active profile package.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_node_source_installation_cannot_be_activated
+  scenario:
+    inputs:
+      environment: Disposable Homebrew Cellar or installer executable fixtures
+    action: Invoke the public entry point or its native transaction boundary and check persistent
+      state and native calls.
+  criteria:
+  - id: contract
+    expected: A Node keg without bottle provenance cannot become an active profile package.
+    verification: automated
+  failure_meaning: The macOS native-package or Python bootstrap boundary does not follow the
+    documented policy.
+  limitations:
+  - Does not certify first installation on a clean macOS host.
+  review:
+    status: draft
+- id: forge.macos.node-runtime-receipts-audited
+  title: Node reuse audits installed runtime receipts
+  purpose: Reject transitive Python runtimes and managers recorded in installed receipts without
+    mutating Homebrew.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_node_reuse_audits_actual_transitive_runtime_dependencies
+  scenario:
+    inputs:
+      environment: Disposable Homebrew Cellar or installer executable fixtures
+    action: Invoke the public entry point or its native transaction boundary and check persistent
+      state and native calls.
+  criteria:
+  - id: contract
+    expected: Reject transitive Python runtimes and managers recorded in installed receipts
+      without mutating Homebrew.
+    verification: automated
+  failure_meaning: The macOS native-package or Python bootstrap boundary does not follow the
+    documented policy.
+  limitations:
+  - Does not certify first installation on a clean macOS host.
+  review:
+    status: draft
+- id: forge.macos.macos-default-build-libraries
+  title: Default macOS setup prepares Python build libraries
+  purpose: The no-argument entry point prepares native libraries before building Python and
+    stops if dependency installation fails.
+  binding:
+    adapter: pytest
+    selector: tests/test_pyenv_setup.py::test_default_macos_setup_prepares_native_libraries_before_building_python
+  scenario:
+    inputs:
+      environment: Disposable Homebrew Cellar or installer executable fixtures
+    action: Invoke the public entry point or its native transaction boundary and check persistent
+      state and native calls.
+  criteria:
+  - id: contract
+    expected: The no-argument entry point prepares native libraries before building Python and
+      stops if dependency installation fails.
+    verification: automated
+  failure_meaning: The macOS native-package or Python bootstrap boundary does not follow the
+    documented policy.
+  limitations:
+  - Does not certify first installation on a clean macOS host.
+  review:
+    status: draft
+- id: forge.macos.macos-build-library-reuse
+  title: macOS setup preserves installed build libraries
+  purpose: Installed native libraries are reused without an install or upgrade, including when
+    newer than current formula metadata.
+  binding:
+    adapter: pytest
+    selector: tests/test_pyenv_setup.py::test_macos_setup_reuses_installed_build_libraries_without_upgrading
+  scenario:
+    inputs:
+      environment: Disposable Homebrew Cellar or installer executable fixtures
+    action: Invoke the public entry point or its native transaction boundary and check persistent
+      state and native calls.
+  criteria:
+  - id: contract
+    expected: Installed native libraries are reused without an install or upgrade, including
+      when newer than current formula metadata.
+    verification: automated
+  failure_meaning: The macOS native-package or Python bootstrap boundary does not follow the
+    documented policy.
+  limitations:
+  - Does not certify first installation on a clean macOS host.
+  review:
+    status: draft

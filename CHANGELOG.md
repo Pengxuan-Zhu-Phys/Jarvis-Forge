@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.7
+
+### Added
+
+- Feature acceptance batches select named test cases, reuse unchanged evidence, and produce combined reports.
+
+### Fixed
+
+- Install the official Homebrew Node.js 24 bottle in the macOS profile without treating source-only Python build tools as runtime dependencies. Installation, upgrade and rebuild enforce bottle use, audit installed runtime dependencies, and keep Python under pyenv management.
+- The standalone macOS setup script prepares missing Python build libraries automatically. Existing libraries are reused without upgrades or downgrades; no extra setup flag is required.
+
 ## 1.2.6 — 2026-11-24
 ### Added
 

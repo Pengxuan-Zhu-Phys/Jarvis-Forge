@@ -46,6 +46,13 @@ elif verb == "info":
 elif verb == "formulae":
     print("eigen\\ngsl\\nneeds-python\\nroot")
 elif verb == "deps":
+    if target == "node@24":
+        print("sqlite")
+        if "--include-build" in options:
+            print("python-setuptools")
+            print("python@3.13")
+        if os.environ.get("FAKE_NODE_PYTHON_RUNTIME"):
+            print("python@3.13")
     if target == "needs-python":
         print("native-library\\npython@3.14")
 elif verb == "search":
@@ -54,6 +61,9 @@ elif verb in {"install","upgrade","reinstall"}:
     if "--dry-run" in options:
         print("Native installation preview")
         sys.exit(0)
+    if target == "node@24" and os.environ.get("FAKE_NODE_NO_BOTTLE"):
+        assert "--force-bottle" in options
+        sys.exit("node@24 has no bottle!")
     for name in (option.removeprefix("homebrew/core/") for option in options if not option.startswith("--")):
         assert verb != "install" or name not in rows, name
         version=json.loads((prefix/"available.json").read_text()).get(name,"1.0") if (prefix/"available.json").exists() else "1.0"
@@ -66,7 +76,7 @@ elif verb in {"install","upgrade","reinstall"}:
         (prefix / "opt" / name).unlink(missing_ok=True)
         (prefix / "opt" / name).symlink_to(keg)
         rows[name] = {"name": name, "tap": "homebrew/core",
-                      "installed": ([item for item in rows.get(name,{}).get("installed",[]) if item["version"]!=version]+[{"version":version,"runtime_dependencies":[]}])}
+                      "installed": ([item for item in rows.get(name,{}).get("installed",[]) if item["version"]!=version]+[{"version":version,"runtime_dependencies":[],"poured_from_bottle":not bool(os.environ.get("FAKE_NODE_SOURCE"))}])}
         installed.write_text(json.dumps(rows))
         if os.getenv("FAKE_BREW_FAIL"):
             sys.stderr.write("simulated install failure after writing a keg\\n")
@@ -399,4 +409,74 @@ def test_profile_inventory_merges_shared_tool_keg_references(setup_brew):
     assert row['category'] == 'base-tool' and row['sources'] == ['tools', 'apt']
     assert row['prefix'] == str(prefix / 'Cellar/eigen/1.0')
     assert len(row['references']) == 2
+    assert writes() == before
+
+
+def test_node_bottle_keeps_build_python_out_of_profile(setup_brew, monkeypatch):
+    cli, prefix, home, writes = setup_brew
+    monkeypatch.setenv("FAKE_BREW_CAPTURE", "HOMEBREW_FORBIDDEN_FORMULAE")
+    monkeypatch.setenv("HOMEBREW_FORBIDDEN_FORMULAE", "site-policy")
+    result = cli("apt", "install", "node@24")
+    assert [pkg["name"] for pkg in result["packages"]] == ["node@24"]
+    call = writes()[-1]
+    assert "--force-bottle" in call["args"]
+    assert {"site-policy", "python@3.13", "python-setuptools"} <= set(
+        call["env"]["HOMEBREW_FORBIDDEN_FORMULAE"].split()
+    )
+    monkeypatch.setenv("FAKE_NODE_PYTHON_RUNTIME", "1")
+    with pytest.raises(brew.ForgeError, match="python@3.13"):
+        brew._audit_install(brew.settings(home), ["node@24"])
+
+
+@pytest.mark.parametrize("action", ["install", "upgrade", "reinstall"])
+def test_node_bottle_policy_applies_to_preview_and_every_write(setup_brew, monkeypatch, action):
+    _, prefix, home, _ = setup_brew
+    monkeypatch.setenv("FAKE_BREW_CAPTURE", "HOMEBREW_FORBIDDEN_FORMULAE")
+    config = brew.settings(home)
+    audited = brew._audit_install(config, ["node@24"])
+    for preview in (True, False):
+        brew._brew_transaction(config, action, ["node@24"], audited, preview=preview)
+        call = json.loads((prefix / "calls.jsonl").read_text().splitlines()[-1])
+        assert "--force-bottle" in call["args"]
+        assert ("--dry-run" in call["args"]) == preview
+        assert {"python@3.13", "python-setuptools", "pyenv", "pip"} <= set(
+            call["env"]["HOMEBREW_FORBIDDEN_FORMULAE"].split()
+        )
+
+
+def test_node_missing_bottle_does_not_publish_or_retry_from_source(setup_brew, monkeypatch):
+    cli, prefix, home, writes = setup_brew
+    monkeypatch.setenv("FAKE_NODE_NO_BOTTLE", "1")
+    result = cli("apt", "install", "node@24", status=1)
+    assert "no bottle" in result["error"]["message"]
+    assert len(writes()) == 1 and "--force-bottle" in writes()[0]["args"]
+    assert "node@24" not in json.loads((prefix / "installed.json").read_text())
+    assert not brew.current(home)["packages"]
+
+
+def test_node_source_installation_cannot_be_activated(setup_brew, monkeypatch):
+    cli, _, home, _ = setup_brew
+    monkeypatch.setenv("FAKE_NODE_SOURCE", "1")
+    result = cli("apt", "install", "node@24", status=2)
+    assert "official Homebrew bottle" in result["error"]["message"]
+    assert not brew.current(home)["packages"]
+
+
+@pytest.mark.parametrize("dependency", ["python@3.13", "python-setuptools", "pyenv"])
+def test_node_reuse_audits_actual_transitive_runtime_dependencies(setup_brew, dependency):
+    cli, prefix, home, writes = setup_brew
+    cli("apt", "install", "node@24")
+    before = writes()
+    path = prefix / "installed.json"
+    rows = json.loads(path.read_text())
+    # The formula's source metadata is safe; an installed transitive receipt is not.
+    rows["node@24"]["installed"][0]["runtime_dependencies"] = [
+        {"full_name": "eigen", "pkg_version": "1.0"}
+    ]
+    rows["eigen"]["installed"][0]["runtime_dependencies"] = [
+        {"full_name": dependency, "pkg_version": "1.0"}
+    ]
+    path.write_text(json.dumps(rows))
+    with pytest.raises(brew.UnusableKeg, match=dependency):
+        brew._selected_kegs(brew.settings(home), rows, ["node@24"], roots=["node@24"])
     assert writes() == before

@@ -144,6 +144,64 @@ def run_helpers(tmp_path, commands, **environment):
     )
 
 
+@pytest.mark.parametrize("brew_fails", [False, True])
+def test_default_macos_setup_prepares_native_libraries_before_building_python(tmp_path, brew_fails):
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    executables = {
+        "uname": '#!/bin/sh\necho Darwin\n',
+        "xcode-select": '#!/bin/sh\nexit 0\n',
+        "brew": '''#!/bin/sh
+if [ "$1" = list ]; then exit 1; fi
+printf '%s\\n' "$*" > brew-call
+printf '%s\\n' "$HOMEBREW_NO_INSTALL_UPGRADE" > brew-policy
+exit ''' + ("23" if brew_fails else "0") + '\n',
+        "pyenv": '''#!/bin/sh
+printf '%s\\n' "$*" > python-build-call
+exit 19
+''',
+    }
+    for name, content in executables.items():
+        executable = tools / name
+        executable.write_text(content)
+        executable.chmod(0o755)
+    environment = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("PYENV_", "JFORGE_", "_JFORGE_"))
+                   and key not in {"BASH_ENV", "ENV", "VIRTUAL_ENV"}}
+    environment.update(PATH=f"{tools}{os.pathsep}{os.environ['PATH']}", SHELL="/bin/bash")
+    # Run the public entry point with no flags and no installed Python. Stop at
+    # pyenv's source build so this regression never downloads an interpreter.
+    result = subprocess.run(["bash", str(SCRIPT)], cwd=tmp_path, env=environment,
+                            text=True, capture_output=True)
+    assert result.returncode != 0
+    assert (tmp_path / "brew-call").read_text().split() == [
+        "install", "openssl@3", "readline", "sqlite", "xz", "tcl-tk@8", "pkgconf",
+    ]
+    assert (tmp_path / "brew-policy").read_text().strip() == "1"
+    build_call = tmp_path / "python-build-call"
+    if brew_fails:
+        assert not build_call.exists()
+    else:
+        assert build_call.read_text().split() == ["install", "--skip-existing", "3.13.15"]
+
+
+def test_macos_setup_reuses_installed_build_libraries_without_upgrading(tmp_path):
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name, body in {
+        "xcode-select": "exit 0",
+        "brew": 'if [ "$1" = list ]; then exit 0; fi\necho unexpected-install >&2\nexit 99',
+    }.items():
+        executable = tools / name
+        executable.write_text("#!/bin/sh\n" + body + "\n")
+        executable.chmod(0o755)
+    result = run_helpers(tmp_path, "platform=Darwin\ninstall_build_deps\n",
+                         PATH=f"{tools}{os.pathsep}{os.environ['PATH']}")
+    assert result.returncode == 0, result.stderr
+    assert "build libraries are ready" in result.stderr
+    assert "unexpected-install" not in result.stderr
+
+
 @pytest.mark.skipif(shutil.which("cc") is None, reason="requires a host C compiler")
 def test_library_probe_accepts_headers_using_stdio_types(tmp_path):
     # Readline's public header uses FILE without including stdio.h itself.

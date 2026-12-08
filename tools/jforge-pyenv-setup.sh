@@ -12,8 +12,8 @@ Options
   --pyenv-root <path>      Reuse or install a separate pyenv root (default: current directory).
   --stage <path>           Python build scratch root (default: node temporary directory).
   --python <version>       Select a CPython patch version (default: 3.13.15).
-  --install-build-deps     Install macOS build dependencies through Homebrew.
-                          Linux prepares missing Python libraries locally by default.
+  --install-build-deps     Prepare Python build libraries (already the default).
+                          macOS uses Homebrew; Linux prepares missing libraries locally.
   --upgrade               Install the latest Jarvis-Forge release (the default).
   --shell-config          Register activate.sh in your Bash/Zsh startup files.
   --no-shell-config       Print a source command without editing startup files (default).
@@ -32,7 +32,6 @@ usage_error() {
 }
 
 python_version=3.13.15
-install_deps=false
 configure_startup=false
 forge_home_option=
 pyenv_root_option=
@@ -53,7 +52,7 @@ while (( $# )); do
             esac
             shift 2
             ;;
-        --install-build-deps) install_deps=true; shift ;;
+        --install-build-deps) shift ;;
         --upgrade) shift ;;
         --shell-config) configure_startup=true; shift ;;
         --no-shell-config) configure_startup=false; shift ;;
@@ -113,7 +112,21 @@ install_build_deps() {
                 fail 'Install Homebrew from https://brew.sh/ and retry.'
             fi
         fi
-        brew install openssl@3 readline sqlite xz tcl-tk@8 pkgconf >&2
+        local formula
+        local missing=()
+        for formula in openssl@3 readline sqlite xz tcl-tk@8 pkgconf; do
+            if ! brew list --versions --formula "$formula" >/dev/null 2>&1; then
+                missing+=("$formula")
+            fi
+        done
+        if (( ${#missing[@]} )); then
+            printf 'Prepare Python build libraries with Homebrew: %s\n' "${missing[*]}" >&2
+            env HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 \
+                HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_SUDO=1 \
+                NONINTERACTIVE=1 HOMEBREW_NO_ASK=1 brew install "${missing[@]}" >&2
+        else
+            printf 'Python build libraries are ready (Homebrew)\n' >&2
+        fi
         return
     fi
 
@@ -361,7 +374,7 @@ if [[ ! -x "$base_python" ]] || ! validate_python 2> "$state_dir/logs/python-val
     if [[ "$platform" == Linux ]]; then
         preflight_linux_libraries
         prepare_linux_libraries
-    elif "$install_deps"; then
+    else
         install_build_deps
     fi
     python_install_args=(--skip-existing)
