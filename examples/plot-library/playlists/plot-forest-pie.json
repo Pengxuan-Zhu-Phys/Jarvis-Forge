@@ -2,7 +2,10 @@
   "changes": [],
   "entries": [
     {
-      "case": "plot/tests/forest-pie"
+      "case": "plot/tests/forest"
+    },
+    {
+      "case": "plot/tests/pie"
     }
   ],
   "frozen": null,
