@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -36,7 +37,7 @@ def published(tmp_path, monkeypatch):
     config = home.root / "spack/config/repos.yaml"
     write_json(config, {"repos": {"builtin": "/engine-compatible/builtin"}})
 
-    def fetch(url, target, logs):
+    def fetch(url, target, logs, **kwargs):
         target.write_bytes(
             (output / "recipes.json").read_bytes()
             if url == releases.INDEX_URL
@@ -46,6 +47,42 @@ def published(tmp_path, monkeypatch):
     monkeypatch.setattr(releases, "fetch", fetch)
     monkeypatch.setattr("jarvis_forge.package_operations.fetch", fetch)
     return home, output, archive, manifest
+
+
+def test_recipe_index_retries_http_errors_without_resuming(tmp_path, monkeypatch):
+    from jarvis_forge import downloads
+
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv)
+        target = Path(argv[argv.index("--output") + 1])
+        if len(calls) < 3:
+            target.write_bytes(b"nope")
+            return subprocess.CompletedProcess(argv, 22)
+        target.write_bytes(b"{}")
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(downloads.subprocess, "run", fake_run)
+    monkeypatch.setattr(downloads.shutil, "which", lambda name: "/usr/bin/curl" if name == "curl" else None)
+    downloads.fetch(
+        "https://example.org/recipes.json",
+        tmp_path / "recipes.json",
+        tmp_path / "download",
+        retry_http=True,
+    )
+    assert len(calls) == 3 and "--continue-at" not in calls[1]
+    assert (tmp_path / "recipes.json").read_bytes() == b"{}"
+    calls.clear()
+
+    def fail(argv, **kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 22)
+
+    monkeypatch.setattr(downloads.subprocess, "run", fail)
+    with pytest.raises(ForgeError, match="Download failed"):
+        downloads.fetch("https://example.org/archive.tar.gz", tmp_path / "archive", tmp_path / "plain")
+    assert len(calls) == 1
 
 
 def test_download_is_immutable_and_install_is_offline(published, monkeypatch):

@@ -87,9 +87,9 @@ def test_failed_create_retries_without_manual_remove_and_keeps_selection(suite,m
     monkeypatch.setattr(toolchains,'install_suite',real)
     messages=[]
     ready=profiles.create(base,'ubuntu24',progress=lambda message:messages.append(message))
-    assert ready['status']=='ready' and ready['attempts']==2
+    assert ready['status']=='ready' and ready['attempts']==2 and ready['selected'] is True
     assert any('Resume profile' in item for item in messages)
-    assert pointer.read_bytes()==before
+    assert read_json(pointer)['hosts'][profiles._host_id(LINUX)]['id']=='ubuntu24'
 
 
 @pytest.mark.parametrize('shell',['bash','zsh'])

@@ -21,7 +21,7 @@ def prepare(home, op):
     from .spack_backend import ENGINE_VERSION, root, _unpack
 
     index = op / "recipe-release-download.json"
-    fetch(INDEX_URL, index, op / "recipe-index-download")
+    fetch(INDEX_URL, index, op / "recipe-index-download", retry_http=True)
     value = read_json(index)
     archive = value.get("archive", {})
     if not isinstance(archive, dict):

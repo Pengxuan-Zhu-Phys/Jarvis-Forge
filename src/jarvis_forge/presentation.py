@@ -1139,8 +1139,18 @@ def render(console, command, values):
         line(console,f"{values['id']} · {values['status']}",style='bold')
         if command=='profile show':
             line(console,f"  {values['packages']} packages · {values['apps']} apps · Python {values['python']['version']}")
-            for row in values['history']:
-                line(console,f"  {row.get('history','')} · {row.get('action','')} · {row.get('status','')}")
+            shown = values.get('history') or []
+            count = values.get('history_count', len(shown))
+            if count:
+                line(console, f"  History ({len(shown)} of {count})", style='dim')
+                for row in shown:
+                    line(console,f"  {row.get('history','')} · {row.get('action','')} · {row.get('status','')}")
+                if values.get('history_dir'):
+                    field(console, 'history', values['history_dir'])
+        if values.get('will_select'):
+            line(console, f"Selects {values['id']} when created.")
+        if values.get('next'):
+            line(console, values['next'])
         field(console,'activation',values['activation'])
         return
     if command=='profile remove':

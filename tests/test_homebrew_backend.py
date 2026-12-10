@@ -298,7 +298,10 @@ def test_explicit_update_and_missing_binding(setup_brew, monkeypatch):
     # Login can still load the previously generated script from its evidence.
     printed = cli("profile", "show", "macos", "--path", as_json=False).strip()
     assert brew.current(home)["activation"] in Path(printed).read_text()
-    result = cli("apt", "list", status=1)
+    listed = cli("apt", "list")
+    assert listed["packages"] == []
+    assert [call["args"] for call in writes()] == [["update"]]
+    result = cli("apt", "install", "eigen", status=1)
     assert "Homebrew launcher" in result["error"]["message"]
 
 

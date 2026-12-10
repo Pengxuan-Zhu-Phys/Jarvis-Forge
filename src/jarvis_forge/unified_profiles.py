@@ -127,6 +127,18 @@ def _prerequisites(base, preset, current, target=None, *, source=True):
     return target, python
 
 
+def _check_ready_tools(data):
+    """Re-check a finished tool suite before create treats it as reusable."""
+    if data.get("backend") == "spack":
+        from .toolchains import _verify
+
+        _verify(data["toolchain"])
+        return
+    for path, checksum in data.get("fingerprints", {}).items():
+        if not Path(path).is_file() or digest(Path(path)) != checksum:
+            raise ForgeError(f"Profile tool changed: {path}")
+
+
 def _commands(data):
     chain = data["toolchain"]
     compiler_names = (
@@ -208,10 +220,55 @@ def _mac_install(profile, base, preset, jobs, timeout, progress, confirm=None):
 
 
 def _host_id(current):
-    return "|".join(
-        str(current[key])
-        for key in ("platform", "system", "version", "machine", "libc")
-    )
+    """Stable selection key. Distro name and glibc patch stay out of it."""
+    return "|".join(str(current[key]) for key in ("platform", "machine"))
+
+
+def _machine(current):
+    return current.get("platform"), current.get("machine")
+
+
+def _mark_selection(error):
+    error.selection = True
+    return error
+
+
+def _selection_index(base):
+    reject_old(base)
+    path = selection_path(base)
+    if not path.is_file():
+        return None
+    value = read_json(path)
+    if value.get("schema_version") != 3 or not isinstance(value.get("hosts"), dict):
+        raise ForgeError(f"Invalid profile selection index: {path}")
+    return value
+
+
+def _choice_fits(base, row, current):
+    profile = _scoped_home(base, "profiles", row["id"])
+    data = record(profile)
+    if not data:
+        return "missing"
+    try:
+        compatible(data, current)
+    except ForgeError as exc:
+        raise _mark_selection(exc) from exc
+    return "ready"
+
+
+def _retain_other_machines(hosts, current):
+    machine = _machine(current)
+    key = _host_id(current)
+    return {
+        stored: row
+        for stored, row in hosts.items()
+        if stored != key
+        and not (
+            isinstance(row, dict)
+            and isinstance(row.get("host"), dict)
+            and _machine(row["host"]) == machine
+        )
+    }
 
 
 def base_home(home):
@@ -244,14 +301,64 @@ def reject_old(base):
 
 
 def selection(base):
-    reject_old(base)
-    path = selection_path(base)
-    if not path.is_file():
+    """Return this machine's profile choice.
+
+    A newer glibc or a different distro string still matches. An older glibc,
+    a different architecture, or two saved choices raise instead of falling
+    through to another profile.
+    """
+    index = _selection_index(base)
+    if index is None:
         return None
-    value = read_json(path)
-    if value.get("schema_version") != 3 or not isinstance(value.get("hosts"), dict):
-        raise ForgeError(f"Invalid profile selection index: {path}")
-    return value["hosts"].get(_host_id(host()))
+    current = host()
+    hosts = index["hosts"]
+    key = _host_id(current)
+    if key in hosts:
+        row = hosts[key]
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+            raise ForgeError(f"Invalid profile selection index: {selection_path(base)}")
+        _choice_fits(base, row, current)
+        return row
+    ready, missing, rejected = [], [], []
+    for stored in hosts.values():
+        saved = stored.get("host") if isinstance(stored, dict) else None
+        if (
+            not isinstance(saved, dict)
+            or not isinstance(stored.get("id"), str)
+            or _machine(saved) != _machine(current)
+        ):
+            continue
+        try:
+            state = _choice_fits(base, stored, current)
+        except ForgeError as exc:
+            if not getattr(exc, "selection", False):
+                raise
+            rejected.append(exc)
+            continue
+        (ready if state == "ready" else missing).append(stored)
+    found = ready or missing
+    names = {item["id"] for item in found}
+    if len(names) > 1:
+        hint = "\n".join(f"jforge profile use {name}" for name in sorted(names))
+        raise _mark_selection(
+            ForgeError("Several profiles are selected for this machine.", hint=hint)
+        )
+    if len(names) == 1:
+        return found[0]
+    if rejected:
+        raise rejected[0]
+    return None
+
+
+def quiet_selection(base):
+    """Selected profile id for listings. Host mismatches stay visible to apt."""
+    try:
+        found = selection(base)
+    except ForgeError as exc:
+        if getattr(exc, "selection", False):
+            return None
+        raise
+    return None if found is None else found.get("id")
 
 
 def clear_default(base):
@@ -269,7 +376,7 @@ def clear_default(base):
         index = read_json(path)
         if index.get("schema_version") != 3 or not isinstance(index.get("hosts"), dict):
             raise ForgeError(f"Invalid profile selection index: {path}")
-        index["hosts"].pop(_host_id(host()), None)
+        index["hosts"] = _retain_other_machines(index["hosts"], host())
         write_json(path, index)
 
 
@@ -491,9 +598,7 @@ def _prepare_tools(base, profile, *, target=None, stage=None, jobs=None, timeout
             if preset and data["preset"] != preset:
                 raise ForgeError(f"Profile {name} uses preset {data['preset']}, not {preset}.")
             if data.get("status") == "ready":
-                if data["backend"] == "spack":
-                    from .toolchains import _verify
-                    _verify(data["toolchain"])
+                _check_ready_tools(data)
                 return data
             preset = preset or data["preset"]
             target = target or data["target"]
@@ -590,6 +695,36 @@ def _prepare_tools(base, profile, *, target=None, stage=None, jobs=None, timeout
             raise
 
 
+def selection_plan(base, name):
+    """How create should leave the selection: choose, selected, or keep.
+
+    A saved choice that no longer has a profile is not usable, so create
+    replaces it. An incompatible or ambiguous choice stays until profile use.
+    """
+    try:
+        current = selection(base)
+    except ForgeError as exc:
+        if not getattr(exc, "selection", False):
+            raise
+        return "keep"
+    if current is None or not record(_scoped_home(base, "profiles", current["id"])):
+        return "choose"
+    if current.get("id") == name:
+        return "selected"
+    return "keep"
+
+
+def _attach_selection(base, name, result):
+    """Select the new profile when this machine has no usable choice."""
+    decision = selection_plan(base, name)
+    if decision == "choose":
+        chosen = set_default(base, name)
+        return {**result, "selected": True, "activation": chosen["activation"]}
+    if decision == "selected":
+        return {**result, "selected": True}
+    return {**result, "selected": False, "next": f"jforge profile use {name}"}
+
+
 def create(base, name, *, stage=None, target=None, jobs=None, timeout=14400, cache=None, progress=None, confirm=None):
     from .paths import directory_lock
     from . import spack_backend, homebrew_backend, scope_cleanup
@@ -613,19 +748,20 @@ def create(base, name, *, stage=None, target=None, jobs=None, timeout=14400, cac
                 else:
                     scope_cleanup.receipt(base, profile).unlink()
             previous = record(profile)
+            ready_profile = None
             if previous and previous.get("status") == "ready":
                 verify(profile, previous)
                 validate_python(previous, os.environ)
                 if progress:
                     progress(f"Profile {name} is already ready")
-                return {**previous, "activation": str(profile.root / "activate.sh")}
-            if profile.root.exists() and not previous and not scope_cleanup.owned(base, profile):
+                ready_profile = {**previous, "activation": str(profile.root / "activate.sh")}
+            if ready_profile is None and profile.root.exists() and not previous and not scope_cleanup.owned(base, profile):
                 if scope_cleanup.lock_residue(profile):
                     with lease(profile, exclusive=True):
                         scope_cleanup.delete(base, profile)
                 else:
                     raise ForgeError(f"Unregistered profile is preserved: {profile.root}")
-            if previous:
+            if ready_profile is None and previous:
                 compatible(previous)
                 if previous.get("target") != target or previous.get("python") != python:
                     raise ForgeError("The interrupted profile uses different CPU/Python inputs; use its original environment.")
@@ -633,22 +769,25 @@ def create(base, name, *, stage=None, target=None, jobs=None, timeout=14400, cac
                     stage = previous["stage_root"]
                 if progress:
                     progress(f"Resume profile {name}; reuse completed packages")
-            if stage is not None:
+            if ready_profile is None and stage is not None:
                 stage = Path(stage).expanduser().resolve()
                 if not stage.is_dir() or not os.access(stage, os.W_OK | os.X_OK):
                     raise ForgeError(f"Build stage is not writable: {stage}")
-            profile.root.mkdir(parents=True, exist_ok=True)
-            lifetime.enter_context(lease(profile, exclusive=True))
-            _initialize_scope(base, profile)
-            data = {"schema_version": 3, "kind": "profile", "model": "builtin-profile/1",
-                    "id": name, "name": name, "preset": name, "revision": definition["revision"],
-                    "backend": definition["backend"], "host": host(), "target": target,
-                    "python": python, "created_at": previous.get("created_at", now()) if previous else now(),
-                    "attempts": previous.get("attempts", 1) + 1 if previous else 1,
-                    "status": "creating", "stage_mode": "explicit" if stage else "node",
-                    "stage_root": str(stage) if stage else None,
-                    "stage": str(stage / name if stage else default_stage(profile)), "apps": []}
-            write_json(profile.root / "metadata.json", data)
+            if ready_profile is None:
+                profile.root.mkdir(parents=True, exist_ok=True)
+                lifetime.enter_context(lease(profile, exclusive=True))
+                _initialize_scope(base, profile)
+                data = {"schema_version": 3, "kind": "profile", "model": "builtin-profile/1",
+                        "id": name, "name": name, "preset": name, "revision": definition["revision"],
+                        "backend": definition["backend"], "host": host(), "target": target,
+                        "python": python, "created_at": previous.get("created_at", now()) if previous else now(),
+                        "attempts": previous.get("attempts", 1) + 1 if previous else 1,
+                        "status": "creating", "stage_mode": "explicit" if stage else "node",
+                        "stage_root": str(stage) if stage else None,
+                        "stage": str(stage / name if stage else default_stage(profile)), "apps": []}
+                write_json(profile.root / "metadata.json", data)
+        if ready_profile is not None:
+            return _attach_selection(base, name, ready_profile)
         try:
             tools = _prepare_tools(base, profile, target=target, stage=stage, jobs=jobs, timeout=timeout,
                                    cache=cache, progress=progress, confirm=confirm)
@@ -664,11 +803,12 @@ def create(base, name, *, stage=None, target=None, jobs=None, timeout=14400, cac
                 "schema_version": 3, "name": name, "preset": name,
                 "python": python["version"], "packages": [], "apps": []}, sort_keys=False))
             refresh_activation(profile)
-            return {**data, "activation": str(profile.root / "activate.sh")}
+            ready_profile = {**data, "activation": str(profile.root / "activate.sh")}
         except BaseException:
             data["status"] = "failed"
             write_json(profile.root / "metadata.json", data)
             raise
+        return _attach_selection(base, name, ready_profile)
 
 
 def refresh_activation(profile):
@@ -714,7 +854,7 @@ def _instances(base, current=None):
 
 def catalog(base):
     base = base_home(base)
-    selected = (selection(base) or {}).get("id")
+    selected = quiet_selection(base)
     rows = []
     for name, definition in presets().items():
         data = record(_scoped_home(base, "profiles", name))
@@ -767,7 +907,7 @@ def check(base, name=None):
     return {
         "host": host(),
         "profiles": rows,
-        "default": (selection(base) or {}).get("id"),
+        "default": quiet_selection(base),
     }
 
 
@@ -799,7 +939,9 @@ def set_default(base, name):
                 index.get("hosts"), dict
             ):
                 raise ForgeError(f"Invalid profile selection index: {path}")
-            index["hosts"][_host_id(host())] = {"id": name, "host": host()}
+            current = host()
+            index["hosts"] = _retain_other_machines(index["hosts"], current)
+            index["hosts"][_host_id(current)] = {"id": name, "host": current}
             write_json(path, index)
     return {
         **data,

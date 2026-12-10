@@ -99,6 +99,7 @@ def _transact(
                 "Select a profile before computing an installation plan.",
                 hint="jforge profile create ubuntu24",
             )
+        validate_active(ctx.obj.home)
     else:
         _ready(ctx, yes=yes)
     driver = _driver(ctx.obj.home)
@@ -135,7 +136,9 @@ def apt(ctx: typer.Context):
     )
     ctx.call_on_close(ctx.obj.apt_progress.close)
     ctx.obj.home = active_home(ctx.obj.home)
-    if ctx.invoked_subcommand is not None:
+    # list/search/show/sources stay available when Python or the backend is unhealthy.
+    # update validates inside the command, and only when it actually refreshes.
+    if ctx.invoked_subcommand not in {None, "list", "search", "show", "sources", "update"}:
         validate_active(ctx.obj.home)
     if ctx.invoked_subcommand is None:
         if ctx.obj.as_json:
@@ -296,7 +299,14 @@ def autoremove(
 ):
     """Reclaim unused automatic packages and retained old versions."""
     dry_run = dry_run or getattr(ctx.obj, "dry_run", False)
-    home = ctx.obj.home if dry_run else _ready(ctx)
+    if dry_run:
+        from .unified_profiles import record
+
+        home = ctx.obj.home
+        if record(home):
+            validate_active(home)
+    else:
+        home = _ready(ctx)
     result = _driver(home).autoremove(
         home,
         dry_run=dry_run,

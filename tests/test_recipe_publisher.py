@@ -226,7 +226,7 @@ def test_published_bundle_matches_existing_client_download_contract(source, tmp_
     home.initialize()
     write_json(home.root / "spack/config/repos.yaml", {"repos": {"builtin": "/existing/recipes"}})
 
-    def fetch(url, target, logs):
+    def fetch(url, target, logs, **kwargs):
         target.write_bytes((output / url.rsplit("/", 1)[1]).read_bytes())
 
     monkeypatch.setattr(recipe_releases, "fetch", fetch)

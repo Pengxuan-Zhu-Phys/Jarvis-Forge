@@ -57,15 +57,22 @@ def create(
 
     if dry_run or ctx.obj.dry_run:
         checked = profiles.check(ctx.obj.home, name)
-        emit(
-            ctx,
-            "profile create",
-            id=name,
-            status="planned",
-            dry_run=True,
-            prerequisites=checked,
-            activation=str(ctx.obj.home.root / "profiles" / name / "activate.sh"),
-        )
+        decision = profiles.selection_plan(ctx.obj.home, name)
+        planned = {
+            "id": name,
+            "status": "planned",
+            "dry_run": True,
+            "prerequisites": checked,
+            "activation": str(ctx.obj.home.root / "profiles" / name / "activate.sh"),
+        }
+        if decision == "choose":
+            planned["will_select"] = True
+        elif decision == "selected":
+            planned["selected"] = True
+        else:
+            planned["selected"] = False
+            planned["next"] = f"jforge profile use {name}"
+        emit(ctx, "profile create", **planned)
         return
     progress = AptProgress(
         _console(stderr=True), verbose=ctx.obj.verbose, as_json=ctx.obj.as_json
@@ -140,6 +147,8 @@ def show(
         if (scope.root / "packages.json").is_file()
         else {}
     )
+    history = sorted((scope.root / "history").glob("*/result.json"))
+    shown = history[-5:]
     emit(
         ctx,
         "profile show",
@@ -149,10 +158,9 @@ def show(
             "packages": len(state.get(data["backend"], {}).get("packages", [])),
             "apps": len(data.get("apps", [])),
             "python": data.get("python", data.get("bootstrap_python", {})),
-            "history": [
-                read_json(file)
-                for file in sorted((scope.root / "history").glob("*/result.json"))
-            ],
+            "history": [read_json(file) for file in shown],
+            "history_count": len(history),
+            "history_dir": str(scope.root / "history"),
         },
     )
 
@@ -169,6 +177,12 @@ def remove(
     from .cli import emit
     from .apt_cli import _confirm
 
+    removing = not (dry_run or ctx.obj.dry_run)
+    if removing and not (yes or ctx.obj.yes):
+        raise ForgeError(
+            f"Refusing to remove {name} without --yes.",
+            hint=f"jforge profile remove {name} --yes",
+        )
     emit(
         ctx,
         "profile remove",

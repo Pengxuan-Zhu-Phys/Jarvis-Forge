@@ -11,6 +11,13 @@
 - Resolve Homebrew runtime dependencies to active, compatible kegs instead of requiring every historical version in an installation receipt to remain installed.
 - Check native dependency links and declared startup probes before activating packages. Recover missing or damaged installations with bounded bottle-only repairs; failed repairs preserve the previous profile state and restore replaced target kegs and captured links.
 - Refuse automatic repair that would downgrade an installation or replace kegs referenced by another profile or an enabled application. Native repair logs and runtime-check evidence are retained with the operation.
+- Keep a selected profile available on compatible hosts. Selection follows platform and CPU architecture, so a newer glibc or a different distribution name still resolves it. An older glibc is reported, and two saved choices for one machine require an explicit `profile use`.
+- Select a built-in profile when `profile create` finishes and the machine has no usable choice, including a choice whose profile directory is gone. An existing usable choice stays selected. The command and `--dry-run` both name `profile use` when they do not select. A create that selects the profile sources its activation in the current shell.
+- Require `--yes` before `profile remove` deletes a profile. `--dry-run` reports the removal without deleting it.
+- Retry a failed recipe-index download up to four times from the start of the file. Archive downloads keep their existing resume behavior.
+- Show the five newest profile history records, the total count, and the history directory.
+- Allow `apt list`, `apt search`, `apt show`, and read-only `apt sources` when the selected profile's Python or package backend is unhealthy. Package installation, upgrade, and removal still validate that profile.
+- Recheck installed macOS tool binaries before `profile create` reuses a ready tool suite.
 
 ## 1.2.7
 

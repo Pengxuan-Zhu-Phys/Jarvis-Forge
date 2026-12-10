@@ -24,7 +24,7 @@ def for_result(ctx, command, values):
     """Commands decide their shell effect after successful execution, never the hook."""
     if not requested() or ctx.obj.as_json or values.get("dry_run") or ctx.params.get("dry_run"):
         return
-    commands = {"env detach", "env switch", "env drop", "env repair", "profile use"}
+    commands = {"env detach", "env switch", "env drop", "env repair", "profile use", "profile create"}
     apt_change=command.startswith('apt ') and values.get('state_committed')
     build_change=command in {'build install','build remove','build autoremove','build upgrade'} and values.get('status')=='passed' and not values.get('no_activate')
     if getattr(ctx.obj,'profile_name',None) and os.environ.get('JFORGE_PROFILE_INSTANCE')!=ctx.obj.profile_name and command!='profile use':return
@@ -48,7 +48,9 @@ def for_result(ctx, command, values):
             send('build' if command=='build install' else 'source',values['activation'])
         elif apt_change:
             _apt(base, values)
-        elif command == "profile use":
+        elif command == "profile use" or (
+            command == "profile create" and values.get("selected")
+        ):
             send("source", values["activation"])
     except (OSError, ValueError, ForgeError) as exc:
         print(f"jforge: Command succeeded. Could not pass the shell activation: {exc}", file=sys.stderr)

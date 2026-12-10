@@ -79,7 +79,8 @@ def active_home(base):
     pending = _profile(base, "default")
     if record(pending):
         raise ForgeError(
-            "No project profile is selected.", hint="jforge profile use default"
+            "No project profile is selected.",
+            hint="jforge profile show",
         )
     return pending
 
@@ -159,11 +160,11 @@ def initialize_profile(base):
 
 
 def profiles(base, *, archived=False):
-    from .unified_profiles import _instances, selection
+    from .unified_profiles import _instances, quiet_selection
 
     if archived:
         raise ForgeError("Old layouts are unsupported. Use a fresh Forge home.")
-    chosen = (selection(base) or {}).get("id")
+    chosen = quiet_selection(base)
     return [
         {**data, "path": str(profile.root), "active": data["id"] == chosen}
         for profile, data in _instances(base)

@@ -73,6 +73,25 @@ def test_non_mutating_result_never_resolves_home_or_hands_off(monkeypatch, mode)
     shell_handoff.for_result(ctx, command, {})
 
 
+def test_create_hands_off_only_when_it_selects(monkeypatch):
+    monkeypatch.setenv("_JFORGE_SHELL_HANDOFF", "1")
+    sent = []
+    monkeypatch.setattr(shell_handoff, "send", lambda action, argument="": sent.append((action, argument)) or True)
+    ctx = SimpleNamespace(
+        obj=SimpleNamespace(as_json=False, profile_name=None, user_home=None, home=None),
+        params={},
+    )
+    shell_handoff.for_result(ctx, "profile create", {"selected": True, "activation": "/profiles/ubuntu24/activate.sh"})
+    assert sent == [("source", "/profiles/ubuntu24/activate.sh")]
+    sent.clear()
+    shell_handoff.for_result(ctx, "profile create", {"selected": False, "activation": "/profiles/ubuntu26/activate.sh"})
+    assert sent == []
+    ctx.obj.profile_name = "ubuntu26"
+    monkeypatch.setenv("JFORGE_PROFILE_INSTANCE", "ubuntu24")
+    shell_handoff.for_result(ctx, "profile create", {"selected": True, "activation": "/profiles/ubuntu24/activate.sh"})
+    assert sent == []
+
+
 def test_hook_has_no_argument_interpretation():
     # Replay language is separate from the native command argv. A new command
     # needs no corresponding shell branch or package-name special case.

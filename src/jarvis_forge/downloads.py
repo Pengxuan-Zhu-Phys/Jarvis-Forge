@@ -56,7 +56,7 @@ def _watch_download(command, target, headers, out, err, timeout, progress):
                 process.kill()
 
 
-def fetch(url: str, target: Path, logs: Path, *, timeout: float = 300, progress=None) -> None:
+def fetch(url: str, target: Path, logs: Path, *, timeout: float = 300, progress=None, retry_http=False) -> None:
     parsed = urlparse(url)
     if parsed.scheme == "file" and parsed.netloc in {"", "localhost"}:
         source = Path(unquote(parsed.path))
@@ -82,7 +82,11 @@ def fetch(url: str, target: Path, logs: Path, *, timeout: float = 300, progress=
         deadline = time.monotonic() + timeout
         # Large workflow sources may span multiple interrupted HTTP transfers.
         # Retries resume into the same temporary file; callers verify its hash.
-        for attempt in range(10 if timeout > 300 else 1):
+        # Recipe index fetches opt into a few HTTP retries without that resume policy.
+        retryable = {18, 28, 33, 52, 55, 56}
+        if retry_http:
+            retryable.add(22)
+        for attempt in range(4 if retry_http else (10 if timeout > 300 else 1)):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise ForgeError(f"Download timed out: {url}", code=1)
@@ -90,7 +94,7 @@ def fetch(url: str, target: Path, logs: Path, *, timeout: float = 300, progress=
             if headers is not None:
                 headers.unlink(missing_ok=True)
                 command[1:1] = ["--dump-header", str(headers)]
-            if curl and timeout > 300:
+            if curl and timeout > 300 and not retry_http:
                 command[command.index("--max-time") + 1] = str(remaining)
                 if attempt and target.exists() and target.stat().st_size:
                     command[1:1] = ["--continue-at", "-"]
@@ -101,10 +105,10 @@ def fetch(url: str, target: Path, logs: Path, *, timeout: float = 300, progress=
                     code = subprocess.run(command, stdout=out, stderr=err, timeout=remaining + 30).returncode
             except subprocess.TimeoutExpired as exc:
                 raise ForgeError(f"Download timed out: {url}", code=1) from exc
-            if code == 0 or not curl or code not in {18, 28, 33, 52, 55, 56}:
+            if code == 0 or not curl or code not in retryable:
                 break
-            if code == 33:
-                target.unlink(missing_ok=True)  # Server rejected range; retry from zero.
+            if code in {22, 33}:
+                target.unlink(missing_ok=True)  # Server rejected range or the HTTP body; retry from zero.
     if code:
         raise ForgeError(f"Download failed for {url}; see {logs.with_suffix('.stderr.log')}", code=1)
 

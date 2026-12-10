@@ -31,7 +31,7 @@ def test_profile_remove_closes_inner_locks_before_deleting_them(tmp_path, monkey
         return real(path, *args, **kwargs)
 
     monkeypatch.setattr(scope_cleanup.shutil, "rmtree", nfs_remove)
-    assert main(["--home", str(base.root), "profile", "remove", "ubuntu24", "--json"]) == 0
+    assert main(["--home", str(base.root), "profile", "remove", "ubuntu24", "--yes", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["name"] == "ubuntu24"
     assert set(observed) == {"apps.lock", "apt.lock"}
     assert not scope.root.exists() and profiles.selection(base) is None

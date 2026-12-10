@@ -60,7 +60,11 @@ def test_profiles_have_independent_tools_state_and_scripts(model):
         assert (scope/'spack/spack.yaml').is_file()
         assert not (scope/'apt').exists()
         assert str(scope/'tools/activate.sh') in (scope/'activate.sh').read_text()
-    assert not profiles.selection_path(base).exists()
+    assert first["selected"] is True and "next" not in first
+    assert profiles.selection(base)["id"] == "ubuntu24"
+    again = profiles.create(base, "ubuntu26")
+    assert again["selected"] is False and again["next"] == "jforge profile use ubuntu26"
+    assert profiles.selection(base)["id"] == "ubuntu24"
     profiles.set_default(base,'ubuntu24')
     assert apt_profiles.active_home(base).root==base.root/'profiles/ubuntu24'
     assert list(read_json(base.root/'profiles/selection.json')['hosts'].values())[0]['id']=='ubuntu24'
@@ -131,3 +135,133 @@ def test_check_and_list_are_read_only_without_automatic_gcc_bootstrap(tmp_path,m
     monkeypatch.setattr(profiles,'host',lambda:{'platform':'linux','system':'almalinux','version':'9','machine':'x86_64','libc':'glibc 2.34'})
     with pytest.raises(ForgeError,match='No project profile'):apt_profiles.ensure_active(ForgeHome(base))
     assert not base.exists()
+
+
+def test_saved_choice_follows_compatibility_and_stays_read_only(model, monkeypatch):
+    base, _ = model
+    profiles.create(base, "ubuntu24")
+    path = profiles.selection_path(base)
+    index = read_json(path)
+    row = index["hosts"].pop(profiles._host_id(profiles.host()))
+    legacy = {**row["host"], "system": "ubuntu", "version": "24.04", "libc": "glibc 2.35"}
+    row["host"] = legacy
+    marker = base.root / "profiles/ubuntu24/metadata.json"
+    data = read_json(marker)
+    data["host"] = legacy
+    write_json(marker, data)
+    write_json(path, {"schema_version": 3, "hosts": {"linux|ubuntu|24.04|x86_64|glibc 2.35": row}})
+    before = path.read_bytes()
+    monkeypatch.setattr(profiles, "host", lambda: {**legacy, "system": "rocky", "version": "9.3", "libc": "glibc 2.39"})
+    assert apt_profiles.active_home(base).root.name == "ubuntu24"
+    assert path.read_bytes() == before
+    monkeypatch.setattr(profiles, "host", lambda: {**legacy, "libc": "glibc 2.34"})
+    with pytest.raises(ForgeError, match="glibc"):
+        apt_profiles.active_home(base)
+    assert path.read_bytes() == before
+
+
+def test_several_legacy_choices_require_an_explicit_use(model):
+    base, _ = model
+    profiles.create(base, "ubuntu24")
+    profiles.create(base, "ubuntu26")
+    current = profiles.host()
+    write_json(profiles.selection_path(base), {"schema_version": 3, "hosts": {
+        "linux|ubuntu|22.04|x86_64|glibc 2.35": {"id": "ubuntu24", "host": {**current, "libc": "glibc 2.35"}},
+        "linux|ubuntu|24.04|x86_64|glibc 2.39": {"id": "ubuntu26", "host": {**current, "libc": "glibc 2.39"}},
+    }})
+    with pytest.raises(ForgeError, match="Several profiles") as caught:
+        apt_profiles.active_home(base)
+    assert "jforge profile use ubuntu24" in caught.value.hint
+    assert "jforge profile use ubuntu26" in caught.value.hint
+
+
+def test_unselected_default_profile_is_not_offered_as_a_command(tmp_path):
+    base = ForgeHome(tmp_path / "forge")
+    base.initialize()
+    scope = base.root / "profiles/default"
+    scope.mkdir(parents=True)
+    write_json(scope / "metadata.json", {
+        "schema_version": 3, "kind": "profile", "model": "builtin-profile/1", "id": "default",
+    })
+    with pytest.raises(ForgeError, match="No project profile") as caught:
+        apt_profiles.active_home(base)
+    assert caught.value.hint == "jforge profile show"
+
+
+def test_profile_remove_requires_yes_and_dry_run_keeps_the_tree(model, capsys):
+    base, _ = model
+    profiles.create(base, "ubuntu24")
+    marker = base.root / "profiles/ubuntu24/metadata.json"
+    assert main(["--home", str(base.root), "profile", "remove", "ubuntu24"]) == 2
+    assert marker.is_file()
+    assert "--yes" in capsys.readouterr().err
+    assert main(["--home", str(base.root), "--json", "profile", "remove", "ubuntu24", "--dry-run"]) == 0
+    assert marker.is_file()
+    capsys.readouterr()
+    assert main(["--home", str(base.root), "profile", "remove", "ubuntu24", "--yes"]) == 0
+    assert not marker.exists()
+
+
+def test_package_queries_survive_a_drifted_python(model, capsys):
+    base, _ = model
+    profiles.create(base, "ubuntu24")
+    marker = base.root / "profiles/ubuntu24/metadata.json"
+    data = read_json(marker)
+    data["python"]["version"] = "0.0.0"
+    write_json(marker, data)
+    assert main(["--home", str(base.root), "--json", "apt", "list"]) == 0
+    capsys.readouterr()
+    assert main(["--home", str(base.root), "apt", "install", "cmake"]) == 2
+    assert "Python" in capsys.readouterr().err
+
+
+def test_profile_show_reports_only_the_latest_history(model, capsys):
+    base, _ = model
+    profiles.create(base, "ubuntu24")
+    history = base.root / "profiles/ubuntu24/history"
+    for number in range(7):
+        folder = history / f"{number:04d}-install"
+        folder.mkdir(parents=True)
+        write_json(folder / "result.json", {"history": f"{number:04d}", "action": "install", "status": "passed"})
+    assert main(["--home", str(base.root), "--json", "profile", "show", "ubuntu24"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["history_count"] == 7
+    assert [row["history"] for row in payload["history"]] == ["0002", "0003", "0004", "0005", "0006"]
+    assert payload["history_dir"].endswith("profiles/ubuntu24/history")
+
+
+def test_create_dry_run_does_not_promise_to_replace_an_unusable_choice(model, monkeypatch, capsys):
+    base, _ = model
+    profiles.create(base, "ubuntu24")
+    marker = base.root / "profiles/ubuntu24/metadata.json"
+    data = read_json(marker)
+    data["host"] = {**data["host"], "libc": "glibc 2.50"}
+    write_json(marker, data)
+    monkeypatch.setattr(profiles, "check", lambda *args, **kwargs: {"profiles": []})
+    assert main(["--home", str(base.root), "--json", "profile", "create", "ubuntu26", "--dry-run"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["selected"] is False and payload["next"] == "jforge profile use ubuntu26"
+    assert "will_select" not in payload
+
+
+def test_create_replaces_a_missing_selection(model):
+    import shutil
+
+    base, _ = model
+    profiles.create(base, "ubuntu24")
+    shutil.rmtree(base.root / "profiles/ubuntu24")
+    ready = profiles.create(base, "ubuntu26")
+    assert ready["selected"] is True
+    assert profiles.selection(base)["id"] == "ubuntu26"
+
+
+def test_ready_homebrew_tools_recheck_changed_binaries(tmp_path):
+    from jarvis_forge.storage import digest
+
+    binary = tmp_path / "clang"
+    binary.write_text("original")
+    data = {"backend": "homebrew", "fingerprints": {str(binary): digest(binary)}}
+    profiles._check_ready_tools(data)
+    binary.write_text("changed")
+    with pytest.raises(ForgeError, match="changed"):
+        profiles._check_ready_tools(data)
