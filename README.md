@@ -2,7 +2,7 @@
 
 Forge prepares native packages and source-built scientific applications in isolated project profiles. Python installation and version selection belong to pyenv.
 
-The development documentation lives in [Jarvis-Books](https://github.com/Pengxuan-Zhu-Phys/Jarvis-Books/tree/main/Docs/Jarvis-Forge): [CLI](https://github.com/Pengxuan-Zhu-Phys/Jarvis-Books/blob/main/Docs/Jarvis-Forge/CLI_DESIGN.md), [built-in profiles](https://github.com/Pengxuan-Zhu-Phys/Jarvis-Books/blob/main/Docs/Jarvis-Forge/PROFILE_DESIGN.md), [directory rules](https://github.com/Pengxuan-Zhu-Phys/Jarvis-Books/blob/main/Docs/Jarvis-Forge/PATH_DESIGN.md), and [remaining work](https://github.com/Pengxuan-Zhu-Phys/Jarvis-Books/blob/main/Docs/Jarvis-Forge/PROFILE_LEDGER.md).
+Run `jforge -h` for the command list and `jforge COMMAND -h` for one command. Release history is in [CHANGELOG.md](https://github.com/Pengxuan-Zhu-Phys/Jarvis-Forge/blob/main/CHANGELOG.md).
 
 ## Install and select a profile
 
@@ -24,7 +24,7 @@ The five commands are `profile check [NAME]`, `create NAME`, `use NAME`, `show [
 
 The standalone `tools/jforge-pyenv-setup.sh` prepares pyenv and installs Forge from PyPI into its base interpreter. Forge itself never creates a Python environment. Select Python before creating a profile; use a separate Forge home when a preset needs another Python identity.
 
-On macOS, prepare Xcode Command Line Tools first. Run the setup script from a dedicated directory; it installs missing Homebrew through the official installer, then prepares native Python build libraries. Initial Homebrew prefix provisioning may require administrator authorization. After sourcing `./activate.sh`, create and select the `macos` profile, then run `jforge apt install node@24`. Node uses the official Homebrew bottle and keeps the selected pyenv Python. Native dependency links and startup checks are verified before activation; affected installations are repaired within the package transaction. See the [bootstrap guide](https://github.com/Pengxuan-Zhu-Phys/Jarvis-Books/blob/main/Docs/Jarvis-Forge/ENVIRONMENTS.md) for the complete sequence.
+On macOS, prepare Xcode Command Line Tools first. Run the setup script from a dedicated directory; it installs missing Homebrew through the official installer, then prepares native Python build libraries. Initial Homebrew prefix provisioning may require administrator authorization. After sourcing `./activate.sh`, create and select the `macos` profile, then run `jforge apt install node@24`. Node uses the official Homebrew bottle and keeps the selected pyenv Python. Native dependency links and startup checks are verified before activation; affected installations are repaired within the package transaction.
 
 ## Packages and applications
 
@@ -57,7 +57,7 @@ jforge build autoremove --yes
 
 Reinstalling an intact installed version enables it without rebuilding. Changing a version leaves the old installation until autoremove. Same-version rebuilding keeps the original absolute prefix and restores it on failure. Enabled dependent applications prevent conflicting version switches and deletion. External in-place source builds cannot restore modified source binaries.
 
-The Linux GNU GAMBIT and CBS recipes automatically download one checksum-pinned source archive into `profiles/NAME/sources/gambit-2.7.0/` and share its `build/` tree through upstream presets. Each app keeps its own receipt and startup check. The source pool belongs to the profile and remains available when an individual app is removed. Python stays in the user's pyenv environment. See [application builds](https://github.com/Pengxuan-Zhu-Phys/Jarvis-Books/blob/main/Docs/Jarvis-Forge/BUILDS.md) for the source and cache rules.
+The Linux GNU GAMBIT and CBS recipes automatically download one checksum-pinned source archive into `profiles/NAME/sources/gambit-2.7.0/` and share its `build/` tree through upstream presets. Each app keeps its own receipt and startup check. The source pool belongs to the profile and remains available when an individual app is removed. Python stays in the user's pyenv environment.
 
 `apt install --dry-run` performs native dependency resolution and saves a history record. It changes no installed software or profile selection. `apt install --from 0001 --yes` replays that exact lock. Preview operations may create planning evidence, download verified recipe assets and write logs. Homebrew previews use native dependency and dry-run commands.
 
@@ -161,4 +161,4 @@ Pytest captures exact final per-case call output, phase failures, current-item p
 
 Reports and events live under each run step's `test-report-v1/`. A renderer failure leaves the raw outcome unchanged; rebuild preserves the previous presentation revision and execution reuse. Progress reads a persisted snapshot; lost indexes can be rebuilt, and event pagination resumes by byte cursor rather than reloading the complete history. HTTP views are authenticated, script-free reports can be embedded by the same-origin app, and registered relative resources remain restricted to their report capability. Downloading HTML does not bundle linked evidence. CLI and Web read the same persisted facts.
 
-The versioned contract is in `src/jarvis_forge/schemas/test-report.schema.json` and `test-report.openapi.json`; canonical fixtures are in `tests/fixtures/test_reports/v1/`. CTest/CI examples demonstrate data representation, not implemented execution adapters. An automatic retry engine and complete JarvisPLOT metadata authoring are not included. The implementation and acceptance scope are tracked in [Jarvis-Books](https://github.com/Pengxuan-Zhu-Phys/Jarvis-Books/blob/main/Docs/Jarvis-Forge/TEST_REPORT_REQUIREMENTS.md).
+The versioned contract is in `src/jarvis_forge/schemas/test-report.schema.json` and `test-report.openapi.json`; canonical fixtures are in `tests/fixtures/test_reports/v1/`. CTest/CI examples demonstrate data representation, not implemented execution adapters. An automatic retry engine and complete JarvisPLOT metadata authoring are not included.

@@ -28,7 +28,7 @@ jforge = "jarvis_forge.cli:main"
 [project.urls]
 Repository = "https://github.com/Pengxuan-Zhu-Phys/Jarvis-Forge"
 Issues = "https://github.com/Pengxuan-Zhu-Phys/Jarvis-Forge/issues"
-Documentation = "https://github.com/Pengxuan-Zhu-Phys/Jarvis-Books/tree/main/Docs/Jarvis-Forge"
+Documentation = "https://github.com/Pengxuan-Zhu-Phys/Jarvis-Forge#readme"
 
 [tool.setuptools.dynamic]
 version = {attr = "jarvis_forge.__version__"}
