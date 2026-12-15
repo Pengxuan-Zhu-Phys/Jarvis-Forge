@@ -1,9 +1,33 @@
 # Changelog
 
-## Unreleased
+## 1.2.9
+
+### Upgrade notes
+
+- Use `jforge env use NAME` in place of `jforge env switch NAME`. Use `jforge env use default` to return to the selected profile's direct packages and apps.
+- Start with a local `env.yaml`. The client supports a separate environment catalog, but this release does not publish official environment recipes.
+- Apps built before Forge recorded their dependencies need a one-time rebuild. Check `jforge build list` and preview changes with `jforge build install APP --dry-run`.
+- Resubmit queued tasks that specified an environment without recording its identity. Their old results remain readable.
+
+### Added
+
+- `build list` and `build show` report `ready`, `stale`, `broken`, or `building` with the reason, the dependency path, and the last failed or interrupted build. `build show` also lists required apps, consumers, and packages.
+- `build install --dry-run` and `build upgrade --dry-run` list the action and reason for every app, and resolve packages only for apps that will be built.
+- `apt install --dry-run` lists the packages to install, rebuild, or remove in text output.
+- Install a local environment with `jforge env install ./env.yaml` and select it with `jforge env use NAME`. It loads its declared packages, apps and variables. Direct apt and build requests stay on the profile default.
+- Bench and test runs that name an environment resolve software from that environment's bindings. The run identity includes the environment identity.
 
 ### Fixed
 
+- Keep Bench steps and verification inside the selected environment. They no longer load unrelated default packages or build missing apps outside the recipe. Saved cards with an implicit default plan can resume.
+- Pass declared recipe and package variables to test commands without copying unrelated shell variables into test records.
+- Pin the selected environment when queuing Playlist commands and tests. Workers, failed test retries and saved Bench runs reject changed bindings before running. Editing a recipe description or installing unrelated software leaves those jobs usable.
+- Write `profile.yaml` when an environment or package commit updates a profile that does not yet have the readable projection. Direct package roots stay separate from installed environments.
+- Preserve replaced build and install directories during rebuild and removal. Recovery verifies generated scripts before restoring them, restores ownership of the original outputs, and respects a later decision to disable every version of an app.
+- Check the generated tool entry before handing a profile to the shell. `env repair` restores missing workspace entries and damaged managed tool entries while preserving unfamiliar files and links.
+- Refuse undeclared package paths in recipe settings, CMake discoveries, and resumed configurations. Recheck library links through `lib` and `lib64` directory aliases before reusing an app.
+- Keep Homebrew installations when the recorded receipt identity is absent or has changed. Restore the original ownership record after a failed reinstall.
+- Let `bench plan` check local build recipes against the selected profile and follow the requested rebuild policy when a matching installation is missing or stale.
 - Keep a selected profile available on compatible hosts. Selection follows platform and CPU architecture, so a newer glibc or a different distribution name still resolves it. An older glibc is reported, and two saved choices for one machine require an explicit `profile use`.
 - Select a built-in profile when `profile create` finishes and the machine has no usable choice, including a choice whose profile directory is gone. An existing usable choice stays selected. The command and `--dry-run` both name `profile use` when they do not select. A create that selects the profile sources its activation in the current shell.
 - Require `--yes` before `profile remove` deletes a profile. `--dry-run` reports the removal without deleting it.
@@ -11,6 +35,36 @@
 - Show the five newest profile history records, the total count, and the history directory.
 - Allow `apt list`, `apt search`, `apt show`, and read-only `apt sources` when the selected profile's Python or package backend is unhealthy. Package installation, upgrade, and removal still validate that profile.
 - Recheck installed macOS tool binaries before `profile create` reuses a ready tool suite.
+- Start the CLI on Python 3.10 and 3.11 again. A generated shell path edit used an f-string form that only newer Python versions parse. Values with spaces or quotes still pass as one argument.
+- Never take over files in a new app workspace because the same app version is installed elsewhere. Forge records each workspace output it creates in `.jforge-outputs.json`. `build install` and its preview stop with exit code 2 before moving anything, and name an existing path that is not proven to be Forge's.
+- Keep the installed app when a rebuild cannot create or move a backup. Each path is restored only from its own verified backup, and an interrupted rebuild is recovered by the next `build` command. Recovery removes only content that the interrupted build recorded. A file, directory, or link that the user put at a vacated path stays, and recovery continues after the user moves it. Packages and other apps committed meanwhile stay in the profile, including other versions of the same app and their enabled state.
+- Report backups that `build remove` and `build autoremove` could not delete without undoing the removal.
+- Keep installed apps valid when another app or package is installed. Forge checks each output against its recorded packages, upstream apps, compilers and Python.
+- Load only an app's own packages from its activation script. The script no longer starts Spack, so later package commits or a moved Forge installation do not change it.
+- Stop a build before publication when one of its packages or required apps changes while it runs, and when a consumer would load two builds of one library.
+- Reuse an installed app after unrelated package, app, activation, or preset changes. `build install` compares the recipe, scripts, parameters, sources, and Python with those of the installed app, then reuses, enables, resumes, or rebuilds it. Values given with `--set` stay in effect until a new value is given.
+- Rebuild unusable required apps before their consumer. `build show --path` and consumer builds refuse an app whose files or dependencies changed.
+- Resume an interrupted or failed installation after other commits, a killed process, or a compiler or package change. Objects compiled against a replaced dependency at the same path are discarded.
+- Install an app again after `build remove`.
+- Protect the packages and apps that enabled apps were built with. Previews and commands stop before a rebuild, variant change, upgrade, removal, `--from` replay, or source fallback that would break one of them, and show every path, such as `cbs → root → openssl`. JSON errors list them in `error.blocked_by`.
+- Protect a disabled app version that an enabled app uses through a pinned artifact, so it is not rebuilt. When a version constraint in `requires` would enable another installed version, the switch is checked while the request is planned. A conflict stops the request before a workspace is created, a package is installed, or an earlier app of the batch is built.
+- Mark an app broken when a library link of one of its runtime packages is removed, dangling, pointed elsewhere, or looping. Restoring the link makes the app usable again without a rebuild.
+- `apt autoremove`, `apt remove`, and `build autoremove` keep old versions that enabled apps still use, report them as `kept`, and reclaim the rest.
+- Building an app against a pinned required version no longer switches the enabled version of that app.
+- Check a whole `build install` or `build upgrade` request before anything is fetched, installed, or enabled. Host, profile, version, output, C++ standard, exclusion, and ownership problems of every app and dependency are reported together, with JSON details in `error.problems`. The `checks.before` steps of all apps to be built run before the first build.
+- Build with the packages and apps that the recipe declares, whatever the calling shell has loaded. Other enabled apps, other profiles, and separately sourced workspaces no longer reach a build, also without `environment.outputs_off`. A script, variable, cache entry, or CMake result that points into another app stops the build and names its source.
+- Report the whole path from an app to an output that it excludes. An exclusion concerns only the recipe that declares it.
+- Build a required app with the C++ standard of its consumer, and reuse it when only helper tools such as pkg-config changed.
+- Find a recipe's `environment.shell` script after the recipe is copied into a workspace.
+- `jforge env repair` now repairs what shells load. Dead directories removed from the package settings stay removed when the profile entry is rewritten by a later app or package command, and workspace entries load the repaired settings too. Each repair starts from the settings of the last package commit, so a second repair changes nothing. A repair that fails keeps the previous record and entries.
+- `profile use`, `profile show NAME --path`, `env current --path`, and `profile check` give the same answer for a profile. A missing profile or tool entry, a changed repair copy, a broken Homebrew `opt` link, or a broken enabled app stops the handoff and leaves the selection unchanged. JSON lists each item in `error.problems` or `profiles[].problems`. `env repair` rebuilds missing entries; missing software is reported with its recovery command, never dropped from the entry.
+- Load every app once from a profile entry, also when another enabled app loads it.
+- Check the whole Spack activation chain before a handoff: every script that the selected entry sources, and the files that the Spack adapter reads. `env repair` writes a repair copy that regenerates missing derived scripts and keeps a valid repair copy in use. When the original settings or adapter inputs are missing, the check and the repair name the command that recreates the profile. A repair that fails while writing keeps the previous records.
+- Homebrew profiles commit the package record, runtime scripts, shared Cellar references, profile entry and definition together. `env repair` registers the kegs it selects, and a stale reference table alone counts as a repair, so another Forge home sharing the Cellar no longer rebuilds or collects a keg that this profile uses. Removing a profile releases only its own references.
+- A failed Homebrew commit puts back the kegs and `opt` links that the native step changed. Kegs that a rebuild can overwrite are backed up and checked inside the Homebrew prefix before the native step, and stay there until the commit is done. A backup that fails stops the command first. A restore that cannot rename the backup copies it. New kegs stay recorded as Forge-owned. A cleanup failure after the commit, including a file-system error, no longer fails the command. `cleanup_error`, `note`, and `cleanup_pending` tell kegs still on disk apart from deleted kegs that are still recorded, and `jforge apt autoremove --yes` finishes the cleanup. Ownership records carry the keg's install receipt, so a retry never uninstalls a keg that the user installed again at the same path.
+- `build install` lists the required apps that it built or enabled before the requested app, in `apps` and `runs` and in the text table. If the request fails later, the error names them as installed.
+- `env current --path` now reports a selected profile that cannot be loaded, with exit code 2, instead of printing nothing. The shell hook still loads nothing in that case.
+- Hints no longer name removed commands (`apt import`, `apt instances`, `apt check`, a bare `jforge profile`). Package state that Forge cannot restore in place names `jforge profile remove NAME --yes` and `jforge profile create NAME`.
 
 ## 1.2.8
 

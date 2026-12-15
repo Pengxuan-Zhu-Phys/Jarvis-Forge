@@ -62,6 +62,35 @@ The Linux GNU GAMBIT and CBS recipes automatically download one checksum-pinned 
 `apt install --dry-run` performs native dependency resolution and saves a history record. It changes no installed software or profile selection. `apt install --from 0001 --yes` replays that exact lock. Preview operations may create planning evidence, download verified recipe assets and write logs. Homebrew previews use native dependency and dry-run commands.
 
 
+## Use a local environment recipe
+
+After selecting `ubuntu24`, create a file named `env.yaml` in a project directory.
+
+```yaml
+schema_version: 1
+kind: environment
+name: study
+profiles: [ubuntu24]
+packages: [tree]
+variables:
+  OMP_NUM_THREADS: 8
+```
+
+Run these commands in an interactive Bash or Zsh shell. If the setup script's `activate.sh` already loaded the shell hook, skip the first line.
+
+```bash
+eval "$(jforge shell-init)"
+jforge env install ./env.yaml --dry-run
+jforge env install ./env.yaml
+jforge env use study
+jforge env current
+tree --version
+echo "$OMP_NUM_THREADS"
+jforge env use default
+```
+
+The profile stores installed software. Each recipe selects the packages, apps and variables to load. Installing a recipe keeps your current selection. Use `--env study` with `jforge test run` or `jforge bench run` to select it for just one run. Repeating the install after editing the local file updates the environment. Official environment recipes are distributed separately.
+
 ## Activation and storage
 
 ```bash
