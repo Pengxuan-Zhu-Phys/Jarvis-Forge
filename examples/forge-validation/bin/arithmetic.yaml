@@ -1,0 +1,35 @@
+schema_version: 1
+kind: record
+name: forge-arithmetic
+revision: "1.0.0"
+title: Verify a calculation across two working directories
+default: daily
+subject: {id: python-runtime, kind: command, name: python3}
+parameters:
+  limit: 10
+plans:
+  check: [verify]
+  daily: [verify]
+steps:
+  calculate:
+    argv:
+      - "${subject.entry}"
+      - -c
+      - |
+        import json
+        import sys
+        from pathlib import Path
+        total = sum(range(int(sys.argv[1])))
+        Path("result.json").write_text(json.dumps({"sum": total}), encoding="utf-8")
+      - "${parameters.limit}"
+    outputs: {result: result.json}
+    reuse: false
+cases:
+  verify:
+    title: Check the sum of the integers from zero through nine
+    needs: [calculate]
+    argv: ["${subject.entry}", -m, json.tool, "${steps.calculate.outputs.result}"]
+    expect:
+      exit: 0
+      json:
+        - {from: stdout, pointer: /sum, op: eq, value: 45}
