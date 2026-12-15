@@ -1,0 +1,437 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: app-transactions
+definitions:
+- id: forge.app-transactions.rebuild-that-cannot-allocate-a-backup-keeps-the-original-install
+  title: Backup allocation failure
+  purpose: The original program, receipts and profile entry stay usable when a backup
+    directory cannot be allocated.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_rebuild_that_cannot_allocate_a_backup_keeps_the_original_install
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Corrupt the rollback sequence record, then rebuild the installed version.
+  criteria:
+  - id: behavior
+    expected: The original program, receipts and profile entry stay usable when a
+      backup directory cannot be allocated.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can lose the previous installation,
+    or overwrite what another operation committed.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  review:
+    status: draft
+- id: forge.app-transactions.failure-on-the-second-path-restores-the-first
+  title: Failure after the first move
+  purpose: A failure while moving or recording the second path puts the first path
+    back and leaves no journal or backup.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_failure_on_the_second_path_restores_the_first
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Inject a directory, rename or journal error on the second managed path.
+  criteria:
+  - id: behavior
+    expected: A failure while moving or recording the second path puts the first path
+      back and leaves no journal or backup.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can lose the previous installation,
+    or overwrite what another operation committed.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  review:
+    status: draft
+- id: forge.app-transactions.publication-failure-restores-program-receipts-and-entry
+  title: Publication failure
+  purpose: The old executable, its receipt and the profile entry are restored together.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_publication_failure_restores_program_receipts_and_entry
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Fail the profile definition update after a successful rebuild.
+  criteria:
+  - id: behavior
+    expected: The old executable, its receipt and the profile entry are restored together.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can lose the previous installation,
+    or overwrite what another operation committed.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  review:
+    status: draft
+- id: forge.app-transactions.external-workspace-rebuild-failure-keeps-user-files
+  title: External workspace failure
+  purpose: The previous install returns and user files in DIR and its src directory
+    are untouched.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_external_workspace_rebuild_failure_keeps_user_files
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Break the source of an app built in a user directory and rebuild it.
+  criteria:
+  - id: behavior
+    expected: The previous install returns and user files in DIR and its src directory
+      are untouched.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can lose the previous installation,
+    or overwrite what another operation committed.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  review:
+    status: draft
+- id: forge.app-transactions.first-install-failure-removes-nothing-it-did-not-create
+  title: First install failure
+  purpose: Neighbouring directories and the resumable build tree stay after a failed
+    first install.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_first_install_failure_removes_nothing_it_did_not_create
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Fail the first build next to an unrelated directory, then fix it.
+  criteria:
+  - id: behavior
+    expected: Neighbouring directories and the resumable build tree stay after a failed
+      first install.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can lose the previous installation,
+    or overwrite what another operation committed.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  review:
+    status: draft
+- id: forge.app-transactions.foreign-content-at-a-moved-path-stops-recovery-and-is-reported
+  title: Foreign content during recovery
+  purpose: Recovery stops without deleting either copy, reports path and backup, and
+    completes after the conflict is gone.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_foreign_content_at_a_moved_path_stops_recovery_and_is_reported
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Create a foreign directory at a vacated prefix before the rebuild fails.
+  criteria:
+  - id: behavior
+    expected: Recovery stops without deleting either copy, reports path and backup,
+      and completes after the conflict is gone.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can lose the previous installation,
+    or overwrite what another operation committed.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  review:
+    status: draft
+- id: forge.app-transactions.replaced-backup-is-never-restored-over-the-new-content
+  title: Replaced backup
+  purpose: A backup whose identity changed is reported and never restored.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_replaced_backup_is_never_restored_over_the_new_content
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Swap the backup directory during the build and fail the publication.
+  criteria:
+  - id: behavior
+    expected: A backup whose identity changed is reported and never restored.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can lose the previous installation,
+    or overwrite what another operation committed.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  review:
+    status: draft
+- id: forge.app-transactions.interrupted-rebuild-is-recovered-by-the-next-command
+  title: Interrupted rebuild
+  purpose: The next install restores the previous version from the journal without
+    rebuilding.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_interrupted_rebuild_is_recovered_by_the_next_command
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Skip the rollback as a killed process would, then repeat the command.
+  criteria:
+  - id: behavior
+    expected: The next install restores the previous version from the journal without
+      rebuilding.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can lose the previous installation,
+    or overwrite what another operation committed.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  review:
+    status: draft
+- id: forge.app-transactions.repeated-rollback-keeps-restored-content
+  title: Repeated rollback
+  purpose: Running the rollback again changes nothing.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_repeated_rollback_keeps_restored_content
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Roll back one started rebuild three times.
+  criteria:
+  - id: behavior
+    expected: Running the rollback again changes nothing.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can lose the previous installation,
+    or overwrite what another operation committed.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  review:
+    status: draft
+- id: forge.app-transactions.failed-rebuild-keeps-packages-and-apps-committed-meanwhile
+  title: Independent commits survive a rollback
+  purpose: Package and profile changes committed during the rebuild stay; only this
+    app's rows return.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_failed_rebuild_keeps_packages_and_apps_committed_meanwhile
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Commit a package and a profile record before the build fails.
+  criteria:
+  - id: behavior
+    expected: Package and profile changes committed during the rebuild stay; only
+      this app's rows return.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can lose the previous installation,
+    or overwrite what another operation committed.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  review:
+    status: draft
+- id: forge.app-transactions.failed-in-place-rebuild-reports-programs-that-changed
+  title: In-place boundary
+  purpose: The failure names the programs whose files changed; restored records alone
+    never make them healthy.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_failed_in_place_rebuild_reports_programs_that_changed
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Fail a rebuild that writes into its shared source tree.
+  criteria:
+  - id: behavior
+    expected: The failure names the programs whose files changed; restored records
+      alone never make them healthy.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can lose the previous installation,
+    or overwrite what another operation committed.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  review:
+    status: draft
+- id: forge.app-transactions.removal-reports-leftover-backups-without-undoing-the-removal
+  title: Removal cleanup failure
+  purpose: A committed removal reports backups it could not delete and stays removed.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_removal_reports_leftover_backups_without_undoing_the_removal
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Deny deletion of the removal backup.
+  criteria:
+  - id: behavior
+    expected: A committed removal reports backups it could not delete and stays removed.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can lose the previous installation,
+    or overwrite what another operation committed.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  review:
+    status: draft
+- id: forge.app-transactions.new-workspace-never-takes-over-files-for-a-version-installed-elsewhere
+  title: A new workspace never takes over files because the version is installed elsewhere
+  purpose: Preview and install stop with exit code 2 and name the occupied path in
+    DIR/install or DIR/build; files, receipts, selection and entry stay unchanged,
+    and an empty workspace then builds.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_new_workspace_never_takes_over_files_for_a_version_installed_elsewhere
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Install tiny 1.0 in the profile, fetch the recipe into a new DIR, occupy
+      one output path, and run build install DIR with --dry-run, --yes and --rebuild.
+  criteria:
+  - id: behavior
+    expected: Preview and install stop with exit code 2 and name the occupied path
+      in DIR/install or DIR/build; files, receipts, selection and entry stay unchanged,
+      and an empty workspace then builds.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can delete or take over files
+    that Forge did not create, or drop records that later commands wrote.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  - Identity is device and inode. A file system that reuses inode numbers can match
+    a stale record after the user deletes an output by hand.
+  review:
+    status: draft
+- id: forge.app-transactions.failed-build-in-a-new-workspace-resumes-while-the-version-is-installed-elsewhere
+  title: A failed build in a new workspace resumes while the version is installed
+    elsewhere
+  purpose: The second build install continues the failed build of the same workspace,
+    whose outputs carry its own record.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_failed_build_in_a_new_workspace_resumes_while_the_version_is_installed_elsewhere
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Fail the first build of a new workspace while the version is installed
+      elsewhere, then run build install again.
+  criteria:
+  - id: behavior
+    expected: The second build install continues the failed build of the same workspace,
+      whose outputs carry its own record.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can delete or take over files
+    that Forge did not create, or drop records that later commands wrote.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  - Identity is device and inode. A file system that reuses inode numbers can match
+    a stale record after the user deletes an output by hand.
+  review:
+    status: draft
+- id: forge.app-transactions.unknown-content-at-a-vacated-path-survives-recovery
+  title: Unknown content at a vacated path survives recovery
+  purpose: A file, directory or link that the user put at a moved path survives every
+    retry with the backup intact; after the user moves it, recovery restores the old
+    install.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_unknown_content_at_a_vacated_path_survives_recovery
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Interrupt a rebuild after the backups move, write user content at DIR/install,
+      then run build install twice and build remove before moving the content away.
+  criteria:
+  - id: behavior
+    expected: A file, directory or link that the user put at a moved path survives
+      every retry with the backup intact; after the user moves it, recovery restores
+      the old install.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can delete or take over files
+    that Forge did not create, or drop records that later commands wrote.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  - Identity is device and inode. A file system that reuses inode numbers can match
+    a stale record after the user deletes an output by hand.
+  review:
+    status: draft
+- id: forge.app-transactions.unknown-content-at-a-path-that-did-not-exist-survives-recovery
+  title: Unknown content at a path that did not exist survives recovery
+  purpose: Content at a path that was absent before the rebuild and was not recorded
+    by it stays during recovery.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_unknown_content_at_a_path_that_did_not_exist_survives_recovery
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Interrupt a rebuild, create content at a path that did not exist before,
+      and run recovery.
+  criteria:
+  - id: behavior
+    expected: Content at a path that was absent before the rebuild and was not recorded
+      by it stays during recovery.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can delete or take over files
+    that Forge did not create, or drop records that later commands wrote.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  - Identity is device and inode. A file system that reuses inode numbers can match
+    a stale record after the user deletes an output by hand.
+  review:
+    status: draft
+- id: forge.app-transactions.recovery-removes-partial-output-that-the-interrupted-build-created
+  title: Recovery removes partial output that the interrupted build created
+  purpose: Recorded new output and activation scripts are removed and the old install
+    comes back; a user file named like an activation script stays.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_recovery_removes_partial_output_that_the_interrupted_build_created
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Interrupt a rebuild after it has written output, then run build install
+      again.
+  criteria:
+  - id: behavior
+    expected: Recorded new output and activation scripts are removed and the old install
+      comes back; a user file named like an activation script stays.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can delete or take over files
+    that Forge did not create, or drop records that later commands wrote.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  - Identity is device and inode. A file system that reuses inode numbers can match
+    a stale record after the user deletes an output by hand.
+  review:
+    status: draft
+- id: forge.app-transactions.recovery-keeps-a-version-installed-after-the-interrupted-rebuild
+  title: Recovery keeps a version installed after the interrupted rebuild
+  purpose: The later version keeps its registration, receipt, files and enabled state;
+    the recovered version stays disabled while the later one is enabled, with and
+    without other package or app commits.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_apps.py::test_recovery_keeps_a_version_installed_after_the_interrupted_rebuild
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile and a small CMake
+        program built with the host compiler.
+    action: Interrupt a rebuild of tiny 1.0, install and enable tiny 1.2 from another
+      workspace, optionally commit a package or another app, then recover 1.0.
+  criteria:
+  - id: behavior
+    expected: The later version keeps its registration, receipt, files and enabled
+      state; the recovered version stays disabled while the later one is enabled,
+      with and without other package or app commits.
+    verification: automated
+  failure_meaning: A failed or interrupted app change can delete or take over files
+    that Forge did not create, or drop records that later commands wrote.
+  limitations:
+  - Does not install native packages or certify an HPC file system.
+  - Identity is device and inode. A file system that reuses inode numbers can match
+    a stale record after the user deletes an output by hand.
+  review:
+    status: draft

@@ -73,7 +73,7 @@ def active_home(base):
         result = _profile(base, saved["id"])
         if not record(result):
             raise ForgeError(
-                f"Default profile {saved['id']} is missing.", hint="jforge profile"
+                f"Default profile {saved['id']} is missing.", hint="jforge profile show"
             )
         return result
     pending = _profile(base, "default")
@@ -85,6 +85,19 @@ def active_home(base):
     return pending
 
 
+def recreate_hint(home):
+    """Recovery for package state that Forge cannot rebuild in place."""
+    from .unified_profiles import record
+
+    try:
+        data = record(home)
+    except (ForgeError, OSError, ValueError):
+        data = None
+    if not data:
+        return "jforge profile show"
+    return f"jforge profile remove {data['id']} --yes\njforge profile create {data['id']}"
+
+
 def require_healthy_profile(profile, data):
     file = profile.root / (
         "homebrew.json" if data["backend"] == "homebrew" else "spack/backend.json"
@@ -93,14 +106,14 @@ def require_healthy_profile(profile, data):
     if not file.is_file() or not state.is_file():
         raise ForgeError(
             f"Package backend is incomplete for profile {data['id']}.",
-            hint="Recreate this profile explicitly; no fallback profile is selected.",
+            hint=recreate_hint(profile),
         )
     value = read_json(state)
     if (
         not value.get(data["backend"])
         or not Path(value.get("activation", "")).is_file()
     ):
-        raise ForgeError(f"Package activation is missing for profile {data['id']}.")
+        raise ForgeError(f"Package activation is missing for profile {data['id']}.", hint=recreate_hint(profile))
     if data["backend"] == "spack":
         from .spack_backend import _executable
 

@@ -78,9 +78,11 @@ esac
     fixture_wheel(wheels, "1.2.1")
     login = tmp_path / "login"
     login.mkdir()
+    # The child must import the installed fixture wheel even when the parent
+    # test runner put the Forge source tree on PYTHONPATH.
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("PYENV_", "PIP_", "JFORGE_", "_JFORGE_"))
-           and key not in {"VIRTUAL_ENV", "BASH_ENV", "ENV"}}
+           and key not in {"VIRTUAL_ENV", "BASH_ENV", "ENV", "PYTHONPATH", "PYTHONHOME"}}
     env.update(HOME=str(login), SHELL="/bin/bash", PIP_NO_INDEX="1", PIP_FIND_LINKS=str(wheels))
     launcher = root / "jforge-bootstrap/bin/jforge"
 

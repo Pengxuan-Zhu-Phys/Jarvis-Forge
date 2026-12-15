@@ -12,3 +12,15 @@ documents:
 - gambit-presets.yaml
 - macos-bootstrap.yaml
 - homebrew-runtime.yaml
+- app-transactions.yaml
+- app-dependencies.yaml
+- app-reuse.yaml
+- app-protection.yaml
+- build-checks.yaml
+- build-environment.yaml
+- profile-activation.yaml
+- profile-boundaries.yaml
+- homebrew-commit.yaml
+- cross-command.yaml
+- spack-integration.yaml
+- env-recipes.yaml

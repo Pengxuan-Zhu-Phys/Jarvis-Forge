@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from jarvis_forge.build_environment import Dependencies
 from jarvis_forge import builds, cmake, build_sources
 from jarvis_forge.storage import ForgeHome
 
@@ -141,7 +142,7 @@ def test_shared_preset_cache_reconfigures_after_switch_or_manual_change(home, tm
             "source": str(source), "configure_preset": preset, "build_preset": preset,
             "binary_dir": "preset", "in_place": True, "lock": "source", "phases": ["configure", "build"],
         }, tmp_path / "work", logs, {}, {}, {"cxx_standard": "unspecified"}, {}, {}, 2,
-            lambda *a, **k: None, None)
+            lambda *a, **k: None, None, scope=home, permitted=Dependencies(home, home, "project", [], [source]))
     for index, preset in enumerate(("cbs-gnu", "gambit-gnu", "cbs-gnu", "cbs-gnu")):
         execute(preset, index)
     configure = [argv for argv in calls if "--build" not in argv]
@@ -150,55 +151,6 @@ def test_shared_preset_cache_reconfigures_after_switch_or_manual_change(home, tm
     execute("cbs-gnu", 4)
     assert len([argv for argv in calls if "--build" not in argv]) == 4
     assert all("--fresh" not in argv and "-B" not in argv for argv in calls)
-
-
-@pytest.mark.parametrize("has_consumer", [False, True])
-def test_install_rechecks_changed_shared_cache_before_reusing_an_app(home, tmp_path, monkeypatch, has_consumer):
-    from jarvis_forge import build_apps, unified_profiles as profiles
-    from jarvis_forge.storage import ForgeError, read_json, write_json
-    from profile_fixtures import project_profile
-    import yaml
-
-    scope = project_profile(home)
-    source = tmp_path / "checkout"
-    source.mkdir()
-    card = tmp_path / "app.yaml"
-    card.write_text(yaml.safe_dump({"name": "app", "build": {"name": "App", "version": "1.0",
-        "source": str(source), "in_place": True, "cmake": {"phases": ["configure", "build"]}}}))
-    workspace = build_apps.fetch(home, str(card), scope=scope)
-    activation = tmp_path / "activate.sh"
-    activation.write_text("return 0\n")
-    receipt = tmp_path / "receipt.json"
-    write_json(receipt, {"dependencies": []})
-    data = profiles.record(scope)
-    data["apps"] = [{"name": "app", "version": "1.0", "enabled": True,
-        "prefix": str(source), "activation": str(activation), "artifact_id": "old", "metadata": str(receipt), "workspace": str(workspace)}]
-    if has_consumer:
-        consumer_receipt = tmp_path / "consumer.json"
-        write_json(consumer_receipt, {"dependencies": ["old"]})
-        data["apps"].append({"name": "consumer", "version": "1.0", "enabled": True,
-            "prefix": str(source), "activation": str(activation), "artifact_id": "consumer",
-            "metadata": str(consumer_receipt)})
-    write_json(scope.root / "metadata.json", data)
-    metadata = read_json(workspace / "metadata.json")
-    metadata["install_state"] = {"status": "passed", "fingerprint": build_apps._input(home, scope, workspace, None)}
-    write_json(workspace / "metadata.json", metadata)
-    def stale(*args):
-        raise ForgeError("In-place CMake cache changed")
-    monkeypatch.setattr(builds, "artifact", stale)
-    called = []
-    def execute(*args, **kwargs):
-        called.append(args)
-        return {"status": "failed", "run_id": "test-run", "error": "simulated build failure"}
-    monkeypatch.setattr(builds, "execute", execute)
-    if has_consumer:
-        with pytest.raises(ForgeError, match="required by enabled apps"):
-            build_apps._install(home, str(workspace), scope=scope, confirm=lambda plan: None)
-        assert not called
-        return
-    result = build_apps._install(home, str(workspace), scope=scope, confirm=lambda plan: None)
-    assert called and result["status"] == "failed"
-    assert result["runs"][0]["error"] == "simulated build failure"
 
 
 @pytest.mark.parametrize('mode', ['selected', 'conflicting-request', 'conflicting-result'])
@@ -228,7 +180,8 @@ def test_cmake_uses_the_native_config_reported_by_the_selected_python(home, tmp_
     def execute():
         return builds._step(home, {'id': 'project', 'uses': 'cmake.project'}, options,
             tmp_path / 'work', logs, {}, {'python': {'path': sys.executable}}, {'cxx_standard': 'unspecified'},
-            records, {}, 2, lambda *a, **k: None, None)
+            records, {}, 2, lambda *a, **k: None, None, scope=home,
+            permitted=Dependencies(home, home, 'project', [], [source]))
     if mode == 'selected':
         execute()
         assert '-DFixtureNative_DIR:PATH=' + str(native) in calls[0]

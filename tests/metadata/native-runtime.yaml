@@ -620,3 +620,55 @@ definitions:
   - Does not change backend behavior or certify an HPC installation.
   review:
     status: draft
+- id: forge.native.sources-parse-on-every-supported-python
+  title: Sources parse on every supported Python
+  purpose: No f-string reuses its enclosing quote or holds a backslash, and every
+    source compiles with each Python 3.10 or 3.11 found on PATH.
+  binding:
+    adapter: pytest
+    selector: tests/test_shell_handoff.py::test_sources_parse_on_every_supported_python
+  scenario:
+    inputs:
+      environment: Every Forge source file, the interpreters found on PATH, and real
+        Bash and Zsh.
+    action: Scan all sources with tokenize, then compile them with each older interpreter
+      that is available.
+  criteria:
+  - id: behavior
+    expected: No f-string reuses its enclosing quote or holds a backslash, and every
+      source compiles with each Python 3.10 or 3.11 found on PATH.
+    verification: automated
+  failure_meaning: The CLI cannot start on a supported older Python, or a generated
+    path edit splits or drops a value.
+  limitations:
+  - Interpreters that are not on PATH (for example Python 3.10 on this Mac) are skipped
+    and must be checked on a host that has them.
+  review:
+    status: draft
+- id: forge.native.generated-path-edits-keep-one-argument-per-value
+  title: Generated path edits keep one argument per value
+  purpose: Removing paths with spaces, quotes or an empty value, pruning duplicates
+    and moving system paths last give the same PATH in Bash and Zsh, and an empty
+    variable stays as it was.
+  binding:
+    adapter: pytest
+    selector: tests/test_shell_handoff.py::test_generated_path_edits_keep_one_argument_per_value
+  scenario:
+    inputs:
+      environment: Every Forge source file, the interpreters found on PATH, and real
+        Bash and Zsh.
+    action: Run the generated modification script in Bash and in Zsh and print the
+      result.
+  criteria:
+  - id: behavior
+    expected: Removing paths with spaces, quotes or an empty value, pruning duplicates
+      and moving system paths last give the same PATH in Bash and Zsh, and an empty
+      variable stays as it was.
+    verification: automated
+  failure_meaning: The CLI cannot start on a supported older Python, or a generated
+    path edit splits or drops a value.
+  limitations:
+  - Interpreters that are not on PATH (for example Python 3.10 on this Mac) are skipped
+    and must be checked on a host that has them.
+  review:
+    status: draft

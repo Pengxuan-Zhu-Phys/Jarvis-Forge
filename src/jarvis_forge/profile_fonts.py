@@ -33,6 +33,10 @@ def _font_directories(store, packages):
     return sorted(directories)
 
 
+def contains(store, packages):
+    return bool(_font_directories(store, packages))
+
+
 def write_config(home, store, revision, packages):
     directories = _font_directories(store, packages)
     if not directories:

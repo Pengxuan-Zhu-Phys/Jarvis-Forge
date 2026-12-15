@@ -1,6 +1,7 @@
 """NUL-delimited shell actions on fd 9, separate from stdout and JSON results."""
 
 import os
+from pathlib import Path
 import sys
 
 from .storage import ForgeError
@@ -24,7 +25,8 @@ def for_result(ctx, command, values):
     """Commands decide their shell effect after successful execution, never the hook."""
     if not requested() or ctx.obj.as_json or values.get("dry_run") or ctx.params.get("dry_run"):
         return
-    commands = {"env detach", "env switch", "env drop", "env repair", "profile use", "profile create"}
+    commands = {"env detach", "env use", "env drop", "env repair", "env install", "env upgrade", "env remove",
+                "profile use", "profile create"}
     apt_change=command.startswith('apt ') and values.get('state_committed')
     build_change=command in {'build install','build remove','build autoremove','build upgrade'} and values.get('status')=='passed' and not values.get('no_activate')
     if getattr(ctx.obj,'profile_name',None) and os.environ.get('JFORGE_PROFILE_INSTANCE')!=ctx.obj.profile_name and command!='profile use':return
@@ -36,14 +38,17 @@ def for_result(ctx, command, values):
     try:
         if command == "env detach":
             send("detach")
-        elif command == "env switch":
+        elif command == "env use":
             send("source", values["path"])
-        elif command == "env drop":
+        elif command in {"env drop", "env install", "env upgrade", "env remove"}:
+            # Only a change of the selected environment concerns this shell.
             from .env_cli import _current_path
-            if path := _current_path(base):
+            if values.get("shell") == "pending" and (path := _current_path(base)):
                 send("source", path)
         elif command == "env repair" and not ctx.params.get("name") and ctx.params.get("shell") is None:
             send("hook", str(base.root))
+        elif (apt_change or build_change) and not _loads_profile(base, values):
+            return  # The selected environment does not contain direct requests.
         elif build_change and values.get('activation'):
             send('build' if command=='build install' else 'source',values['activation'])
         elif apt_change:
@@ -56,11 +61,23 @@ def for_result(ctx, command, values):
         print(f"jforge: Command succeeded. Could not pass the shell activation: {exc}", file=sys.stderr)
 
 
+def _loads_profile(base, values):
+    """Direct apt and build work reaches this shell only while the default environment is selected.
+
+    The entry of an external workspace is the user's own choice, so it still loads.
+    """
+    from .env_instances import DEFAULT, choice
+
+    if values.get("activation") and Path(values["activation"]).parent.joinpath("build.yaml").is_file():
+        return True
+    return choice(base)["type"] in {None, DEFAULT}
+
+
 def _apt(base, values, *, only_current=False):
     activation = values.get("environment_activation")
     if not activation:
         from .environment_registry import show
-        activation = show(base, "apt", strict=True)["activation"]
+        activation = show(base, "default", strict=True)["activation"]
     if only_current and os.environ.get("_JFORGE_SHELL_ENTRY") != activation:
         return
     send("source", activation)

@@ -1,0 +1,39 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: cross-command
+definitions:
+- id: forge.cross-command.one-home-through-install-change-failure-and-reload
+  title: Install, change, fail and reload in one home
+  purpose: The first install builds and lists the producer and the consumer; a repeat
+    and an unrelated package build nothing; removing a used package is refused with
+    its path in text and JSON; a failed consumer build keeps the working program in
+    new shells; a rebuilt package blocks the handoff until one install rebuilds both
+    apps in order; text and JSON show the same actions and reasons.
+  binding:
+    adapter: pytest
+    selector: tests/test_cross_commands.py::test_one_home_through_install_change_failure_and_reload
+  scenario:
+    inputs:
+      environment: One disposable Forge home with a built-in profile record, the deterministic
+        package stand-in, real CMake producer and consumer projects, and real Bash.
+    action: Run build install, apt install, apt remove, build show, env current --path,
+      profile show --path and profile use in sequence, and run the program from a
+      new shell.
+  criteria:
+  - id: behavior
+    expected: The first install builds and lists the producer and the consumer; a
+      repeat and an unrelated package build nothing; removing a used package is refused
+      with its path in text and JSON; a failed consumer build keeps the working program
+      in new shells; a rebuilt package blocks the handoff until one install rebuilds
+      both apps in order; text and JSON show the same actions and reasons.
+    verification: automated
+  failure_meaning: A sequence of everyday commands rebuilds without cause, loses a
+    working app, reports actions or reasons that differ between text and JSON, or
+    hands a shell a profile that cannot load.
+  limitations:
+  - The package engine is the stand-in; real Spack is covered by the opt-in spack-integration
+    group.
+  review:
+    status: draft

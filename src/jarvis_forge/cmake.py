@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 
-from .storage import ForgeError, digest, write_text
+from .storage import ForgeError, file_record, unchanged, write_text
 
 CHILD_ENVIRONMENT_FILES = {"environment.sh", "runtime-environment.sh"}
 
@@ -201,7 +201,7 @@ def manifest(prefix):
         if path.is_symlink():
             records[str(path.relative_to(prefix))] = {"link": os.readlink(path)}
         elif path.is_file():
-            records[str(path.relative_to(prefix))] = {"sha256": digest(path)}
+            records[str(path.relative_to(prefix))] = file_record(path)
     if not records:
         raise ForgeError(f"Installation has no files: {prefix}", code=1)
     return records
@@ -213,7 +213,7 @@ def verify_manifest(prefix, records):
         if Path(name).is_absolute() or ".." in Path(name).parts:
             raise ForgeError("Invalid installation manifest path.")
         good = (path.is_symlink() and os.readlink(path) == expected["link"]) if "link" in expected else (
-            path.is_file() and not path.is_symlink() and digest(path) == expected["sha256"])
+            unchanged(path, expected))
         if not good:
             raise ForgeError(f"Installed artifact is missing or modified: {path}", code=1)
 

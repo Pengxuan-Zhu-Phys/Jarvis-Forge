@@ -314,22 +314,19 @@ def environment_path(home):
     file = home.root / "packages.json"
     state = read_json(file) if file.exists() else {}
     if not state.get("spack"):
-        raise ForgeError(
-            "No Spack package environment is available.", hint="jforge apt import spack"
-        )
+        from .apt_profiles import recreate_hint
+
+        raise ForgeError("No Spack package environment is available.", hint=recreate_hint(home))
     path = state.get("activation")
-    if not path or not _inside(home, Path(path)).is_file():
-        raise ForgeError(
-            "The Spack activation script is missing.", hint="jforge apt import spack"
-        )
-    from .spack_backend import _validate_external_python, refresh_runtime_environment, repaired_runtime_environment
+    if not path:
+        from .apt_profiles import recreate_hint
+
+        raise ForgeError("The Spack activation script is missing.", hint=recreate_hint(home))
+    from .spack_backend import _validate_external_python, check_entry, refresh_runtime_environment
     from .unified_profiles import record
-    if record(home):
-        _validate_external_python(home,state["spack"].get("packages",()))
-        return str(path)
 
     _validate_external_python(home, state["spack"].get("packages", ()))
-    if state.get("activation_repair"):
-        activation, _ = repaired_runtime_environment(home, state)
+    activation = check_entry(home, state)
+    if state.get("activation_repair") or record(home):
         return str(activation)
-    return str(refresh_runtime_environment(Path(path)))
+    return str(refresh_runtime_environment(activation))

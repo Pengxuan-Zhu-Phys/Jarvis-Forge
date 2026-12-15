@@ -24,7 +24,8 @@ import yaml
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import Version
 
-from . import __version__, bench_cards, bench_project, builds, cmake
+from . import __version__, app_dependencies, bench_cards, bench_project, builds, cmake, env_runtime
+from .build_names import app_name
 from .paths import record_path, named_path, logical_name
 from .storage import ForgeError, digest, identifier, new_id, now, read_json, write_json, write_text
 from .suite import UniqueLoader
@@ -95,6 +96,8 @@ def run(home, path, *, profile=None, cases=(), tags=(), jobs=1, redo=(), keep=()
                 raise ForgeError(f"Run {rerun_failed} has no failed or incomplete cases.")
             selected_profile = previous["profile"]
             selected_tags = ()
+            if environment_name is None:
+                environment_name = previous["request"].get("environment")
             partial = True
             rerun_of = rerun_failed
         if baseline:
@@ -104,6 +107,8 @@ def run(home, path, *, profile=None, cases=(), tags=(), jobs=1, redo=(), keep=()
         prepared = _prepare(home, path, profile=selected_profile, cases=selected_cases, tags=selected_tags,
                             redo=redo, keep=keep, verify_full=verify_full, environment_name=environment_name,
                             intent="dry" if no_build else "run", executor=executor)
+        if rerun_failed:
+            _check_saved_environment(previous["request"], prepared)
         if prepared["blocked"]:
             raise ForgeError(_block_message(prepared))
         _coverage_gate(prepared)
@@ -156,6 +161,7 @@ def verify(home, path, *, step, profile=None, cases=(), tags=(), environment_nam
     if not spec.get("verify"):
         raise ForgeError(f"{step} has no verify command.")
     checked = failed = 0
+    base = None
     for case in prepared["cases"]:
         if case.get("skip"):
             continue
@@ -166,9 +172,14 @@ def verify(home, path, *, step, profile=None, cases=(), tags=(), environment_nam
             done = _read_done(slot)
             if not done:
                 continue
+            env_runtime.check(done.get("inputs", {}).get("environment"), _binding(prepared))
+            if base is None:
+                base = _base_environment(prepared)
             checked += 1
-            code, output = _invoke(spec["verify"], _task_bindings(
-                prepared, case, spec, index, count, slot), slot, prepared, log=slot / ".jforge" / "verify-again.log")
+            bindings = _task_bindings(prepared, case, spec, index, count, slot)
+            code, output = _invoke(spec["verify"], bindings, slot, prepared,
+                                   log=slot / ".jforge" / "verify-again.log",
+                                   env=_command_env(base, prepared, spec, case, slot, bindings))
             if code == 0:
                 done.pop("verify_status", None)
                 done["verify"] = {"exit": 0, "summary": _summary_line(output)}
@@ -527,9 +538,9 @@ def _prepare(home, path, *, profile, cases, tags, redo, keep, verify_full, envir
     card = bench_cards.load(path)
     selected, found = bench_cards.select_cases(card, profile=profile, cases=cases, tags=tags)
     _check_flags(card, redo, keep)
-    software = _resolve_software(home, card, intent=intent)
-    bench_cards.check_references(card, found, software)
     environment = _environment(home, environment_name or card.get("environment"))
+    software = _resolve_software(home, card, intent=intent, closure=_software_closure(home, environment))
+    bench_cards.check_references(card, found, software)
     profiles = {item["apt_profile"] for item in software.values() if "apt_profile" in item}
     if len(profiles) > 1:
         raise ForgeError("The selected apt profile changed while resolving bench software.")
@@ -557,6 +568,11 @@ def _prepare(home, path, *, profile, cases, tags, redo, keep, verify_full, envir
     return prepared
 
 
+def _check_saved_environment(request, prepared):
+    if request.get("environment") or request.get("environment_binding") or prepared["environment"].get("name"):
+        env_runtime.check(request.get("environment_binding"), _binding(prepared))
+
+
 def _prepare_saved(home, request):
     path = Path(request["card"])
     card = bench_cards.load(path)
@@ -571,6 +587,7 @@ def _prepare_saved(home, request):
     if request.get("project_id") != _project_id(prepared["card"]):
         raise ForgeError("The workspace identity for this run changed.",
                          hint="Start a new bench run in the current workspace.")
+    _check_saved_environment(request, prepared)
     if request.get("apt_profile") != prepared["environment"].get("apt_profile"):
         raise ForgeError("The selected apt profile differs from the one saved for this run.",
                          hint="Select the original apt profile, then resume this run.")
@@ -610,14 +627,14 @@ def _check_flags(card, redo, keep):
 
 # Software
 
-def _resolve_software(home, card, *, intent):
+def _resolve_software(home, card, *, intent, closure=None):
     resolved = {}
     for name, spec in card["software"].items():
         if spec.get("package") or (card.get("project") and spec.get("build") and
                                    not spec.get("source") and spec["rebuild"] == "never"):
-            resolved[name] = _resolve_profile_software(home, name, spec)
+            resolved[name] = _resolve_profile_software(home, name, spec, closure=closure)
         elif spec.get("build"):
-            resolved[name] = _resolve_build(home, card, name, spec, intent=intent)
+            resolved[name] = _resolve_build(home, card, name, spec, intent=intent, closure=closure)
         else:
             resolved[name] = _resolve_source(card, name, spec)
         _check_requirement(name, spec, resolved[name])
@@ -626,14 +643,25 @@ def _resolve_software(home, card, *, intent):
     return resolved
 
 
-def _resolve_profile_software(home, name, spec):
+def _in_closure(item, closure):
+    """A named recipe or default environment may not borrow software it does not load."""
+    if closure is None:
+        return True
+    if item["kind"] == "package":
+        token = item.get("detail") or item.get("artifact")
+        if closure["hashes"]:
+            return token in closure["hashes"]
+        return item.get("label") in closure["names"]
+    return item.get("artifact") in closure["artifacts"]
+
+
+def _resolve_profile_software(home, name, spec, *, closure=None):
     from . import homebrew_backend, spack_backend, unified_profiles
     from .apt_profiles import active_home, backend_name, validate_active
-    from .build_names import app_name
 
     profile = active_home(home)
     managed = unified_profiles.record(profile)
-    if managed and os.environ.get("JFORGE_PROFILE_INSTANCE") not in {None, "", managed["id"]}:
+    if closure is None and managed and os.environ.get("JFORGE_PROFILE_INSTANCE") not in {None, "", managed["id"]}:
         raise ForgeError("Shell profile differs from the selected apt profile.",
                          hint="Load the selected profile in a fresh shell.")
     choices = []
@@ -650,26 +678,29 @@ def _resolve_profile_software(home, name, spec):
                 variants = (row.get("spec") or row.get("provenance", {}).get("spec") or "").split("^", 1)[0]
                 features = re.findall(r"\+([\w-]+)", variants)
                 install_id = row.get("install_id") or row.get("hash")
-                choices.append({"name": name, "kind": "package", "action": "reuse",
-                                "path": row["prefix"], "id": f"{backend}:{install_id}",
-                                "version": row["version"], "features": features,
-                                "detail": install_id, "label": package,
-                                "activation": [state["activation"]] if state.get("activation") else [],
-                                "artifact": install_id})
+                item = {"name": name, "kind": "package", "action": "reuse",
+                        "path": row["prefix"], "id": f"{backend}:{install_id}",
+                        "version": row["version"], "features": features,
+                        "detail": install_id, "label": package,
+                        "activation": [state["activation"]] if state.get("activation") else [],
+                        "artifact": install_id}
+                if _in_closure(item, closure):
+                    choices.append(item)
         install = f"jforge apt install {package}" + "".join(f"+{feature}" for feature in spec["features"])
     else:
         app = app_name(spec["build"])
-        for manifest in sorted((home.root / "builds/artifacts").glob("*/manifest.json")):
+        manifests = (sorted((home.root / "builds/artifacts").glob("*/manifest.json")) if closure is None else
+                     [app_dependencies.receipt_path(home, key) for key in sorted(closure["artifacts"])])
+        for manifest in manifests:
             row = read_json(manifest)
             if (row.get("status") != "ready" or row.get("output") != "installation"
                     or app_name(row.get("build_id") or "") != app):
                 continue
-            if managed:
-                if row.get("profile_instance") != managed["id"]:
-                    continue
-            elif row.get("profile_instance") or (row.get("apt") or {}).get("profile", {}).get("path") != str(profile.root):
+            if row.get("profile_instance") != (managed or {}).get("id"):
                 continue
-            choices.append(_build_item(name, spec, row, "reuse"))
+            item = _build_item(name, spec, row, "reuse")
+            if _in_closure(item, closure):
+                choices.append(item)
         install = f"jforge build install {app}"
     matches = []
     rejected = []
@@ -685,6 +716,8 @@ def _resolve_profile_software(home, name, spec):
             rejected.append(str(exc))
     if not matches:
         details = "\n" + "\n".join(rejected) if rejected else ""
+        if closure is not None:
+            install = "Check the selected environment's packages and apps with jforge env show NAME --expanded."
         raise ForgeError(f"No compatible installed software for {name} in profile {profile.root.name}.{details}",
                          hint=install)
     if len(matches) > 1:
@@ -712,10 +745,10 @@ def _resolve_source(card, name, spec):
             "activation": [], "detail": f"source:{identity['sha256'][:12]}", "label": Path(identity["path"]).name}
 
 
-def _resolve_build(home, card, name, spec, *, intent):
+def _resolve_build(home, card, name, spec, *, intent, closure=None):
     reference = _build_reference(card, spec["build"])
     source = _source_path(card, spec["source"]) if spec.get("source") else None
-    if intent == "run" and spec["rebuild"] == "auto":
+    if closure is None and intent == "run" and spec["rebuild"] == "auto":
         result = builds.execute(home, reference, parameters=spec["set"] or None, source=source, jobs=1)
         if result.get("status") == "interrupted":
             raise KeyboardInterrupt
@@ -727,9 +760,13 @@ def _resolve_build(home, card, name, spec, *, intent):
         node_status = next(iter(result.get("nodes", {}).values()), {}).get("status")
         action = "reused" if node_status == "reused" else "built"
         return _build_item(name, spec, output, action)
-    found = _installed(home, reference, parameters=spec["set"] or None, source=source)
+    found = _installed(home, reference, parameters=spec["set"] or None, source=source,
+                       artifacts=None if closure is None else closure["artifacts"])
     if found:
         return _build_item(name, spec, found, "reuse")
+    if closure is not None:
+        raise ForgeError(f"No compatible {spec['build']} installation in the selected environment.",
+                         hint="Install the required build in that environment or choose another environment.")
     if intent == "plan" and spec["rebuild"] == "auto":
         return {"name": name, "kind": "build", "action": "build", "path": None, "id": None,
                 "version": None, "activation": [], "detail": "no artifact", "label": spec["build"],
@@ -786,50 +823,55 @@ def _source_path(card, text):
     return path
 
 
-def _installed(home, reference, *, parameters, source):
+def _installed(home, reference, *, parameters, source, artifacts=None):
     """Find the artifact the next build run would reuse, without starting one."""
     selected = builds.graph(home, reference, parameters=parameters)
     builds._apply_source_override(selected, source)
-    builds._check_host(home, selected)
+    _, managed = builds.check_graph(home, selected)
     node = selected["nodes"][selected["root"]]
     config = node["config"]
     if "installation" not in config.get("outputs", {}):
         raise ForgeError(f"{config['id']} does not publish an installation output.")
-    parent = Path(node["path"]).parent
-    sources = {name: builds.source_identity(value, parent) for name, value in config.get("sources", {}).items()}
+    wanted = builds.request_inputs(home, node, managed["python"])
+    for row in managed.get("apps", []):
+        manifest = home.root / "builds/artifacts" / row["artifact_id"] / "manifest.json"
+        if artifacts is None:
+            if not row.get("enabled"):
+                continue
+        elif row.get("artifact_id") not in artifacts:
+            continue
+        if app_name(row["build_id"]) != app_name(config["id"]) or not manifest.is_file():
+            continue
+        try:
+            document = app_dependencies.load(home, read_json(manifest))
+            if document["inputs"]["request"] == wanted:
+                return builds.artifact(home, row["artifact_id"])
+        except app_dependencies.Unusable:
+            continue
+    return None
+
+
+def _software_closure(home, environment):
+    """Recipe and default environments expose only their own bindings."""
+    if not env_runtime.managed(environment):
+        return None
     from .apt_profiles import active_home
-    from . import toolchains
-    target = active_home(home)
-    toolchain = toolchains.binding(target)
-    captured = cmake.capture(None)
-    environment = builds.safe_environment(captured)
-    origin = {"inherited": True}
-    if toolchain:
-        environment = toolchains.environment(toolchain, environment)
-        origin["toolchain"] = toolchain["id"]
-    observed = cmake.tools(environment)
-    context = {"tools": observed, "platform": sys.platform, "machine": os.uname().machine,
-               "cxx_standard": str(node["parameters"].get("cxx_standard", "unspecified"))}
-    identity = {"recipe": selected["root"], "parameters": node["parameters"], "sources": sources,
-                "context": context, "environment": environment, "environment_origin": origin, "requires": {}}
-    instance = builds.fingerprint(identity)
-    artifact_id = builds.artifact_key(home, config["id"], instance, "installation")
-    if artifact_id is None:
-        return None
-    manifest = home.root / "builds/artifacts" / artifact_id / "manifest.json"
-    if not manifest.is_file():
-        return None
-    return builds.artifact(home, artifact_id)
+    from . import env_instances
+
+    name = "default" if environment["kind"] == "default" else environment["name"]
+    return env_instances.software_closure(home, active_home(home), name, expected=environment["identity"])
 
 
 def _environment(home, name):
     if not name:
         return {"name": None}
-    from .environment_registry import show
-    record = show(home, name, strict=True)
-    files = record.get("files") or {}
-    return {"name": name, "revision": record.get("revision"),
-            "files": "sha256:" + builds.fingerprint(files), "activation": record.get("activation")}
+    record = env_runtime.resolve(home, name)
+    return {**env_runtime.binding(name, record), "activation": record["activation"]}
+
+
+def _binding(prepared):
+    """The same effective inputs govern reuse, evidence and remote workers."""
+    return {key: value for key, value in prepared["environment"].items() if key != "activation"}
 
 
 # Decisions
@@ -1018,8 +1060,7 @@ def _inputs(prepared, case, step, index, count, produced, task=None):
             "variables": bench_cards.recorded_values(step, bindings),
             "files": files, "software": {name: prepared["software"][name]["id"] for name in step["software"]},
             "upstream": upstream, "fetch": fetch,
-            "environment": {key: prepared["environment"][key]
-                            for key in ("name", "revision", "files", "apt_profile") if key in prepared["environment"]}}
+            "environment": _binding(prepared)}
 
 
 def _task_bindings(prepared, case, step, index, count, task, produced=None):
@@ -1419,16 +1460,23 @@ def _stage(step, bindings, dest, *, write):
 
 
 def _base_environment(prepared):
-    script = prepared["environment"].get("activation")
-    if script:
-        return cmake.capture(script)
-    return os.environ.copy()
+    selected = prepared["environment"]
+    if not selected.get("name"):
+        return os.environ.copy()
+    home, name = prepared["home"], selected["name"]
+    record = env_runtime.resolve(home, name)
+    expected = {key: value for key, value in _binding(prepared).items() if key != "apt_profile"}
+    env_runtime.check(expected, env_runtime.binding(name, record))
+    return env_runtime.capture(home, name, record)
 
 
 def _command_env(base, prepared, step, case, task, bindings):
     scripts = []
-    for name in step["software"]:
-        scripts.extend(prepared["software"][name].get("activation") or [])
+    # A managed entry already loaded the selected packages and apps. Loading a
+    # package's profile-wide activation here would reintroduce the default roots.
+    if not env_runtime.managed(prepared["environment"]):
+        for name in step["software"]:
+            scripts.extend(prepared["software"][name].get("activation") or [])
     env = dict(base)
     for script in scripts:
         env = cmake.capture(script, environment=env)
@@ -1746,7 +1794,7 @@ def _gate_receipt(prepared):
             steps[unit["step"]] = [{"inputs": (repeat.get("done") or {}).get("inputs"),
                                     "outputs": _output_digests(repeat.get("done") or {})}
                                    for repeat in unit["repeats"]]
-    environment = {key: value for key, value in prepared["environment"].items() if key != "activation"}
+    environment = _binding(prepared)
     return {"version": 1, "environment": environment, "cases": cases,
             "case_definitions": {case["name"]: builds.fingerprint(case) for case in prepared["cases"]}}
 
@@ -1767,7 +1815,7 @@ def _check_gate_receipt(home, card, request, report, needed):
                         executor=request.get("executor") or "local")
     if prepared["data_root"] != request.get("data_root") or prepared["machine_class"] != request.get("machine_class"):
         raise ForgeError("The benchmark executor, machine class or data directory changed.")
-    environment = {key: value for key, value in prepared["environment"].items() if key != "activation"}
+    environment = _binding(prepared)
     if environment != receipt["environment"]:
         raise ForgeError("The benchmark environment or its revision changed.")
     recorded = {item["name"]: item["id"] for item in report["software"]}
@@ -1935,6 +1983,7 @@ def _request(prepared, run_id, *, jobs, executor, cases, tags):
             "suite_id": prepared["card"]["name"], "name": prepared["card"]["name"],
             "card": prepared["card"]["path"], "card_sha256": prepared["card"]["sha256"],
             "profile": prepared["profile"]["name"], "environment": prepared["environment"].get("name"),
+            "environment_binding": _binding(prepared),
             "redo": prepared["redo"], "keep": prepared["keep"], "verify_full": prepared["verify_full"],
             "case_filter": list(cases), "tag_filter": list(tags), "jobs": jobs, "executor": executor,
             "executor_kind": prepared["executor_spec"]["kind"], "data_root": prepared.get("data_root"),

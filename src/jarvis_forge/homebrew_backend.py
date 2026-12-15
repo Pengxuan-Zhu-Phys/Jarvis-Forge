@@ -570,109 +570,256 @@ def _runtime_checks(config, packages, *, logs=None):
     return evidence
 
 
-def _healthy_packages(home, config, roots, directory, *, timeout, jobs, progress=None):
-    """Repair each affected formula at most once, then verify the complete closure."""
-    attempted, history, backups, links = set(), [], {}, {}
-    completed = False
+def _healthy_packages(home, config, roots, directory, native, *, timeout, jobs, progress=None):
+    """Repair each affected formula at most once, then verify the complete closure.
+
+    Kegs and links that a repair may change are saved in native; the caller
+    restores them if the profile commit fails.
+    """
+    attempted, history = set(), []
     deadline = time.monotonic() + timeout
-    try:
-        while True:
-            installed = _core_installations(config)
-            problems = {}
-            packages = _selected_kegs(config, installed, roots, roots=roots, repairs=problems)
-            if not problems:
-                try:
-                    _runtime_checks(config, packages, logs=directory / "runtime-checks")
-                except RepairableKeg as exc:
-                    problems[exc.formula] = str(exc)
-            if not problems:
-                completed = True
-                return packages, history
-            if attempted & problems.keys():
-                raise ForgeError("Homebrew runtime repair did not restore a working installation.\n" +
-                                 "\n".join(problems.values()), code=1)
-            targets = list(problems)
-            audited = _audit_install(config, targets, bottle_only=True)
-            resolved = _resolved_packages(config, targets)
-            available = {row["name"]: row for row in resolved}
-            _, ownership = _ownership(config)
-            other_refs = {prefix for scope, prefixes in ownership["references"].items()
-                          if scope != str(home.root) and (Path(scope) / "packages.json").is_file()
-                          for prefix in prefixes}
-            affected = []
-            for name in available:
-                candidates = installed.get(name, {}).get("installed", [])
-                if name not in targets:
-                    try:
-                        active = _opt_keg(config, name)
-                    except RepairableKeg:
-                        active = None
-                    if active is not None and _version_at_least(active.name, available[name]["version"]):
-                        continue
-                for item in candidates:
-                    record = _keg(config, installed[name], item)
-                    if record["prefix"] in other_refs:
-                        raise ForgeError(f"Cannot automatically repair shared Homebrew formula {name}; another profile references {record['prefix']}.")
-                    if not _version_at_least(available[name]["version"], record["version"]):
-                        raise ForgeError(f"Homebrew offers {name}@{available[name]['version']}, older than installed {record['version']}; automatic repair will not downgrade it.")
-                    affected.append({**record, "hash": record["install_id"]})
-            from .package_lifecycle import protect_apps
-            protect_apps(home, affected)
-            _writable(config)
-            # Preserve only the native kegs that a same-version reinstall can replace.
-            # New dependency kegs may remain installed after failure, as with install.
-            for name in targets:
-                prefix = Path(config["cellar"]) / name / available[name]["version"]
-                if prefix.is_dir() and prefix not in backups:
-                    backup = directory / "rollback" / f"{name}-{available[name]['version']}"
-                    backup.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copytree(prefix, backup, symlinks=True)
-                    backups[prefix] = backup
-            for row in resolved:
-                link = Path(config["prefix"]) / "opt" / row["name"]
-                if link not in links:
-                    if link.exists() and not link.is_symlink():
-                        raise ForgeError(f"Homebrew opt entry is not a symlink; preserving it: {link}")
-                    links[link] = os.readlink(link) if link.is_symlink() else None
-            if progress:
-                progress("Repair Homebrew runtime · " + ", ".join(targets))
-            attempt = directory / "native-repairs" / f"{len(history) + 1:04d}-repair"
-            attempt.mkdir(parents=True, exist_ok=True)
-            absent = [name for name in targets if not installed.get(name, {}).get("installed")]
-            present = [name for name in targets if name not in absent]
-            entry = {"formulae": targets, "reasons": problems, "install": absent,
-                     "reinstall": present, "bottle_only": True}
-            history.append(entry)
-            write_json(directory / "native-repairs.json", history)
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise ForgeError("Homebrew runtime repair exceeded the operation timeout.", code=1)
+    while True:
+        installed = _core_installations(config)
+        problems = {}
+        packages = _selected_kegs(config, installed, roots, roots=roots, repairs=problems)
+        if not problems:
             try:
-                for verb, batch in (("install", absent), ("reinstall", present)):
-                    if batch:
-                        logs = attempt / verb
-                        logs.mkdir()
-                        _brew_transaction(config, verb, batch, audited, bottle_only=True,
-                                          timeout=max(0.1, deadline - time.monotonic()), jobs=jobs, logs=logs)
-            finally:
-                _remember_owned(config, installed, _core_installations(config))
-            attempted.update(targets)
+                _runtime_checks(config, packages, logs=directory / "runtime-checks")
+            except RepairableKeg as exc:
+                problems[exc.formula] = str(exc)
+        if not problems:
+            return packages, history
+        if attempted & problems.keys():
+            raise ForgeError("Homebrew runtime repair did not restore a working installation.\n" +
+                             "\n".join(problems.values()), code=1)
+        targets = list(problems)
+        audited = _audit_install(config, targets, bottle_only=True)
+        resolved = _resolved_packages(config, targets)
+        available = {row["name"]: row for row in resolved}
+        _, ownership = _ownership(config)
+        trusted = _verified_targets(ownership, available)
+        other_refs = {prefix for scope, prefixes in ownership["references"].items()
+                      if scope != str(home.root) and (Path(scope) / "packages.json").is_file()
+                      for prefix in prefixes}
+        affected = []
+        for name in available:
+            candidates = installed.get(name, {}).get("installed", [])
+            if name not in targets:
+                try:
+                    active = _opt_keg(config, name)
+                except RepairableKeg:
+                    active = None
+                if active is not None and _version_at_least(active.name, available[name]["version"]):
+                    continue
+            for item in candidates:
+                record = _keg(config, installed[name], item)
+                if record["prefix"] in other_refs:
+                    raise ForgeError(f"Cannot automatically repair shared Homebrew formula {name}; another profile references {record['prefix']}.")
+                if not _version_at_least(available[name]["version"], record["version"]):
+                    raise ForgeError(f"Homebrew offers {name}@{available[name]['version']}, older than installed {record['version']}; automatic repair will not downgrade it.")
+                affected.append({**record, "hash": record["install_id"]})
+        from .package_lifecycle import protect_apps
+        protect_apps(home, {"rebuild": affected})
+        _writable(config)
+        # Preserve only the native kegs that a same-version reinstall can replace.
+        # New dependency kegs may remain installed after failure, as with install.
+        for row in resolved:
+            native.link(row["name"])
+        for name in targets:
+            native.keep(Path(config["cellar"]) / name / available[name]["version"])
+        if progress:
+            progress("Repair Homebrew runtime · " + ", ".join(targets))
+        attempt = directory / "native-repairs" / f"{len(history) + 1:04d}-repair"
+        attempt.mkdir(parents=True, exist_ok=True)
+        absent = [name for name in targets if not installed.get(name, {}).get("installed")]
+        present = [name for name in targets if name not in absent]
+        entry = {"formulae": targets, "reasons": problems, "install": absent,
+                 "reinstall": present, "bottle_only": True}
+        history.append(entry)
+        write_json(directory / "native-repairs.json", history)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ForgeError("Homebrew runtime repair exceeded the operation timeout.", code=1)
+        try:
+            for verb, batch in (("install", absent), ("reinstall", present)):
+                if batch:
+                    logs = attempt / verb
+                    logs.mkdir()
+                    _brew_transaction(config, verb, batch, audited, bottle_only=True,
+                                      timeout=max(0.1, deadline - time.monotonic()), jobs=jobs, logs=logs)
+        finally:
+            _remember_owned(config, installed, _core_installations(config), trusted)
+        attempted.update(targets)
+
+
+def _tree(root):
+    """List a keg without following links, to compare a backup with its original."""
+    rows = []
+    for directory, folders, files in os.walk(root):
+        for name in sorted([*folders, *files]):
+            path = Path(directory) / name
+            relative = str(path.relative_to(root))
+            if path.is_symlink():
+                rows.append((relative, "link", os.readlink(path)))
+            elif path.is_dir():
+                rows.append((relative, "directory"))
+            else:
+                rows.append((relative, "file", path.stat().st_size))
+    return sorted(rows)
+
+
+class _Native:
+    """Native state that one transaction may change: opt links and kegs a reinstall can overwrite.
+
+    Backups stay next to the Cellar until the profile commit finishes, so a failed
+    commit can still put back the kegs and links that the profile recorded.
+    """
+
+    def __init__(self, config):
+        self.config = config
+        self.links = {}
+        self.backups = {}
+        self.previous_ownership = {}
+        self.parent = Path(config["prefix"]) / "var/jarvis-forge/rollback"
+
+    def link(self, name):
+        link = Path(self.config["prefix"]) / "opt" / name
+        if link in self.links:
+            return
+        if link.exists() and not link.is_symlink():
+            raise ForgeError(f"Homebrew opt entry is not a symlink; preserving it: {link}")
+        self.links[link] = os.readlink(link) if link.is_symlink() else None
+
+    def keep(self, prefix):
+        import tempfile
+
+        prefix = Path(prefix)
+        if prefix in self.backups or not prefix.is_dir():
+            return
+        self.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if os.stat(self.parent).st_dev != os.stat(prefix).st_dev:
+            raise ForgeError(f"Cannot back up {prefix}: {self.parent} is on another volume.", code=1)
+        holder = Path(tempfile.mkdtemp(prefix=f"{prefix.parent.name}-{prefix.name}-", dir=self.parent))
+        backup = holder / "keg"
+        try:
+            shutil.copytree(prefix, backup, symlinks=True)
+            if _tree(backup) != _tree(prefix):
+                raise OSError("the copy differs from the original")
+        except OSError as exc:
+            shutil.rmtree(holder, ignore_errors=True)
+            raise ForgeError(f"Cannot back up {prefix} before Homebrew changes it: {exc}", code=1) from exc
+        self.backups[prefix] = backup
+        _, shared = _ownership(self.config)
+        if owner := _owned_kegs(shared).get(str(prefix)):
+            self.previous_ownership[prefix] = owner
+
+    def restore(self):
+        """Put back saved kegs and links; return what could not be restored."""
+        failed = []
+        for prefix, backup in self.backups.items():
+            try:
+                # The original lives in the verified backup; only failed new content is removed.
+                if prefix.is_symlink() or prefix.is_file():
+                    prefix.unlink()
+                elif prefix.exists():
+                    shutil.rmtree(prefix)
+                try:
+                    os.rename(backup, prefix)
+                except OSError:
+                    shutil.copytree(backup, prefix, symlinks=True)
+                if prefix in self.previous_ownership:
+                    previous = self.previous_ownership[prefix]
+                    if _keg_identity(prefix) != previous["identity"]:
+                        raise ForgeError(f"The restored receipt does not match {prefix}.")
+                    table, shared = _ownership(self.config)
+                    shared["owned"][str(prefix)] = previous
+                    write_json(table, shared)
+                shutil.rmtree(backup.parent, ignore_errors=True)
+            except (OSError, ForgeError) as exc:
+                failed.append(f"{prefix}: {exc}; the backup stays at {backup}")
+        for link, target in self.links.items():
+            try:
+                present = os.readlink(link) if link.is_symlink() else None
+                if present == target:
+                    continue
+                if target is None:
+                    # A new keg stays installed; only a dangling new link is removed.
+                    if link.is_symlink() and not link.exists():
+                        link.unlink()
+                    continue
+                if link.is_symlink():
+                    link.unlink()
+                if not link.exists():
+                    link.symlink_to(target)
+            except OSError as exc:
+                failed.append(f"{link}: {exc}")
+        return failed
+
+    def undo(self, error):
+        failed = self.restore()
+        if failed and isinstance(error, Exception):
+            raise ForgeError(f"{error}\nForge could not restore every native change:\n" +
+                             "\n".join("- " + row for row in failed), code=1) from error
+
+    def discard(self):
+        errors = []
+        for backup in self.backups.values():
+            try:
+                shutil.rmtree(backup.parent)
+            except OSError as exc:
+                errors.append(f"Cannot remove the backup {backup.parent}: {exc}")
+        self.backups = {}
+        return errors
+
+
+def _commit(home, config, roots, packages, revision, finish=None, owned=None):
+    """Publish one profile state: package record, runtime scripts, shared references, entry and definition.
+
+    `owned` names the roots that only environments ask for; by default they stay as they are.
+    Any failure restores the earlier files and this profile's references.
+    """
+    from .unified_profiles import refresh_activation, sync_definition
+
+    if owned is None:
+        owned = current(home).get("environment_roots", [])
+    owned = [name for name in owned if name in roots]
+    files = _profile_files(home)
+    table, before = _ownership(config)
+    key = str(home.root)
+    try:
+        state = _publish(home, roots, packages, revision, owned)
+        _remember_reference(home, config, packages)
+        if finish is None:
+            refresh_activation(home)
+            sync_definition(home)
+        else:
+            finish(state)
+        return state
     except BaseException:
-        for prefix, backup in backups.items():
-            if prefix.exists():
-                shutil.rmtree(prefix)
-            backup.rename(prefix)
-        for link, target in links.items():
-            if link.is_symlink():
-                link.unlink()
-            if target is not None and not link.exists():
-                link.symlink_to(target)
+        _restore_files(home, files)
+        _, latest = _ownership(config)
+        if key in before["references"]:
+            latest["references"][key] = before["references"][key]
+        else:
+            latest["references"].pop(key, None)
+        write_json(table, latest)
         raise
-    finally:
-        if completed:
-            for backup in backups.values():
-                if backup.exists():
-                    shutil.rmtree(backup)
+
+
+def _referenced(home, config, packages):
+    _, value = _ownership(config)
+    return set(value["references"].get(str(home.root), [])) == {row["prefix"] for row in packages}
+
+
+def release(config, key):
+    """Drop the references of a deleted profile; its kegs stay for later collection."""
+    file = Path(config["prefix"]) / "var/jarvis-forge/metadata.json"
+    if not file.is_file():
+        return
+    with _prefix_lock(config):
+        file, value = _ownership(config)
+        if value["references"].pop(key, None) is not None:
+            write_json(file, value)
 
 
 def _activation_paths(packages):
@@ -689,10 +836,32 @@ def _activation_paths(packages):
     return {key: [str(path) for path in values] for key, values in paths.items()}
 
 
-def _publish(home, roots, packages, revision):
+def modifications(packages):
+    """The search paths of some kegs as the settings that an environment entry loads."""
+    return [{"type": "PrependPath", "name": name, "value": value, "separator": ":"}
+            for name, values in _activation_paths(packages).items() for value in reversed(values)]
+
+
+def _loaded(state):
+    """The packages of the default environment: direct requests and what they need."""
+    owned = state.get("environment_roots")
+    if not owned:
+        return state["packages"]
+    direct = {row["name"] for row in closure(state["packages"], [name for name in state["roots"] if name not in owned])}
+    return [row for row in state["packages"] if row["name"] in direct]
+
+
+def _marked(packages, roots, owned):
+    """Show a package that only an environment asked for as an automatic one."""
+    return [{**row, "automatic": row["name"] not in roots or row["name"] in owned} for row in packages] if owned else packages
+
+
+def _publish(home, roots, packages, revision, owned=()):
     directory = _inside(home, home.root / "runtime")
+    packages = _marked(packages, roots, owned)
     checks = _runtime_checks(config=settings(home), packages=packages)
-    paths = _activation_paths(packages)
+    extra = {"environment_roots": list(owned)} if owned else {}
+    paths = _activation_paths(_loaded({"roots": roots, "packages": packages, **extra}))
     adapter = cmake.write_environment(
         directory / "homebrew-environment.sh", paths=paths
     )
@@ -700,6 +869,7 @@ def _publish(home, roots, packages, revision):
     write_text(entry, activation(home, [adapter]))
     state = {
         "roots": roots,
+        **extra,
         "packages": packages,
         "activation": str(entry),
         "paths": paths,
@@ -748,9 +918,10 @@ def _activation_intact(home, state):
             or digest(path) != expected.get(name)
         ):
             return False
-    return entry.name == "activate.sh" and state.get("paths") == _activation_paths(
-        state["packages"]
-    )
+    try:
+        return entry.name == "activate.sh" and state.get("paths") == _activation_paths(_loaded(state))
+    except ForgeError:
+        return False
 
 
 def environment_path(home):
@@ -761,16 +932,35 @@ def environment_path(home):
             f"Homebrew activation has changed: {state['activation']}",
             hint="jforge env repair",
         )
-    for row in state["packages"]:
-        opt = Path(row["opt_prefix"])
-        if not opt.is_symlink() or opt.resolve() != Path(row["prefix"]):
-            raise RepairableKeg(row["name"], f"Homebrew opt no longer selects the recorded keg: {row['prefix']}")
-        receipt = Path(row["receipt"])
-        if not receipt.is_file() or digest(receipt) != row["receipt_sha256"]:
-            raise ForgeError(
-                f"Homebrew keg has changed: {row['prefix']}", hint="jforge env repair"
-            )
+    for row in _loaded(state):
+        check_keg(row)
     return state["activation"]
+
+
+def check_keg(row):
+    """Compare one recorded keg with the keg that Homebrew selects now."""
+    opt = Path(row["opt_prefix"])
+    if not opt.is_symlink() or opt.resolve() != Path(row["prefix"]):
+        raise RepairableKeg(row["name"], f"Homebrew opt no longer selects the recorded keg: {row['prefix']}")
+    receipt = Path(row["receipt"])
+    if not receipt.is_file() or digest(receipt) != row["receipt_sha256"]:
+        raise ForgeError(
+            f"Homebrew keg has changed: {row['prefix']}", hint="jforge env repair"
+        )
+
+
+def closure(packages, roots):
+    """Follow the recorded runtime dependencies of some formulae in one profile state."""
+    known, selected, pending = {row["name"]: row for row in packages}, {}, list(roots)
+    while pending:
+        name = pending.pop(0)
+        if name in selected:
+            continue
+        if name not in known:
+            raise ForgeError(f"The profile has no record of the formula {name}.", hint="jforge env repair")
+        selected[name] = known[name]
+        pending += [edge["name"] for edge in known[name].get("node", {}).get("dependencies", [])]
+    return [selected[name] for name in sorted(selected)]
 
 
 def _writable(config):
@@ -827,7 +1017,9 @@ def transact(
     cache="auto",
     progress=None,
     confirm=None,
+    scoped=False,
 ):
+    """Plan or commit one change. `scoped` marks a request of a named environment."""
     from .parallelism import policy
 
     parallel = policy()
@@ -862,8 +1054,15 @@ def transact(
     def prepare():
         if progress:
             progress("[1/4] Audit Homebrew formulae and dependencies")
-        previous = current(home)["roots"] if configured(home) else []
+        before = current(home) if configured(home) else {"roots": []}
+        previous = before["roots"]
+        owned = before.get("environment_roots", [])
+        if action == "install" and scoped:
+            owned = [*owned, *(name for name in names if name not in previous)]
+        elif action == "install":
+            owned = [name for name in owned if name not in names]
         removals = []
+        preserved = []
         if action == "remove":
             from .package_lifecycle import reverse_dependents, protect_apps
 
@@ -877,12 +1076,13 @@ def transact(
             removals = [row for row in active if row["name"] in removed_names]
             _, ownership = _ownership(config)
             seen = {row["prefix"] for row in removals}
+            preserved = sorted((seen & ownership["owned"].keys()) - _owned_kegs(ownership).keys())
             removals += [
                 row
-                for prefix, row in ownership["owned"].items()
+                for prefix, row in _owned_kegs(ownership).items()
                 if row["name"] in removed_names and prefix not in seen
             ]
-            protect_apps(home, removals)
+            protect_apps(home, {"remove": removals})
             roots = [name for name in previous if name not in removed_names]
         else:
             roots = list(dict.fromkeys([*previous, *names]))
@@ -909,11 +1109,16 @@ def transact(
                 native_repairs[exc.formula] = str(exc)
         repair_rows = _resolved_packages(config, list(native_repairs)) if native_repairs else []
         if native_repairs:
+            _, ownership = _ownership(config)
+            _verified_targets(ownership, {row["name"] for row in repair_rows})
             repair_audit = _audit_install(config, list(native_repairs), bottle_only=True)
             _brew_transaction(config, "install", list(native_repairs), repair_audit,
                               preview=True, bottle_only=True)
         audited = _audit_install(config, missing)
         resolved = _resolved_packages(config, missing) if missing else []
+        if resolved:
+            _, ownership = _ownership(config)
+            _verified_targets(ownership, {row["name"] for row in resolved})
         native = (
             _brew_transaction(config, "install", missing, audited, preview=True)
             if missing
@@ -923,11 +1128,15 @@ def transact(
             "backend": "homebrew",
             "scope": "shared",
             "roots": roots,
+            **({"environment_roots": [name for name in owned if name in roots]} if owned else {}),
             "packages": packages,
             "would_install": missing,
             "would_repair": native_repairs or {},
             "audited_dependencies": audited,
             "deferred_roots": deferred or {},
+            **({"preserved_kegs": preserved,
+                "note": "Homebrew ownership could not be verified. Keeping " + ", ".join(preserved) + "."}
+               if preserved else {}),
             "dry_run": dry_run or action == "check",
             "parallelism": parallel,
             "resolved_packages": resolved,
@@ -950,6 +1159,7 @@ def transact(
             if progress:
                 progress("[2/4] Prepare shared Homebrew installation")
             before_install = _core_installations(config)
+            native = _Native(config)
             if (
                 plan["changes"]["install"]
                 and confirm
@@ -966,57 +1176,61 @@ def transact(
                     )
                 confirm(plan["changes"])
                 # Update profile references before attempting shared Cellar cleanup.
-            if plan["would_install"]:
-                _writable(config)
-                if progress:
-                    progress("[3/4] Install " + ", ".join(plan["would_install"]))
-                try:
-                    _brew_transaction(
-                        config, "install", plan["would_install"], plan["audited_dependencies"],
-                        timeout=timeout,
-                        logs=directory,
-                        jobs=jobs,
-                    )
-                finally:
-                    # Native Brew may install dependencies before reporting failure.
-                    # Those kegs still belong to Forge and can later be reclaimed.
-                    _remember_owned(config, before_install, _core_installations(config))
-            packages = plan["packages"]
-            if action != "remove":
-                packages, native_repairs = _healthy_packages(
-                    home, config, plan["roots"], directory,
-                    timeout=timeout, jobs=jobs, progress=progress,
-                )
-                result["native_repairs"] = native_repairs
-            if progress:
-                progress("[4/4] Publish Homebrew activation")
-            previous_files = _profile_files(home)
-            ownership, previous_ownership = _ownership(config)
             try:
-                state = _publish(home, plan["roots"], packages, directory.name)
-                _remember_reference(home, config, packages)
-                from .unified_profiles import refresh_activation, sync_definition
-
-                refresh_activation(home)
-                sync_definition(home)
-            except BaseException:
-                _restore_files(home, previous_files)
-                write_json(ownership, previous_ownership)
+                for row in [*plan["packages"], *plan["resolved_packages"]]:
+                    native.link(row["name"])
+                if plan["would_install"]:
+                    _writable(config)
+                    if progress:
+                        progress("[3/4] Install " + ", ".join(plan["would_install"]))
+                    try:
+                        _brew_transaction(
+                            config, "install", plan["would_install"], plan["audited_dependencies"],
+                            timeout=timeout,
+                            logs=directory,
+                            jobs=jobs,
+                        )
+                    finally:
+                        # Native Brew may install dependencies before reporting failure.
+                        # Those kegs still belong to Forge and can later be reclaimed.
+                        _remember_owned(config, before_install, _core_installations(config))
+                packages = plan["packages"]
+                if action != "remove":
+                    packages, native_repairs = _healthy_packages(
+                        home, config, plan["roots"], directory, native,
+                        timeout=timeout, jobs=jobs, progress=progress,
+                    )
+                    result["native_repairs"] = native_repairs
+                if progress:
+                    progress("[4/4] Publish Homebrew activation")
+                state = _commit(home, config, plan["roots"], packages, directory.name,
+                                owned=plan.get("environment_roots", []))
+            except BaseException as exc:
+                native.undo(exc)
                 raise
+            if errors := native.discard():
+                result["cleanup_error"] = "\n".join(errors)
+                result["note"] = "The profile is updated; remove the listed backups by hand."
             if plan["changes"]["remove"]:
+                # The commit above is final; cleanup failures are reported, never undone.
                 try:
                     result["physically_removed"] = _uninstall(
                         home, config, plan["changes"]["remove"], directory
                     )
-                except ForgeError as exc:
-                    result["cleanup_error"] = str(exc)
-                    result["note"] = (
-                        "Profile references removed; retry unreferenced Cellar cleanup with jforge apt autoremove."
-                    )
-            from .unified_profiles import refresh_activation, sync_definition
-
-            refresh_activation(home)
-            sync_definition(home)
+                except (ForgeError, OSError) as exc:
+                    pending = getattr(exc, "pending", {"kegs": [], "records": []})
+                    result["physically_removed"] = getattr(exc, "removed", [])
+                    result["cleanup_error"] = "\n".join(
+                        filter(None, [result.get("cleanup_error"), str(exc)]))
+                    result["cleanup_pending"] = pending
+                    notes = ["The packages of this profile are removed."]
+                    if pending["kegs"]:
+                        notes.append("These kegs are still on disk: " + ", ".join(pending["kegs"]) + ".")
+                    if pending["records"]:
+                        notes.append("These kegs are deleted, but the shared record still lists them: "
+                                     + ", ".join(pending["records"]) + ".")
+                    notes.append("Fix the cause, then run jforge apt autoremove to finish the cleanup.")
+                    result["note"] = " ".join(notes)
             result.update({**plan, **state}, state_committed=True)
             return result
 
@@ -1034,7 +1248,11 @@ def update(home):
         return result
 
 
-def repair(home, *, dry_run=False):
+def repair(home, *, dry_run=False, finish=None):
+    """Select the checked kegs again and publish them with this profile's shared references.
+
+    finish runs inside the same commit, so its failure also restores the references.
+    """
     config = settings(home)
 
     def inspect():
@@ -1044,13 +1262,16 @@ def repair(home, *, dry_run=False):
         packages = _selected_kegs(
             config, _core_installations(config), roots, roots=roots, deferred=deferred
         )
+        packages = _marked(packages, roots, state.get("environment_roots", []))
         prefixes = {pkg["prefix"] for pkg in packages}
         removed = [row for row in state["packages"] if row["prefix"] not in prefixes]
         entry = Path(state["activation"])
-        changed = packages != state["packages"] or not _activation_intact(home, state)
+        stale = not _referenced(home, config, packages)
+        changed = packages != state["packages"] or not _activation_intact(home, state) or stale
         report = {
             "activation": str(entry),
             "changed": changed,
+            "references": stale,
             "dry_run": dry_run,
             "unchecked": 0,
             "deferred": len(deferred),
@@ -1068,13 +1289,21 @@ def repair(home, *, dry_run=False):
                 for i, row in enumerate(removed, 1)
             ],
         }
+        result = {}
+
+        def complete(published):
+            if published is not None:
+                report["activation"] = published["activation"]
+                report["report"] = str(Path(published["activation"]).parent / "report.json")
+                write_json(Path(report["report"]), report)
+            result["report"] = finish(report) if finish else report
+
         if changed and not dry_run:
-            revision = "repair"
-            published = _publish(home, roots, packages, revision)
-            report["activation"] = published["activation"]
-            report["report"] = str(Path(published["activation"]).parent / "report.json")
-            write_json(Path(report["report"]), report)
-        return report
+            # Only registers kegs that are already installed and checked; never installs.
+            _commit(home, config, roots, packages, "repair", finish=complete)
+        else:
+            complete(None)
+        return result["report"]
 
     if dry_run:
         return inspect()
@@ -1100,7 +1329,40 @@ def _ownership(config):
     return file, value
 
 
-def _remember_owned(config, before, after):
+def _keg_identity(prefix):
+    """The install receipt that Homebrew writes into each keg, by content and time.
+
+    A copy keeps both, so a restored backup stays the same keg; any new
+    installation at the same path writes a new receipt.
+    """
+    receipt = Path(prefix) / "INSTALL_RECEIPT.json"
+    if receipt.is_symlink() or not receipt.is_file():
+        return None
+    return {"receipt_sha256": digest(receipt), "receipt_mtime_ns": receipt.stat().st_mtime_ns}
+
+
+def _owned_kegs(value):
+    """The kegs that Forge installed and that are still those kegs; prefix -> row."""
+    return {
+        prefix: row
+        for prefix, row in value["owned"].items()
+        if row.get("identity") and not Path(prefix).is_symlink() and Path(prefix).is_dir()
+        and row["identity"] == _keg_identity(prefix)
+    }
+
+
+def _verified_targets(value, names):
+    """Check prior ownership before Brew can replace a receipt, never after the fact."""
+    trusted = _owned_kegs(value)
+    for prefix, row in value["owned"].items():
+        if row["name"] in names and prefix not in trusted and (Path(prefix).exists() or Path(prefix).is_symlink()):
+            raise ForgeError(f"Cannot verify the previous Homebrew installation at {prefix}.",
+                             hint="Check the installation with Homebrew before replacing this keg.")
+    return {prefix for prefix, row in trusted.items() if row["name"] in names}
+
+
+def _remember_owned(config, before, after, trusted=()):
+    """Refresh existing receipts only for exact kegs verified before the transaction."""
     file, value = _ownership(config)
     old = {
         str(Path(config["cellar"]) / name / item["version"])
@@ -1110,18 +1372,20 @@ def _remember_owned(config, before, after):
     for name, row in after.items():
         for item in row.get("installed", []):
             prefix = str(Path(config["cellar"]) / name / item["version"])
-            if prefix not in old:
+            if prefix not in old or prefix in trusted:
                 value["owned"][prefix] = {
                     "name": name,
                     "version": item["version"],
                     "prefix": prefix,
                     "hash": f"{name}@{item['version']}",
+                    "identity": _keg_identity(prefix),
                 }
     write_json(file, value)
 
 
 def _remember_reference(home, config, packages):
     file, value = _ownership(config)
+    # Keys of other homes stay, also while their volume is not mounted.
     value["references"][str(home.root)] = [row["prefix"] for row in packages]
     write_json(file, value)
 
@@ -1133,6 +1397,7 @@ def _reclaimable(home, config, candidates):
         if scope != str(home.root) and (Path(scope) / "packages.json").is_file():
             references.update(prefixes)
     selected = {row["prefix"] for row in candidates}
+    owned = _owned_kegs(value)
     inventory = _core_installations(config)
     removable = []
     for row in candidates:
@@ -1145,7 +1410,7 @@ def _reclaimable(home, config, candidates):
         # prevents physical deletion of all versions of that formula.
         if (
             kegs
-            and kegs.issubset(value["owned"])
+            and kegs.issubset(owned)
             and not kegs.intersection(references)
             and kegs.issubset(selected)
         ):
@@ -1175,7 +1440,7 @@ def _retired_kegs(home, config, candidates):
         name = row["name"]
         version = row["version"]
         current = Path(config["prefix"]) / "opt" / name
-        if str(prefix) not in ownership["owned"] or str(prefix) in references:
+        if str(prefix) not in _owned_kegs(ownership) or str(prefix) in references:
             continue
         if not current.exists() or current.resolve() == prefix.resolve():
             continue
@@ -1192,49 +1457,101 @@ def _retired_kegs(home, config, candidates):
     return result
 
 
+class CleanupError(ForgeError):
+    """Cleanup of the Cellar stopped; kegs still to delete and records still to drop."""
+
+    def __init__(self, message, *, kegs, records, removed):
+        super().__init__(message, code=1, hint="jforge apt autoremove --yes",
+                         details={"cleanup_pending": {"kegs": kegs, "records": records}})
+        self.pending = {"kegs": kegs, "records": records}
+        self.removed = removed
+
+
 def _uninstall(home, config, candidates, logs):
+    """Delete approved kegs, then drop records of kegs that are gone or replaced.
+
+    A record whose keg was replaced by another installation is dropped, never
+    used: the keg at that path is not Forge's.
+    """
     removable = _reclaimable(home, config, candidates)
     retired = _retired_kegs(home, config, candidates)
-    # Native uninstall checks formula dependents and may remove only the newest keg.
-    for name in dict.fromkeys(row["name"] for row in removable):
-        owned = [row for row in removable if row["name"] == name]
-        while any(Path(row["prefix"]).exists() for row in owned):
-            before = {row["prefix"] for row in owned if Path(row["prefix"]).exists()}
-            _invoke(
-                config["brew"],
-                ["uninstall", "--formula", "homebrew/core/" + name],
-                logs=logs,
-            )
-            if before == {
-                row["prefix"] for row in owned if Path(row["prefix"]).exists()
-            }:
-                raise ForgeError(
-                    f"Homebrew did not remove the approved kegs of {name}.", code=1
+    approved = list(dict.fromkeys(row["prefix"] for row in [*removable, *retired]))
+    stopped = None
+    try:
+        # Native uninstall checks formula dependents and may remove only the newest keg.
+        for name in dict.fromkeys(row["name"] for row in removable):
+            owned = [row for row in removable if row["name"] == name]
+            while any(Path(row["prefix"]).exists() for row in owned):
+                before = {row["prefix"] for row in owned if Path(row["prefix"]).exists()}
+                _invoke(
+                    config["brew"],
+                    ["uninstall", "--formula", "homebrew/core/" + name],
+                    logs=logs,
                 )
-    # Homebrew has no version-specific uninstall verb. These prefixes are owned,
-    # unlinked and unreferenced; their receipts are the native installation index.
-    for row in retired:
-        prefix = Path(row["prefix"])
-        if prefix.exists():
-            shutil.rmtree(prefix)
+                if before == {
+                    row["prefix"] for row in owned if Path(row["prefix"]).exists()
+                }:
+                    raise ForgeError(
+                        f"Homebrew did not remove the approved kegs of {name}.", code=1
+                    )
+        # Homebrew has no version-specific uninstall verb. These prefixes are owned,
+        # unlinked and unreferenced; their receipts are the native installation index.
+        for row in retired:
+            prefix = Path(row["prefix"])
+            if prefix.exists():
+                shutil.rmtree(prefix)
+    except (ForgeError, OSError) as exc:
+        stopped = exc
     removed = [row for row in candidates if not Path(row["prefix"]).exists()]
+    kegs = [prefix for prefix in approved if Path(prefix).exists()]
     file, value = _ownership(config)
-    for prefix in list(value["owned"]):
-        if not Path(prefix).exists():
+    current = _owned_kegs(value)
+    stale = [prefix for prefix in value["owned"] if prefix not in current]
+    try:
+        for prefix in stale:
             value["owned"].pop(prefix)
-    write_json(file, value)
+        if stale:
+            write_json(file, value)
+    except OSError as exc:
+        raise CleanupError(
+            "The kegs are deleted, but the shared record of Forge-owned kegs was not updated: "
+            f"{exc}" + (f" Cleanup also stopped earlier: {stopped}" if stopped else ""),
+            kegs=kegs, records=stale, removed=removed) from exc
+    if stopped:
+        raise CleanupError(f"Cellar cleanup stopped: {stopped}", kegs=kegs, records=[],
+                           removed=removed) from stopped
     write_json(logs / "cellar-cleanup.json", {"removed": removed, "retired": retired})
     return removed
 
 
 @profile_write_lock
 def autoremove(home, *, dry_run=False, progress=None, confirm=None):
-    from .package_lifecycle import protect_apps
+    from .env_references import released_roots
+    from .package_lifecycle import protect_apps, split_unused
 
     config = settings(home)
 
-    def inspect():
+    def hashes(names):
+        known = {row["name"]: row.get("hash") for row in current(home)["packages"]}
+        return {name: known.get(name) for name in names}
+
+    def release(commit=None):
+        """Drop the package roots that no environment needs; their kegs become candidates below."""
+        state = current(home)
+        released = released_roots(home, state, hashes)
+        if not released:
+            return [], state["packages"]
+        roots = [name for name in state["roots"] if name not in released]
+        keep = {row["name"] for row in closure(state["packages"], roots)}
+        packages = [row for row in state["packages"] if row["name"] in keep]
+        if commit:
+            _commit(home, config, roots, packages, commit)
+        return released, packages
+
+    def inspect(packages=None):
         _, value = _ownership(config)
+        if packages is not None:
+            value["references"][str(home.root)] = [row["prefix"] for row in packages]
         references = {
             prefix
             for scope, prefixes in value["references"].items()
@@ -1243,10 +1560,11 @@ def autoremove(home, *, dry_run=False, progress=None, confirm=None):
         }
         candidates = [
             row
-            for prefix, row in value["owned"].items()
-            if prefix not in references and Path(prefix).exists()
+            for prefix, row in _owned_kegs(value).items()
+            if prefix not in references
         ]
-        protect_apps(home, candidates)
+        candidates, kept = split_unused(home, candidates)
+        protect_apps(home, {"remove": candidates})
         approved = list(
             {
                 row["prefix"]: row
@@ -1256,17 +1574,19 @@ def autoremove(home, *, dry_run=False, progress=None, confirm=None):
                 ]
             }.values()
         )
-        return candidates, {"install": [], "rebuild": [], "remove": approved}
+        return candidates, kept, {"install": [], "rebuild": [], "remove": approved}
 
     if dry_run:
-        candidates, changes = inspect()
-        return {"backend": "homebrew", "dry_run": True, "changes": changes}
+        released, packages = release()
+        _, kept, changes = inspect(packages)
+        return {"backend": "homebrew", "dry_run": True, "changes": changes, "kept": kept, "released_roots": released}
     with (
         locked(home),
         operation(home, "autoremove", {}) as (op, result),
         _prefix_lock(config),
     ):
-        candidates, changes = inspect()
+        released, _ = release(op.name)
+        candidates, kept, changes = inspect()
         if candidates and confirm is None:
             raise ForgeError(
                 "Autoremove requires confirmation.", hint="jforge apt autoremove --yes"
@@ -1277,6 +1597,8 @@ def autoremove(home, *, dry_run=False, progress=None, confirm=None):
         result.update(
             backend="homebrew",
             removed=removed,
+            kept=kept,
+            released_roots=released,
             changes=changes,
             state_committed=True,
             activation=current(home)["activation"],
@@ -1353,12 +1675,15 @@ def _resolved_packages(config, roots):
 
 
 def _profile_files(home):
+    from .env_instances import DEFAULT_FILES
+
     files = {}
     for path in (
         home.root / "packages.json",
         home.root / "activate.sh",
         home.root / "metadata.json",
         home.root / "profile.yaml",
+        *(home.root / name for name in DEFAULT_FILES),
     ):
         files[path] = path.read_bytes() if path.is_file() else None
     for path in (home.root / "runtime").rglob("*"):
@@ -1426,8 +1751,17 @@ def _upgrade_or_rebuild(
                 "Homebrew cannot rebuild the selected version from the current formula.",
                 hint="Use apt upgrade, or select a versioned native formula.",
             )
+        _, ownership = _ownership(config)
+        _verified_targets(ownership, available)
+        if action == "upgrade":
+            from .package_lifecycle import protect_apps
+
+            # Homebrew selects one version of a formula for everybody, and an upgrade also
+            # renews the dependencies, so every environment that loads them has to agree.
+            protect_apps(home, {"rebuild": [
+                {**row, "hash": row["install_id"]} for name, row in selected.items()
+                if name in available and available[name]["version"] != row["version"]]})
         if action == "reinstall":
-            _, ownership = _ownership(config)
             references = {
                 prefix
                 for scope, prefixes in ownership["references"].items()
@@ -1435,7 +1769,7 @@ def _upgrade_or_rebuild(
                 for prefix in prefixes
             }
             if any(
-                selected[name]["prefix"] not in ownership["owned"]
+                selected[name]["prefix"] not in _owned_kegs(ownership)
                 or selected[name]["prefix"] in references
                 for name in targets
             ):
@@ -1446,10 +1780,12 @@ def _upgrade_or_rebuild(
 
             protect_apps(
                 home,
-                [
-                    {**selected[name], "hash": selected[name]["install_id"]}
-                    for name in targets
-                ],
+                {
+                    "rebuild": [
+                        {**selected[name], "hash": selected[name]["install_id"]}
+                        for name in targets
+                    ]
+                },
             )
         return {
             "backend": "homebrew",
@@ -1487,22 +1823,17 @@ def _upgrade_or_rebuild(
                     hint="Repeat with --yes after reviewing the plan.",
                 )
             confirm(plan["changes"])
-        files = _profile_files(home)
-        backups = {}
+        native = _Native(config)
         before = _core_installations(config)
-        ownership, previous_ownership = _ownership(config)
+        _, ownership = _ownership(config)
+        trusted = _verified_targets(ownership, {row["name"] for row in plan["resolved_packages"]})
         try:
+            for row in [*plan["packages"], *plan["resolved_packages"]]:
+                native.link(row["name"])
             if action == "reinstall":
-                from .paths import sequence
-
                 for row in plan["packages"]:
-                    if row["name"] not in plan["targets"]:
-                        continue
-                    prefix = Path(row["prefix"])
-                    parent = Path(config["prefix"]) / "var/jarvis-forge/rollback"
-                    backup = parent / sequence(parent, "rebuild-" + row["name"])
-                    shutil.copytree(prefix, backup, symlinks=True)
-                    backups[prefix] = backup
+                    if row["name"] in plan["targets"]:
+                        native.keep(row["prefix"])
             if plan["targets"]:
                 if progress:
                     progress(
@@ -1519,28 +1850,18 @@ def _upgrade_or_rebuild(
                         logs=op,
                     )
                 finally:
-                    _remember_owned(config, before, _core_installations(config))
+                    _remember_owned(config, before, _core_installations(config), trusted)
             packages, native_repairs = _healthy_packages(
-                home, config, plan["roots"], op, timeout=timeout, jobs=jobs, progress=progress,
+                home, config, plan["roots"], op, native, timeout=timeout, jobs=jobs, progress=progress,
             )
             result["native_repairs"] = native_repairs
-            state = _publish(home, plan["roots"], packages, op.name)
-            _remember_reference(home, config, packages)
-            from .unified_profiles import refresh_activation, sync_definition
-
-            refresh_activation(home)
-            sync_definition(home)
+            state = _commit(home, config, plan["roots"], packages, op.name)
             result.update({**plan, **state}, state_committed=True)
-        except BaseException:
-            for prefix, backup in backups.items():
-                if prefix.exists():
-                    shutil.rmtree(prefix)
-                backup.rename(prefix)
-            _restore_files(home, files)
-            _, latest = _ownership(config)
-            latest["references"] = previous_ownership["references"]
-            write_json(ownership, latest)
+        except BaseException as exc:
+            native.undo(exc)
             raise
-        for backup in backups.values():
-            shutil.rmtree(backup)
+        if errors := native.discard():
+            # The new state is committed; a leftover backup is only reported.
+            result["cleanup_error"] = "\n".join(errors)
+            result["note"] = "The profile is updated; remove the listed backups by hand."
         return result

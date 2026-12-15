@@ -16,7 +16,7 @@ import sys
 import yaml
 
 from .paths import object_path, record_path, semantic_name, metadata
-from .storage import ForgeError, ForgeHome, digest, identifier, now, read_json, write_json, write_text
+from .storage import ForgeError, ForgeHome, digest, identifier, new_id, now, read_json, write_json, write_text
 
 ENGINE_VERSION = "1.2.2"
 INSTALL_PROJECTION = "{name}-{version}"
@@ -119,13 +119,19 @@ def name_of(text):
     return re.match(r"^[a-z0-9][a-z0-9_-]*", normalize(text))[0]
 
 
+def _recreate(home):
+    from .apt_profiles import recreate_hint
+
+    return recreate_hint(home)
+
+
 def current(home):
     file = home.root / "packages.json"
     value = read_json(file).get("spack", {}) if file.exists() else {}
     if file.exists() and not value:
         raise ForgeError(
             "This is an archived source package environment.",
-            hint="jforge apt import spack\njforge apt instances --archived",
+            hint=_recreate(home),
         )
     return value or {
         "schema_version": 1,
@@ -141,7 +147,7 @@ def environment(home):
     result = current(home).get("environment")
     if not result:
         raise ForgeError(
-            "No Spack environment is active.", hint="jforge apt import spack"
+            "No Spack environment is active.", hint=_recreate(home)
         )
     return _inside(home, Path(result))
 
@@ -177,7 +183,7 @@ def _executable(home):
     from .unified_profiles import base_home
     executable = _inside(base_home(home), Path(engine) / "bin/spack")
     if not executable.is_file():
-        raise ForgeError("Managed Spack is missing.", hint="jforge apt import spack")
+        raise ForgeError("Managed Spack is missing.", hint=_recreate(home))
     return executable
 
 
@@ -461,7 +467,7 @@ def bootstrap(home, *, progress=None, extensions=None):
         ):
             raise ForgeError(
                 "Source package data is archived; select a Spack profile.",
-                hint="jforge apt import spack",
+                hint=_recreate(home),
             )
         if configured(home) and current(home).get("environment"):
             value = settings(home)
@@ -779,7 +785,7 @@ def _candidate(home, op, roots, previous, *, reuse_buildcache=True, target=None,
 
 
 def _snapshot(home, envdir, op, label="snapshot", *, cache=None, overwrite=(),
-              omit_cached_build_deps=False):
+              omit_cached_build_deps=False, selected=None):
     bridge = Path(__file__).with_name("spack_bridge.py")
     if cache is not None:
         args = ["installation-plan", cache, json.dumps(list(overwrite))]
@@ -787,6 +793,8 @@ def _snapshot(home, envdir, op, label="snapshot", *, cache=None, overwrite=(),
             args.append("omit-cached-build-deps")
     else:
         args = ["installed" if label == "installed" else "snapshot"]
+        if selected is not None:
+            args.append(json.dumps(selected))
     return _json(
         run(
             home,
@@ -1075,74 +1083,230 @@ def refresh_runtime_environment(path):
     return activation
 
 
-def repaired_runtime_environment(home, state, *, materialize=True):
-    """Resolve an apt repair while retaining the operation's frozen inputs."""
+REPAIRED = ("activate.sh", "spack-environment.sh", "modifications.json")
+ADAPTER = "spack-environment.sh"
+REPAIR_HINT = "jforge env repair"
+_SOURCED = re.compile(r"(?m)^source (.+) \|\| return \$\?$")
+
+
+def _adapter_inputs(home, state, modifications):
+    """What the package adapter runs with. None of it can be made again by a repair."""
+    from .package_operations import _inside
+    from .shell_repair import _spack_rows
+
+    revision = _inside(home, Path(state["activation"])).parent
+    found = []
+    for path in (modifications, revision / "spack_bridge.py"):
+        if path.is_symlink() or not path.is_file():
+            found.append(f"A Spack activation input is missing: {path}")
+    if not found:
+        try:
+            _spack_rows(modifications)
+        except ForgeError as exc:
+            found.append(str(exc))
+    envdir = Path(state["spack"]["environment"])
+    if not envdir.is_dir():
+        found.append(f"The Spack environment is missing: {envdir}")
+    try:
+        _executable(home)
+    except ForgeError as exc:
+        found.append(str(exc))
+    return found
+
+
+def check_entry(home, state, *, copy=True):
+    """Return the package entry that a new shell loads, after reading every file it needs.
+
+    Nothing runs. The check follows the selected entry: the repair copy while
+    one is recorded, else the committed runtime, and the scripts it sources.
+    A missing script is repairable while the settings, the bridge, the
+    environment and the engine are intact; the error hint says which.
+    """
     from .package_operations import _inside
 
-    repair = state["activation_repair"]
-    if (not isinstance(repair, dict) or not isinstance(repair.get("id"), str)
-            or not isinstance(repair.get("sha256"), str)):
-        raise ForgeError("Invalid apt activation repair record.")
+    original = _inside(home, Path(state["activation"]))
+    revision = original.parent
+    if copy and state.get("activation_repair"):
+        activation, modifications = repair_entry(home, state)
+        adapter, loads = activation.parent / ADAPTER, None
+    else:
+        activation, modifications = original, revision / "modifications.json"
+        adapter, loads = revision / ADAPTER, None
+    derived = []
+    if activation.is_symlink() or not activation.is_file():
+        derived.append(f"The package activation is missing: {activation}")
+        loads = [adapter]  # A committed runtime always sources its adapter.
+    else:
+        loads = [Path(path) for line in _SOURCED.findall(activation.read_text(encoding="utf-8"))
+                 for path in shlex.split(line)]
+    for path in loads:
+        if path.is_symlink() or not path.is_file():
+            derived.append(f"A script that the package activation loads is missing: {path}")
+    inputs = _adapter_inputs(home, state, modifications) if adapter in loads else []
+    if inputs:
+        raise ForgeError("The package environment cannot be loaded: " + "; ".join([*inputs, *derived]),
+                         hint=_recreate(home))
+    if derived:
+        raise ForgeError("The package environment cannot be loaded: " + "; ".join(derived), hint=REPAIR_HINT)
+    return activation
+
+
+def repair_entry(home, state):
+    """Return the checked repair copy of the package entry. Nothing is written.
+
+    The copy belongs to the package settings it was made from. A damaged copy is
+    an error: falling back to the original would load the paths it removed.
+    """
+    from .package_operations import _inside
+
+    record = state["activation_repair"]
+    hint = "jforge env repair"
+    if (not isinstance(record, dict) or not isinstance(record.get("id"), str)
+            or not isinstance(record.get("base"), str) or not isinstance(record.get("files"), dict)):
+        raise ForgeError("The activation repair record of this profile is invalid.", hint=hint)
     revision = _inside(home, Path(state["activation"])).parent
-    directory = _inside(home, revision / "repairs" / identifier(repair["id"]))
-    modifications = _inside(home, directory / "modifications.json")
-    activation = _inside(home, directory / "activate.sh")
-    if not modifications.is_file() or digest(modifications) != repair["sha256"]:
-        raise ForgeError(f"Repaired apt settings are missing or modified: {modifications}")
-    if materialize:
-        original = _inside(home, Path(state["activation"]))
-        old_adapter = _inside(home, revision / "spack-environment.sh")
-        envdir = _inside(home, Path(state["spack"]["environment"]))
-        bridge = _inside(home, revision / "spack_bridge.py")
-        if not bridge.is_file() or not envdir.is_dir():
-            raise ForgeError(f"Spack activation inputs are missing for {original}.",
-                             hint="Run jforge apt check to inspect the package environment.")
-        adapter = _inside(home, directory / old_adapter.name)
-        before = "source " + shlex.quote(str(old_adapter)) + " || return $?"
-        text = original.read_text(encoding="utf-8")
-        if before not in text.splitlines():
-            raise ForgeError(f"Unrecognized Spack activation script: {original}")
-        after = "source " + shlex.quote(str(adapter)) + " || return $?"
-        content = _adapter_script(home, envdir, revision, modifications=modifications)
-        if not adapter.is_file() or adapter.read_text(encoding="utf-8") != content:
-            write_text(adapter, content)
-        content = text.replace(before + "\n", after + "\n", 1)
-        if not activation.is_file() or activation.read_text(encoding="utf-8") != content:
-            write_text(activation, content)
-    return activation, modifications
+    original = _inside(home, revision / "modifications.json")
+    if not original.is_file() or digest(original) != record["base"]:
+        raise ForgeError(
+            "The activation repair belongs to earlier package settings.", hint=hint)
+    directory = _inside(home, revision / "repairs" / identifier(record["id"]))
+    for name in REPAIRED:
+        path = _inside(home, directory / name)
+        if path.is_symlink() or not path.is_file() or digest(path) != record["files"].get(name):
+            raise ForgeError(f"The repaired package activation is missing or modified: {path}", hint=hint)
+    return directory / "activate.sh", directory / "modifications.json"
 
 
-def _publish(home, op, envdir, roots, snapshot):
-    from . import profile_fonts
+def write_repair(home, state, rows):
+    """Write a repair copy of the package entry from checked settings; return its record."""
+    from .package_operations import _inside
     from .shell_activation import activation
-    from .package_operations import key_for
 
-    _validate_external_python(home, snapshot["packages"])
-    python_prefixes = {Path(row["prefix"]) for row in snapshot["packages"] if row["name"] in PYTHON_PACKAGES}
-    modifications = []
-    for modification in snapshot["modifications"]:
+    revision = _inside(home, Path(state["activation"])).parent
+    original = _inside(home, revision / "modifications.json")
+    envdir = _inside(home, Path(state["spack"]["environment"]))
+    if missing := _adapter_inputs(home, state, original):
+        raise ForgeError("Cannot repair the package activation: " + "; ".join(missing), hint=_recreate(home))
+    tracked = json.loads(original.read_text(encoding="utf-8"))
+    operation = new_id("repair", root=revision / "repairs")
+    directory = _inside(home, revision / "repairs" / operation)
+    directory.mkdir(parents=True, mode=0o700)
+    try:
+        modifications = directory / "modifications.json"
+        write_text(modifications, json.dumps(rows, indent=2) + "\n")
+        adapter = directory / ADAPTER
+        write_text(adapter, _adapter_script(home, envdir, revision, modifications=modifications))
+        # The copy tracks the same variables as the original, so switching profiles undoes both alike.
+        write_text(directory / "activate.sh", activation(
+            home, [adapter], extra_variables={row["name"] for row in tracked},
+            extra_paths={row["name"] for row in tracked if "Path" in row["type"]}))
+        return {"id": operation, "base": digest(original),
+                "files": {name: digest(directory / name) for name in REPAIRED}}
+    except BaseException:
+        shutil.rmtree(directory, ignore_errors=True)  # An unfinished copy is never selected.
+        raise
+
+
+def _effective_modifications(packages, selected, modifications):
+    """Leave Python to the user and add the hints header-only consumers read."""
+    python_prefixes = {Path(row["prefix"]) for row in packages if row["name"] in PYTHON_PACKAGES}
+    result = []
+    for modification in modifications:
         if python_prefixes and modification["type"] in {"PrependPath", "AppendPath"}:
             path = Path(modification["value"])
             if modification["name"] == "PATH" and path.parent in python_prefixes and path.name in {"bin", "Scripts"}:
                 continue
             if modification["name"] == "PYTHONPATH" and any(path.is_relative_to(prefix) for prefix in python_prefixes):
                 continue
-        modifications.append(modification)
-    snapshot = {**snapshot, "modifications": modifications}
+        result.append(modification)
     # Header-only consumers may inspect these legacy hints before find_package.
-    for package in snapshot["packages"]:
-        if package["name"] == "eigen":
-            prefix = Path(package["prefix"])
-            for include in [prefix / "include/eigen3", prefix / "include"]:
-                if (include / "Eigen/Core").is_file():
-                    for name, value in [
-                        ("EIGEN3_INCLUDE_DIR", include),
-                        ("EIGEN3_ROOT", prefix),
-                    ]:
-                        snapshot["modifications"].append(
-                            {"type": "SetEnv", "name": name, "value": str(value)}
-                        )
-                    break
+    for package in selected:
+        if package["name"] != "eigen":
+            continue
+        prefix = Path(package["prefix"])
+        for include in (prefix / "include/eigen3", prefix / "include"):
+            if (include / "Eigen/Core").is_file():
+                result += [{"type": "SetEnv", "name": "EIGEN3_INCLUDE_DIR", "value": str(include)},
+                           {"type": "SetEnv", "name": "EIGEN3_ROOT", "value": str(prefix)}]
+                break
+    return result
+
+
+def _requested_hashes(lockfile, requests):
+    """Map each request to its root in the final lock, including virtual packages."""
+    roots = {}
+    for row in read_json(lockfile).get("roots", []):
+        name = re.match(r"(?:[a-z0-9_]+\.)*([a-z0-9][a-z0-9_-]*)", row["spec"])
+        roots.setdefault(name[1] if name else row["spec"], set()).add(row["hash"])
+    result = {}
+    for request in requests:
+        found = roots.get(name_of(request), set())
+        if len(found) != 1:
+            raise ForgeError(
+                f"The final package graph has {'no' if not found else 'more than one'} root for {request}.", code=1)
+        result[request], = found
+    return result
+
+
+def _selection(home, snapshot, requested):
+    """The final graph and run environment behind one app's own package requests."""
+    from . import profile_fonts
+    from .app_dependencies import closure
+
+    installed = {row["hash"]: row for row in snapshot["packages"]}
+    nodes, _ = closure(snapshot["packages"], requested.values())
+    inventory = {row["hash"]: Path(row["prefix"]).resolve() for row in snapshot.get("inventory", [])}
+    for node in nodes:
+        if not node["external"] and inventory.get(node["hash"]) != Path(node["prefix"]).resolve():
+            raise ForgeError(
+                f"Package {node['name']}@{node['version']} is in the graph but not in the installed inventory.", code=1)
+    packages = [installed[node["hash"]] for node in nodes]
+    modifications = _effective_modifications(snapshot["packages"], packages, snapshot["selected_modifications"])
+    if profile_fonts.contains(store_root(home), packages):
+        modifications.append({"type": "SetEnv", "name": "FONTCONFIG_FILE",
+                              "value": str(root(home) / "runtime/fonts.conf")})
+    return {"requests": [{"request": request, "name": installed[key]["name"], "hash": key}
+                         for request, key in requested.items()],
+            "modifications": modifications}
+
+
+def _environment_roots(before, action, translated, roots, scoped):
+    """Roots that only named environments ask for; a direct request of the same spec takes it over."""
+    owned = set(before.get("environment_roots", []))
+    if owned and action in {"upgrade", "full-upgrade"}:
+        # An upgrade can write a root with its exact version, so follow each one to its new text.
+        renamed = list(zip(before["roots"], _pinned_roots(before, {name_of(spec) for spec in translated})))
+        direct = {new for old, new in renamed if old not in owned}
+        return list(dict.fromkeys(new for old, new in renamed if old in owned and new not in direct))
+    if action == "install":
+        direct = set(before["roots"]) - owned
+        owned = (owned | {spec for spec in translated if spec not in direct}) if scoped else owned - set(translated)
+    return [spec for spec in roots if spec in owned]
+
+
+def _default_snapshot(envdir, roots, owned, snapshot):
+    """The packages and settings of the default entry: those that a direct request needs."""
+    if not owned:
+        return snapshot
+    from .app_dependencies import closure
+
+    direct = [spec for spec in roots if spec not in owned]
+    hashes = set(_requested_hashes(envdir / "spack.lock", direct).values()) if direct else set()
+    loaded = {node["hash"] for node in closure(snapshot["packages"], sorted(hashes))[0]}
+    return {**snapshot, "packages": [row for row in snapshot["packages"] if row["hash"] in loaded],
+            "modifications": snapshot["selections"]["default"], "direct": hashes}
+
+
+def _publish(home, op, envdir, roots, snapshot, owned=()):
+    from . import profile_fonts
+    from .shell_activation import activation
+    from .package_operations import key_for
+
+    _validate_external_python(home, snapshot["packages"])
+    loaded = _default_snapshot(envdir, roots, owned, snapshot)
+    direct = loaded.get("direct")
+    modifications = _effective_modifications(snapshot["packages"], loaded["packages"], loaded["modifications"])
+    snapshot = {**snapshot, "modifications": modifications}
 
     revision = root(home) / "runtime"
     revision.mkdir(parents=True, exist_ok=True)
@@ -1158,7 +1322,8 @@ def _publish(home, op, envdir, roots, snapshot):
             (root(home) / 'build-tool-reuse.json').unlink(missing_ok=True)
     envdir=root(home)
     config = profile_fonts.write_config(home, store_root(home), revision, snapshot["packages"])
-    if config:
+    if config and (loaded["packages"] is snapshot["packages"]
+                   or profile_fonts.contains(store_root(home), loaded["packages"])):
         modifications.append({"type": "SetEnv", "name": "FONTCONFIG_FILE", "value": str(config)})
     bridge = revision / "spack_bridge.py"
     shutil.copy2(Path(__file__).with_name("spack_bridge.py"), bridge)
@@ -1184,7 +1349,7 @@ def _publish(home, op, envdir, roots, snapshot):
             "install_id": row["hash"],
             "backend": "spack",
             "active": True,
-            "automatic": not row["root"],
+            "automatic": not row["root"] or (direct is not None and row["hash"] not in direct),
             "prefix_exists": Path(row["prefix"]).is_dir(),
             "operation_id": op.name,
             "environment": str(envdir),
@@ -1203,7 +1368,7 @@ def _publish(home, op, envdir, roots, snapshot):
         records.append(record)
         key = key_for(record)
         active[row["name"]] = key
-        if row["root"]:
+        if not record["automatic"]:
             manual.append(key)
     state = {
         "schema_version": 1,
@@ -1216,6 +1381,7 @@ def _publish(home, op, envdir, roots, snapshot):
         "spack": {
             "schema_version": 1,
             "roots": roots,
+            **({"environment_roots": list(owned)} if owned else {}),
             "packages": records,
             "environment": str(envdir),
             "activation": str(destination),
@@ -1237,7 +1403,19 @@ def _package_changes(plan, replacements, removed):
     return {"install": installs, "rebuild": replacements, "remove": removed}
 
 
-def _requested_roots(before, action, translated):
+def _pinned_roots(before, names):
+    """Keep the version of every root that an upgrade of some packages does not name."""
+    if not names:
+        return before["roots"]
+    from .profile_exports import constraints, package_identity
+
+    pinned = constraints([package_identity(row) for row in before["packages"]])
+    return [spec if name_of(spec) in names else name_of(spec) + pinned.get(name_of(spec), "") for spec in before["roots"]]
+
+
+def _requested_roots(before, action, translated, scoped=False):
+    if action == "release":
+        return [spec for spec in before["roots"] if spec not in translated]
     if action == "remove":
         names = {name_of(s) for s in translated}
         missing = names - {row['name'] for row in before['packages']}
@@ -1249,17 +1427,19 @@ def _requested_roots(before, action, translated):
         names={name_of(spec) for spec in translated}
         if any(spec!=name_of(spec) for spec in translated):raise ForgeError('Use native package names with upgrade; use install SPEC to change constraints.')
         if missing:=names-{row['name'] for row in before['packages']}:raise ForgeError('Packages are not installed: '+', '.join(sorted(missing)))
-        if names:
-            from .profile_exports import constraints,package_identity
-            pinned=constraints([package_identity(row) for row in before['packages']])
-            roots=[spec if name_of(spec) in names else name_of(spec)+pinned.get(name_of(spec),'') for spec in before['roots']]
-        else:roots = before["roots"]
+        roots=list(dict.fromkeys(_pinned_roots(before,names)))
     else:
         names = {name_of(s) for s in translated}
+        owned = set(before.get("environment_roots", []))
+        if scoped:
+            # An environment adds a constraint; it never replaces what is already asked for.
+            known = {name_of(spec) for spec in before["roots"]}
+            return list(dict.fromkeys([*before["roots"], *(spec for spec in translated
+                                                           if not (spec == name_of(spec) and spec in known))]))
         if action in {"install", "check"}:
-            prior = {name_of(spec): spec for spec in before["roots"]}
+            prior = {name_of(spec): spec for spec in before["roots"] if spec not in owned}
             translated = [prior.get(spec, spec) for spec in translated]
-        roots = [s for s in before["roots"] if name_of(s) not in names] + translated
+        roots = [s for s in before["roots"] if s not in translated and (name_of(s) not in names or s in owned)] + translated
     if action == "check" and not translated:
         roots = before["roots"]
     return roots
@@ -1285,7 +1465,14 @@ def transact(
     confirm=None,
     from_history=None,
     expected_packages=None,
+    select=False,
+    scoped=False,
 ):
+    """Plan or commit one change of the package graph.
+
+    `scoped` marks a request of a named environment. `release` drops roots that
+    no environment needs any more and removes no files.
+    """
     from .package_operations import locked, operation
     from .toolchains import binding, validate_plan as validate_toolchain_plan
     from .unified_profiles import record as profile_record
@@ -1311,7 +1498,7 @@ def transact(
     if action != "remove" and any(name_of(s) in PYTHON_PACKAGES for s in translated):
         raise ForgeError("Select Python and virtual environments with pyenv before running Forge.")
     before = current(home)
-    roots = _requested_roots(before, action, translated)
+    roots = _requested_roots(before, action, translated, scoped)
     if not configured(home):
         bootstrap(home, progress=progress)
     with (
@@ -1340,7 +1527,6 @@ def transact(
         history_dir=None
         removed=[]
         before = current(home)
-        roots = _requested_roots(before, action, translated)
         toolchain = binding(home)
         allowed = (requested_permissions if requested_permissions is not None
                    else _deprecated_permissions((toolchain or {}).get("deprecated_versions", {})))
@@ -1350,13 +1536,18 @@ def transact(
             raise ForgeError(f"Requested CPU target {target} conflicts with profile target {bound_target}.")
         target = target or bound_target
         result["target"]=target
-        roots = _requested_roots(before, action, translated)
+        roots = _requested_roots(before, action, translated, scoped)
         if selected_history:
             roots=yaml.safe_load((selected_history/'spack.yaml').read_text())['spack']['specs']
         if action=='remove':
             names=lifecycle.reverse_dependents(before['packages'],{name_of(spec) for spec in translated})
             roots=[spec for spec in before['roots'] if name_of(spec) not in names]
         result["roots"] = roots
+        owned = ([spec for spec in saved_history.get("environment_roots", []) if spec in roots] if selected_history
+                 else _environment_roots(before, action, translated, roots, scoped))
+        if owned:
+            result["environment_roots"] = owned
+        removing = action in {"remove", "release"}
         previous = before.get("environment") if action not in {"upgrade", "full-upgrade"} else None
         additive = (action in {"install", "check"} and not selected_history
                     and bool(before["roots"]) and set(before["roots"]).issubset(roots))
@@ -1400,15 +1591,15 @@ def transact(
             progress("Use pinned tool-suite versions: " + ", ".join(f"{name}@{version}" for name, version in allowed.items()))
         # In a flat store, validate binary and source work separately. Historical
         # build dependencies of installed/binary packages need no local prefix.
-        cache_first = (bool(roots) and action != "remove" and cache == "auto"
+        cache_first = (bool(roots) and not removing and cache == "auto"
                        and _name_only_layout(envdir) is not None)
-        plan_cache = "only" if cache_first or action == "remove" else cache
+        plan_cache = "only" if cache_first or removing else cache
         overwrite = [name_of(s) for s in translated] if action == "reinstall" else []
         committed = False
         runtime_retried = False
 
         # A fresh solver may itself have to build clingo-bootstrap from source.
-        patch_jobs = jobs if cache != "only" and action not in {"check", "remove"} else None
+        patch_jobs = jobs if cache != "only" and action != "check" and not removing else None
 
         def resolve_plan(policy, flags, *, suffix="", omit_cached_build_deps=False, historical_tool_hashes=None):
             nonlocal cache_first, plan_cache
@@ -1443,7 +1634,7 @@ def transact(
                                    "build-tool-candidates", json.dumps(options)], op, label,
                              envdir=envdir, timeout=timeout), "build-tool candidates")
         tool_reuse = Planner(home, envdir, op, tool_candidates, resolve_plan, progress=progress,
-                             replay=bool(selected_history), enabled=bool(toolchain) and action != "remove",
+                             replay=bool(selected_history), enabled=bool(toolchain) and not removing,
                              allow_new=cache != "only", committed_lock=committed_lock,
                              historical=historical_tools, excluded_hashes=historical_hashes)
 
@@ -1511,11 +1702,9 @@ def transact(
             if roots:
                 if action in {"upgrade", "full-upgrade"}:
                     flags += ["--fresh", "--force"]
-                previous_roots = {name_of(r): r for r in before["roots"]}
-                changed = any(
-                    name_of(r) in previous_roots and previous_roots[name_of(r)] != r
-                    for r in roots
-                )
+                # A second constraint for a package keeps its earlier ones; only a replaced one needs --force.
+                kept_names = {name_of(r) for r in roots}
+                changed = any(r not in roots and name_of(r) in kept_names for r in before["roots"])
                 if changed and "--force" not in flags:
                     flags.append("--force")
                 plan = resolve_plan(plan_cache, flags)
@@ -1537,13 +1726,21 @@ def transact(
                 raw = run(home, ["python", str(Path(__file__).with_name("spack_bridge.py")),
                                  "inventory", str(checkpoint)], op, "inventory", envdir=envdir)
                 inventory = _json(raw, "native inventory")["packages"]
+            # The preview and the transaction share this plan and its app check.
+            kept = []
+            if action == "remove":
+                selected = {row["hash"] for row in before["packages"]}
+                removed = [row for row in inventory if row["name"] in names and not row["external"]]
+                # Removing the selected version never takes an older one from an app.
+                older, kept = lifecycle.split_unused(home, [row for row in removed if row["hash"] not in selected])
+                removed = [row for row in removed if row["hash"] in selected or row in older]
+            replacements = lifecycle.planned(home, inventory, plan, overwrite)
+            change_plan = _package_changes(plan, replacements, removed)
+            lifecycle.protect_apps(home, change_plan)
+            result["changes"] = change_plan
+            if kept:
+                result["kept"] = kept
             if preview:
-                preview_removed=[row for row in inventory if action=='remove' and row['name'] in names and not row['external']]
-                lifecycle.protect_apps(home,preview_removed)
-                replacements = [old for old in inventory for row in plan["packages"]
-                                if not row["external"] and old["prefix"] == row["prefix"]
-                                and (old["hash"] != row["hash"] or row["name"] in overwrite)]
-                result["changes"] = _package_changes(plan, replacements, preview_removed)
                 result.update(
                     backend="spack",
                     dry_run=dry_run,
@@ -1569,12 +1766,6 @@ def transact(
                 return run(home,['python',str(Path(__file__).with_name('spack_bridge.py')),'database',json.dumps(options)],op,
                            'database-'+options['action'],envdir=envdir,timeout=timeout)
             transaction=lifecycle.Transaction(home,op,inventory,database,op/'database-before.json')
-            replacements=transaction.changes(plan,overwrite)
-            if action=='remove':
-                removed=[row for row in inventory if row['name'] in names and not row['external']]
-                lifecycle.protect_apps(home,removed)
-            change_plan = _package_changes(plan, replacements, removed)
-            result['changes']=change_plan
             if replacements or removed:
                 if confirm is None:raise ForgeError('Package removal or in-place rebuilding requires confirmation.',hint='Repeat with --yes after reviewing the package plan.')
                 confirm(change_plan)
@@ -1587,10 +1778,10 @@ def transact(
             if progress:
                 progress(
                     "[3/4] Install packages"
-                    if action != "remove"
+                    if not removing
                     else "[3/4] Remove packages and dependents"
                 )
-            if roots and action != "remove":
+            if roots and not removing:
                 show_plan = getattr(progress, "installation_plan", None)
                 if show_plan is not None:
                     show_plan(plan["packages"], overwrite)
@@ -1622,12 +1813,7 @@ def transact(
                     source_plan = validate_plan(
                         source_plan, "source-plan", "auto", flags, omit_cached_build_deps=not overwrite,
                     )
-                    extra=transaction.changes(source_plan,overwrite)
-                    extra=[row for row in extra if row['prefix'] in transaction.before_prefixes and row['prefix'] not in transaction.moved]
-                    if extra:
-                        if confirm is None:raise ForgeError('Source fallback requires in-place rebuilding; confirm the new plan.')
-                        confirm({'install':[],'rebuild':extra,'remove':[]})
-                    transaction.prepare(source_plan,overwrite)
+                    transaction.replan(source_plan, overwrite, confirm)
                     if show_plan is not None:
                         show_plan(source_plan["packages"], overwrite)
                     if overwrite:
@@ -1664,11 +1850,7 @@ def transact(
                             retry_flags = [flag for flag in flags if flag != "--fresh"]
                             source_plan = resolve_plan("never", retry_flags, suffix="-cache-retry")
                             source_plan = validate_plan(source_plan, "source-retry-plan", "never", retry_flags)
-                            extra=[row for row in transaction.changes(source_plan,overwrite) if row['prefix'] in transaction.before_prefixes and row['prefix'] not in transaction.moved]
-                            if extra:
-                                if confirm is None:raise ForgeError('Source retry requires confirmed in-place rebuilding.')
-                                confirm({'install':[],'rebuild':extra,'remove':[]})
-                            transaction.prepare(source_plan,overwrite)
+                            transaction.replan(source_plan, overwrite, confirm)
                             if show_plan is not None:
                                 show_plan(source_plan["packages"], overwrite)
                             run(home, _install_args(jobs, "never"), op, "install-source-retry",
@@ -1679,7 +1861,15 @@ def transact(
                                     progress(f"Build {len(source_hashes)} packages from source")
                                 run(home, _install_args(jobs, "auto", source_hashes), op,
                                     "install", envdir=envdir, timeout=timeout, progress=progress)
-            final = _snapshot(home, envdir, op, "installed")
+            requested = _requested_hashes(envdir / "spack.lock", translated) if select else None
+            chosen = sorted(set(requested.values())) if select else None
+            if owned:
+                direct = [spec for spec in roots if spec not in owned]
+                chosen = {"request": chosen or [], "default": sorted(set(
+                    _requested_hashes(envdir / "spack.lock", direct).values())) if direct else []}
+            final = _snapshot(home, envdir, op, "installed", selected=chosen)
+            if owned and select:
+                final["selected_modifications"] = final["selections"]["request"]
             _validate_deprecated_versions(final["packages"], allowed)
             _validate_target(final["packages"], target)
             missing = [
@@ -1691,9 +1881,11 @@ def transact(
                 raise ForgeError(
                     "Spack packages are not ready: " + ", ".join(missing), code=1
                 )
+            transaction.verify(final.get("inventory", final["packages"]))
+            selection = _selection(home, final, requested) if select else None
             if progress:
                 progress("[4/4] Save environment")
-            records = _publish(home, op, envdir, roots, final)
+            records = _publish(home, op, envdir, roots, final, owned)
             from .unified_profiles import refresh_activation,sync_definition
             refresh_activation(home)
             sync_definition(home)
@@ -1711,6 +1903,8 @@ def transact(
                 store_retained=False,
                 removed=removed,
             )
+            if select:
+                result["selection"] = selection
             return result
         finally:
             if not committed and transaction is not None:
@@ -1739,7 +1933,7 @@ def details(home, spec):
             "backend": "spack",
             "status": "metadata-not-initialized",
             "requested_spec": translated,
-            "hint": "jforge apt import spack",
+            "hint": _recreate(home),
         }
     with locked(home), operation(home, "spack-show", {"spec": spec}) as (op, result):
         _extension_repository(home)
@@ -2015,20 +2209,27 @@ def compilers(home, *, find=False, progress=None):
 
 @profile_write_lock
 def autoremove(home, *, dry_run=False, progress=None, confirm=None):
-    from . import package_lifecycle as lifecycle
+    from . import env_references, package_lifecycle as lifecycle
     from .package_operations import locked,operation
+    def roots_of(specs):return _requested_hashes(root(home)/'spack.lock',specs)
+    released=env_references.released_roots(home,current(home),roots_of)
+    if released and not dry_run:
+        # A separate commit: the package lock is not re-entrant, and no file goes away here.
+        transact(home,'release',released,progress=progress)
     def inspect():
         state=current(home)
         keep={row['hash'] for row in state['packages']}
-        inventory=[read_json(file) for file in (home.root/'pkg').glob('*/metadata.json') if read_json(file).get('kind')=='package']
-        unused=[row for row in inventory if row['hash'] not in keep and not row.get('external')]
-        lifecycle.protect_apps(home,unused)
-        return state,inventory,unused,{'install':[],'rebuild':[],'remove':unused}
+        if released and dry_run:keep=env_references.remaining(state,released,roots_of)
+        inventory=[record for file in (home.root/'pkg').glob('*/metadata.json') if (record:=read_json(file)).get('kind')=='package']
+        unused,kept=lifecycle.split_unused(home,[row for row in inventory if row['hash'] not in keep and not row.get('external')])
+        changes={'install':[],'rebuild':[],'remove':unused}
+        lifecycle.protect_apps(home,changes)
+        return state,inventory,unused,kept,changes
     if dry_run:
-        state,inventory,unused,changes=inspect()
-        return {'backend':'spack','dry_run':True,'changes':changes,'unused':unused}
+        state,inventory,unused,kept,changes=inspect()
+        return {'backend':'spack','dry_run':True,'changes':changes,'unused':unused,'kept':kept,'released_roots':released}
     with locked(home),operation(home,'autoremove',{}) as (op,result):
-        state,inventory,unused,changes=inspect()
+        state,inventory,unused,kept,changes=inspect()
         if unused:
             if confirm is None:raise ForgeError('Autoremove requires confirmation.',hint='jforge apt autoremove --yes')
             confirm(changes)
@@ -2039,7 +2240,8 @@ def autoremove(home, *, dry_run=False, progress=None, confirm=None):
         committed=False
         try:
             tx.move(unused)
-            result.update(backend='spack',state_committed=True,removed=unused,changes=changes,activation=state.get('activation'))
+            result.update(backend='spack',state_committed=True,removed=unused,kept=kept,changes=changes,activation=state.get('activation'),
+                          released_roots=released,environment_roots=state.get('environment_roots',[]))
             folder=lifecycle.history(home,'autoremove',root(home),{**result,'status':'passed'})
             result.update(history=folder.name.split('-')[0],history_path=str(folder))
             committed=True

@@ -14,6 +14,7 @@ from jarvis_forge import bench, bench_exec
 from jarvis_forge.apt_profiles import active_home
 from jarvis_forge.cli import app
 from jarvis_forge.storage import ForgeError, ForgeHome, digest, read_json, write_json
+from profile_fixtures import project_profile, published_receipt
 
 
 def _executable(path, code):
@@ -25,7 +26,7 @@ def _executable(path, code):
 def test_cbs_fixed_and_madgraph_benches(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
     home = ForgeHome(tmp_path / "forge")
-    home.initialize()
+    project_profile(home)
     monkeypatch.setenv("JFORGE_HOME", str(home.root))
     work = tmp_path / "validation"
     work.mkdir()
@@ -69,9 +70,8 @@ Path("CBS_result.json").write_text(json.dumps(result))
 """)
     profile = active_home(home)
     artifact = "cbs-test-installation"
-    write_json(home.root / "builds/artifacts" / artifact / "manifest.json", {
-        "artifact_id": artifact, "build_id": "cbs", "status": "ready", "output": "installation",
-        "version": "2.7.0", "prefix": str(binary.parent), "apt": {"profile": {"path": str(profile.root)}},
+    published_receipt(home, profile, {
+        "artifact_id": artifact, "build_id": "cbs", "version": "2.7.0", "prefix": str(binary.parent),
         "files": {"CBS": {"sha256": digest(binary)}},
     })
     archives = {}
@@ -170,7 +170,9 @@ else:
     from jarvis_forge import apt_profiles
     monkeypatch.setattr(apt_profiles, "backend_name", lambda home: "spack")
     monkeypatch.setattr(apt_profiles, "active_home", lambda home: profile)
-    write_json(profile.root / "packages.json", {"spack": {"packages": [row]}})
+    state = read_json(profile.root / "packages.json")
+    state["spack"]["packages"] = [row]
+    write_json(profile.root / "packages.json", state)
     assert "reported" in command("run")
     run = bench.card_status(home, physics)
     assert run["accepted"]

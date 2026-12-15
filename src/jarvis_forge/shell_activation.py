@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import re
 import shlex
 
-from .storage import read_json
+from .storage import ForgeError, read_json
 
 
 PATH_VARIABLES = {"PATH", "CMAKE_PREFIX_PATH", "PKG_CONFIG_PATH", "LD_LIBRARY_PATH", "LIBRARY_PATH", "CPATH",
@@ -82,4 +83,69 @@ def activation(home, env_files, *, extra_variables=(), extra_paths=()):
         lines += ['  fi', f'  unset _JFORGE_APT_HAD_{name} _JFORGE_APT_OLD_{name} _JFORGE_APT_NEW_{name}']
     lines += ['  unset _JFORGE_APT_FILTERED', '  unset -f _jforge_apt_restore _jforge_apt_filter', '}',
               'unset _JFORGE_APT_FILTERED', 'return 0']
+    return "\n".join(lines) + "\n"
+
+
+# $1 value, $2 separator, $3 drop|system|unique, $4 entry to drop. Prints the new value.
+_EDIT = r"""_jforge_path_edit() (
+    rest=$1$2 out='' late=''
+    while [ -n "$rest" ]; do
+        item=${rest%%"$2"*} rest=${rest#*"$2"}
+        case "$3" in
+            drop) [ "$item" = "$4" ] && continue ;;
+            system) case "$item" in
+                /|/usr|/usr/local|/bin|/bin64|/include|/lib|/lib64|/sbin|/usr/bin|/usr/bin64|/usr/include|/usr/lib|/usr/lib64|/usr/sbin|/usr/local/bin|/usr/local/bin64|/usr/local/include|/usr/local/lib|/usr/local/lib64|/usr/local/sbin)
+                    late=${late:+$late$2}$item; continue ;;
+            esac ;;
+            unique) case "$2$out$2" in *"$2$item$2"*) continue ;; esac ;;
+        esac
+        out=${out:+$out$2}$item
+    done
+    printf '%s' "$out${late:+${out:+$2}$late}"
+)
+"""
+
+
+def modification_script(modifications):
+    """Write Spack's environment changes as plain Bash/Zsh.
+
+    An app keeps this script for its lifetime. Loading it starts no process of
+    the package engine, so later package commits or a moved Forge controller
+    cannot change what the app sees.
+    """
+    lines = []
+    edit = False
+    for row in modifications:
+        kind, name = row["type"], row["name"]
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise ForgeError(f"Invalid variable in the package environment: {name!r}")
+        separator = row.get("separator") or (" " if kind.endswith("FlagsEnv") else os.pathsep)
+        mark, value, old = shlex.quote(separator), row.get("value"), f'"${{{name}}}"'
+        values = value if isinstance(value, list) else [value]
+        if "Path" in kind:
+            values = [os.path.normpath(item) if isinstance(item, str) and item.startswith("/") else item for item in values]
+        value = shlex.quote(separator.join(str(item) for item in values)) if value is not None else None
+        before, after = f"${{{name}:+{old}{mark}}}", f"${{{name}:+{mark}{old}}}"
+        if kind in {"SetEnv", "SetPath"}:
+            lines.append(f"export {name}={value}")
+        elif kind == "UnsetEnv":
+            lines.append(f"unset {name}")
+        elif kind == "PrependPath":
+            lines.append(f"export {name}={value}{after}")
+        elif kind in {"AppendPath", "AppendFlagsEnv"}:
+            lines.append(f"export {name}={before}{value}")
+        elif kind == "RemoveFirstPath":
+            lines.append(f'case {old} in *{mark}*) export {name}="${{{name}#*{mark}}}" ;; *) export {name}= ;; esac')
+        elif kind == "RemoveLastPath":
+            lines.append(f'case {old} in *{mark}*) export {name}="${{{name}%{mark}*}}" ;; *) export {name}= ;; esac')
+        elif mode := {"RemovePath": "drop", "RemoveFlagsEnv": "drop",
+                      "DeprioritizeSystemPaths": "system", "PruneDuplicatePaths": "unique"}.get(kind):
+            edit = True
+            # Quoted before it goes into the f-string: Python 3.10 and 3.11 reject quotes inside its fields.
+            argument = value if value is not None else shlex.quote("")
+            lines.append(f'if [ -n "${{{name}-}}" ]; then {name}=$(_jforge_path_edit {old} {mark} {mode} {argument}); export {name}; fi')
+        else:
+            raise ForgeError(f"Unsupported package environment change {kind} for {name}.")
+    if edit:
+        lines = [_EDIT.rstrip("\n"), *lines, "unset -f _jforge_path_edit"]
     return "\n".join(lines) + "\n"

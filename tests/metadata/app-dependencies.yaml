@@ -1,0 +1,469 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: app-dependencies
+definitions:
+- id: forge.app-dependencies.consumer-install-leaves-its-producer-valid
+  title: Producer after its consumer
+  purpose: Each output records only its own packages and both receipts stay valid
+    after later package commits.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_dependencies.py::test_consumer_install_leaves_its_producer_valid
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile with a deterministic
+        package graph and small CMake projects built with the host compiler.
+    action: Install a producer that requests one library and a consumer that requests
+      another, then commit an unrelated package.
+  criteria:
+  - id: behavior
+    expected: Each output records only its own packages and both receipts stay valid
+      after later package commits.
+    verification: automated
+  failure_meaning: A published app can be reported ready after a real dependency changed,
+    or rejected after an unrelated change.
+  limitations:
+  - The package graph is simulated. Real Spack graphs need the separate integration
+    run.
+  review:
+    status: draft
+- id: forge.app-dependencies.record-states-owner-conditions-and-inputs-without-volatile-facts
+  title: Record contents
+  purpose: The record names its owner, Python, compilers and inputs, and contains
+    no run, lock or shell facts.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_dependencies.py::test_record_states_owner_conditions_and_inputs_without_volatile_facts
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile with a deterministic
+        package graph and small CMake projects built with the host compiler.
+    action: Publish one output and read its dependency record.
+  criteria:
+  - id: behavior
+    expected: The record names its owner, Python, compilers and inputs, and contains
+      no run, lock or shell facts.
+    verification: automated
+  failure_meaning: A published app can be reported ready after a real dependency changed,
+    or rejected after an unrelated change.
+  limitations:
+  - The package graph is simulated. Real Spack graphs need the separate integration
+    run.
+  review:
+    status: draft
+- id: forge.app-dependencies.app-without-packages-still-depends-on-its-upstream-packages
+  title: App without packages
+  purpose: The app has an empty package set of its own and still becomes stale when
+    a package of its upstream changes.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_dependencies.py::test_app_without_packages_still_depends_on_its_upstream_packages
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile with a deterministic
+        package graph and small CMake projects built with the host compiler.
+    action: Rebuild a library that only the upstream app uses.
+  criteria:
+  - id: behavior
+    expected: The app has an empty package set of its own and still becomes stale
+      when a package of its upstream changes.
+    verification: automated
+  failure_meaning: A published app can be reported ready after a real dependency changed,
+    or rejected after an unrelated change.
+  limitations:
+  - The package graph is simulated. Real Spack graphs need the separate integration
+    run.
+  review:
+    status: draft
+- id: forge.app-dependencies.each-output-keeps-only-the-steps-it-consumed
+  title: Several steps and outputs
+  purpose: Each output keeps the package steps it consumed; check-only steps are separate
+    evidence.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_dependencies.py::test_each_output_keeps_only_the_steps_it_consumed
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile with a deterministic
+        package graph and small CMake projects built with the host compiler.
+    action: Build two outputs from three package steps in one recipe.
+  criteria:
+  - id: behavior
+    expected: Each output keeps the package steps it consumed; check-only steps are
+      separate evidence.
+    verification: automated
+  failure_meaning: A published app can be reported ready after a real dependency changed,
+    or rejected after an unrelated change.
+  limitations:
+  - The package graph is simulated. Real Spack graphs need the separate integration
+    run.
+  review:
+    status: draft
+- id: forge.app-dependencies.closure-separates-tools-and-stops-on-an-incomplete-graph
+  title: Graph closure
+  purpose: Runtime nodes keep all their uses, build-only edges become tools, and missing
+    nodes or edge types stop.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_dependencies.py::test_closure_separates_tools_and_stops_on_an_incomplete_graph
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile with a deterministic
+        package graph and small CMake projects built with the host compiler.
+    action: Follow complete and damaged package graphs.
+  criteria:
+  - id: behavior
+    expected: Runtime nodes keep all their uses, build-only edges become tools, and
+      missing nodes or edge types stop.
+    verification: automated
+  failure_meaning: A published app can be reported ready after a real dependency changed,
+    or rejected after an unrelated change.
+  limitations:
+  - The package graph is simulated. Real Spack graphs need the separate integration
+    run.
+  review:
+    status: draft
+- id: forge.app-dependencies.historical-build-tool-is-not-the-native-root-with-the-same-name
+  title: Same name, two roles
+  purpose: Replacing a tool affects the app that requested it, not the app it helped
+    to build.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_dependencies.py::test_historical_build_tool_is_not_the_native_root_with_the_same_name
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile with a deterministic
+        package graph and small CMake projects built with the host compiler.
+    action: Use one package as a build edge and as a requested root.
+  criteria:
+  - id: behavior
+    expected: Replacing a tool affects the app that requested it, not the app it helped
+      to build.
+    verification: automated
+  failure_meaning: A published app can be reported ready after a real dependency changed,
+    or rejected after an unrelated change.
+  limitations:
+  - The package graph is simulated. Real Spack graphs need the separate integration
+    run.
+  review:
+    status: draft
+- id: forge.app-dependencies.missing-or-foreign-record-makes-the-output-unusable
+  title: Damaged record
+  purpose: A missing, modified, foreign or unpinned dependency record makes the output
+    broken.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_dependencies.py::test_missing_or_foreign_record_makes_the_output_unusable
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile with a deterministic
+        package graph and small CMake projects built with the host compiler.
+    action: Damage the record of an installed app in four ways.
+  criteria:
+  - id: behavior
+    expected: A missing, modified, foreign or unpinned dependency record makes the
+      output broken.
+    verification: automated
+  failure_meaning: A published app can be reported ready after a real dependency changed,
+    or rejected after an unrelated change.
+  limitations:
+  - The package graph is simulated. Real Spack graphs need the separate integration
+    run.
+  review:
+    status: draft
+- id: forge.app-dependencies.changed-dependency-is-reported-with-its-reason
+  title: Changed dependency
+  purpose: A changed library, package or Python is reported as stale or broken with
+    its name.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_dependencies.py::test_changed_dependency_is_reported_with_its_reason
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile with a deterministic
+        package graph and small CMake projects built with the host compiler.
+    action: Change one recorded dependency at its original path.
+  criteria:
+  - id: behavior
+    expected: A changed library, package or Python is reported as stale or broken
+      with its name.
+    verification: automated
+  failure_meaning: A published app can be reported ready after a real dependency changed,
+    or rejected after an unrelated change.
+  limitations:
+  - The package graph is simulated. Real Spack graphs need the separate integration
+    run.
+  review:
+    status: draft
+- id: forge.app-dependencies.rewritten-identical-files-stay-valid
+  title: Same content, new timestamps
+  purpose: Rewriting identical library files does not invalidate the app.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_dependencies.py::test_rewritten_identical_files_stay_valid
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile with a deterministic
+        package graph and small CMake projects built with the host compiler.
+    action: Write the same package files again.
+  criteria:
+  - id: behavior
+    expected: Rewriting identical library files does not invalidate the app.
+    verification: automated
+  failure_meaning: A published app can be reported ready after a real dependency changed,
+    or rejected after an unrelated change.
+  limitations:
+  - The package graph is simulated. Real Spack graphs need the separate integration
+    run.
+  review:
+    status: draft
+- id: forge.app-dependencies.dependency-changed-during-the-build-is-not-published
+  title: Drift during a build
+  purpose: No receipt or profile entry is written when a package changes before publication.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_dependencies.py::test_dependency_changed_during_the_build_is_not_published
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile with a deterministic
+        package graph and small CMake projects built with the host compiler.
+    action: Change a package record from a later build step.
+  criteria:
+  - id: behavior
+    expected: No receipt or profile entry is written when a package changes before
+      publication.
+    verification: automated
+  failure_meaning: A published app can be reported ready after a real dependency changed,
+    or rejected after an unrelated change.
+  limitations:
+  - The package graph is simulated. Real Spack graphs need the separate integration
+    run.
+  review:
+    status: draft
+- id: forge.app-dependencies.upstream-rebuilt-at-the-same-path-is-not-the-recorded-upstream
+  title: Upstream replaced in place
+  purpose: A consumer rejects another build of the same upstream version at the same
+    path.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_dependencies.py::test_upstream_rebuilt_at_the_same_path_is_not_the_recorded_upstream
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile with a deterministic
+        package graph and small CMake projects built with the host compiler.
+    action: Replace and then delete the upstream receipt.
+  criteria:
+  - id: behavior
+    expected: A consumer rejects another build of the same upstream version at the
+      same path.
+    verification: automated
+  failure_meaning: A published app can be reported ready after a real dependency changed,
+    or rejected after an unrelated change.
+  limitations:
+  - The package graph is simulated. Real Spack graphs need the separate integration
+    run.
+  review:
+    status: draft
+- id: forge.app-dependencies.receipt-cycle-is-detected
+  title: Receipt cycle
+  purpose: A cycle of receipts stops with an error.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_dependencies.py::test_receipt_cycle_is_detected
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile with a deterministic
+        package graph and small CMake projects built with the host compiler.
+    action: Make a receipt depend on itself.
+  criteria:
+  - id: behavior
+    expected: A cycle of receipts stops with an error.
+    verification: automated
+  failure_meaning: A published app can be reported ready after a real dependency changed,
+    or rejected after an unrelated change.
+  limitations:
+  - The package graph is simulated. Real Spack graphs need the separate integration
+    run.
+  review:
+    status: draft
+- id: forge.app-dependencies.two-builds-of-one-library-do-not-meet-in-a-consumer
+  title: Two builds of one library
+  purpose: The consumer build stops and names both versions and their users.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_dependencies.py::test_two_builds_of_one_library_do_not_meet_in_a_consumer
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile with a deterministic
+        package graph and small CMake projects built with the host compiler.
+    action: Request a newer library beside an upstream app that uses the older one.
+  criteria:
+  - id: behavior
+    expected: The consumer build stops and names both versions and their users.
+    verification: automated
+  failure_meaning: A published app can be reported ready after a real dependency changed,
+    or rejected after an unrelated change.
+  limitations:
+  - The package graph is simulated. Real Spack graphs need the separate integration
+    run.
+  review:
+    status: draft
+- id: forge.app-dependencies.app-activation-loads-only-its-own-packages-in-a-real-shell
+  title: Activation in Bash and Zsh
+  purpose: The app entry loads only its own packages and does not change after later
+    package commits.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_dependencies.py::test_app_activation_loads_only_its_own_packages_in_a_real_shell
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile with a deterministic
+        package graph and small CMake projects built with the host compiler.
+    action: Source the app activation in a clean shell before and after a package
+      commit.
+  criteria:
+  - id: behavior
+    expected: The app entry loads only its own packages and does not change after
+      later package commits.
+    verification: automated
+  failure_meaning: A published app can be reported ready after a real dependency changed,
+    or rejected after an unrelated change.
+  limitations:
+  - The package graph is simulated. Real Spack graphs need the separate integration
+    run.
+  review:
+    status: draft
+- id: forge.app-dependencies.failed-rebuild-restores-the-dependency-record
+  title: Rollback of the record
+  purpose: A failed rebuild restores the manifest and dependency record byte for byte.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_dependencies.py::test_failed_rebuild_restores_the_dependency_record
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a fake Spack profile with a deterministic
+        package graph and small CMake projects built with the host compiler.
+    action: Fail the package step of a rebuild.
+  criteria:
+  - id: behavior
+    expected: A failed rebuild restores the manifest and dependency record byte for
+      byte.
+    verification: automated
+  failure_meaning: A published app can be reported ready after a real dependency changed,
+    or rejected after an unrelated change.
+  limitations:
+  - The package graph is simulated. Real Spack graphs need the separate integration
+    run.
+  review:
+    status: draft
+- id: forge.app-dependencies.selection-comes-from-the-graph-resolved-after-cache-fallback
+  title: Selection after cache fallback
+  purpose: The returned roots come from the graph resolved for the source build.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_transactions.py::test_selection_comes_from_the_graph_resolved_after_cache_fallback
+  scenario:
+    inputs:
+      environment: An isolated profile and a deterministic package engine.
+    action: Fail both binary phases and resolve another version.
+  criteria:
+  - id: behavior
+    expected: The returned roots come from the graph resolved for the source build.
+    verification: automated
+  failure_meaning: A build can record the first plan instead of the packages that
+    were finally installed.
+  limitations:
+  - The solver is simulated.
+  review:
+    status: draft
+- id: forge.app-dependencies.selection-covers-reused-roots-and-only-the-requested-closure
+  title: Selection of reused roots
+  purpose: A reused root is mapped without installing it again, and other profile
+    roots are left out.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_transactions.py::test_selection_covers_reused_roots_and_only_the_requested_closure
+  scenario:
+    inputs:
+      environment: An isolated profile and a deterministic package engine.
+    action: Request an installed package a second time.
+  criteria:
+  - id: behavior
+    expected: A reused root is mapped without installing it again, and other profile
+      roots are left out.
+    verification: automated
+  failure_meaning: A build can record the first plan instead of the packages that
+    were finally installed.
+  limitations:
+  - The solver is simulated.
+  review:
+    status: draft
+- id: forge.app-dependencies.request-maps-to-the-provider-in-the-final-lock
+  title: Virtual package request
+  purpose: A virtual request maps to its provider; absence or ambiguity stops.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_transactions.py::test_request_maps_to_the_provider_in_the_final_lock
+  scenario:
+    inputs:
+      environment: An isolated profile and a deterministic package engine.
+    action: Read locks with virtual, namespaced and duplicate roots.
+  criteria:
+  - id: behavior
+    expected: A virtual request maps to its provider; absence or ambiguity stops.
+    verification: automated
+  failure_meaning: A build can record the first plan instead of the packages that
+    were finally installed.
+  limitations:
+  - The solver is simulated.
+  review:
+    status: draft
+- id: forge.app-dependencies.selection-stops-when-the-graph-and-the-inventory-disagree
+  title: Graph and inventory disagree
+  purpose: The transaction stops before it changes the profile.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_transactions.py::test_selection_stops_when_the_graph_and_the_inventory_disagree
+  scenario:
+    inputs:
+      environment: An isolated profile and a deterministic package engine.
+    action: Remove or move one graph node in the installed inventory.
+  criteria:
+  - id: behavior
+    expected: The transaction stops before it changes the profile.
+    verification: automated
+  failure_meaning: A build can record the first plan instead of the packages that
+    were finally installed.
+  limitations:
+  - The solver is simulated.
+  review:
+    status: draft
+- id: forge.app-dependencies.a-changed-loader-link-of-a-runtime-package-stops-reuse
+  title: A changed loader link of a runtime package stops reuse
+  purpose: build list and build show report broken with the dependency path jfdemo-pkg@1.0,
+    profile show --path exits 2 and the preview does not reuse; after the link is
+    restored the app is ready and reused.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_dependencies.py::test_a_changed_loader_link_of_a_runtime_package_stops_reuse
+  scenario:
+    inputs:
+      environment: A disposable Forge home, a native store with a real shared library
+        and its loader links, and a CMake C program linked against it.
+    action: Remove a library link, leave it dangling, point it elsewhere, change a
+      middle hop or make a loop, then restore it.
+  criteria:
+  - id: behavior
+    expected: build list and build show report broken with the dependency path jfdemo-pkg@1.0,
+      profile show --path exits 2 and the preview does not reuse; after the link is
+      restored the app is ready and reused.
+    verification: automated
+  failure_meaning: A published app can be reported ready or reused after a loader
+    link of its runtime package changed.
+  limitations:
+  - Checked on macOS dylibs. Linux SONAME links take the same code path but were not
+    run here.
+  review:
+    status: draft

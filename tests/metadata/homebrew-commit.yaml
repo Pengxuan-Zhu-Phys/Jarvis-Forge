@@ -1,0 +1,326 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: homebrew-commit
+definitions:
+- id: forge.homebrew-commit.repair-registers-the-selection-that-another-home-must-respect
+  title: Repair registers the selection
+  purpose: After repair, the references of A list the new keg. B cannot rebuild it,
+    and B's remove and autoremove keep it. A second repair changes nothing.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_repair_registers_the_selection_that_another_home_must_respect
+  scenario:
+    inputs:
+      environment: Two disposable Forge homes that share one simulated Homebrew prefix
+        and Cellar, with a fake brew that records native writes.
+    action: B upgrades a shared formula; A repairs its profile; B rebuilds, removes
+      and collects.
+  criteria:
+  - id: behavior
+    expected: After repair, the references of A list the new keg. B cannot rebuild
+      it, and B's remove and autoremove keep it. A second repair changes nothing.
+    verification: automated
+  failure_meaning: A profile commit leaves the shared reference table, the opt links
+    or the kegs out of step with the profile records, so another profile can rebuild
+    or collect a keg in use, or a failed commit loses a working keg.
+  limitations:
+  - The Cellar, the receipts and brew are simulated. Real Homebrew installs on macOS
+    are covered by host acceptance.
+  - Volume boundaries are simulated with failed renames; a real second volume is not
+    used.
+  review:
+    status: draft
+- id: forge.homebrew-commit.stale-shared-reference-alone-is-repaired
+  title: Stale reference table
+  purpose: The preview reports a change and writes nothing. The repair writes the
+    references; a second repair changes nothing.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_stale_shared_reference_alone_is_repaired
+  scenario:
+    inputs:
+      environment: Two disposable Forge homes that share one simulated Homebrew prefix
+        and Cellar, with a fake brew that records native writes.
+    action: Clear the references of a profile whose selection is unchanged.
+  criteria:
+  - id: behavior
+    expected: The preview reports a change and writes nothing. The repair writes the
+      references; a second repair changes nothing.
+    verification: automated
+  failure_meaning: A profile commit leaves the shared reference table, the opt links
+    or the kegs out of step with the profile records, so another profile can rebuild
+    or collect a keg in use, or a failed commit loses a working keg.
+  limitations:
+  - The Cellar, the receipts and brew are simulated. Real Homebrew installs on macOS
+    are covered by host acceptance.
+  - Volume boundaries are simulated with failed renames; a real second volume is not
+    used.
+  review:
+    status: draft
+- id: forge.homebrew-commit.native-repair-is-undone-when-the-profile-commit-fails
+  title: Failed commit after native repair
+  purpose: The original keg content, the opt link, the profile record, the entry and
+    the references are restored, and no backup is left. User kegs are not claimed.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_native_repair_is_undone_when_the_profile_commit_fails
+  scenario:
+    inputs:
+      environment: Two disposable Forge homes that share one simulated Homebrew prefix
+        and Cellar, with a fake brew that records native writes.
+    action: Let writing the references, the entry or the definition fail after a native
+      repair.
+  criteria:
+  - id: behavior
+    expected: The original keg content, the opt link, the profile record, the entry
+      and the references are restored, and no backup is left. User kegs are not claimed.
+    verification: automated
+  failure_meaning: A profile commit leaves the shared reference table, the opt links
+    or the kegs out of step with the profile records, so another profile can rebuild
+    or collect a keg in use, or a failed commit loses a working keg.
+  limitations:
+  - The Cellar, the receipts and brew are simulated. Real Homebrew installs on macOS
+    are covered by host acceptance.
+  - Volume boundaries are simulated with failed renames; a real second volume is not
+    used.
+  review:
+    status: draft
+- id: forge.homebrew-commit.failed-upgrade-commit-restores-links-and-keeps-the-new-keg
+  title: Failed commit after upgrade
+  purpose: The opt link selects the old keg, the profile loads, and the new keg stays
+    recorded as Forge-owned.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_failed_upgrade_commit_restores_links_and_keeps_the_new_keg
+  scenario:
+    inputs:
+      environment: Two disposable Forge homes that share one simulated Homebrew prefix
+        and Cellar, with a fake brew that records native writes.
+    action: Let the profile commit fail after a native upgrade.
+  criteria:
+  - id: behavior
+    expected: The opt link selects the old keg, the profile loads, and the new keg
+      stays recorded as Forge-owned.
+    verification: automated
+  failure_meaning: A profile commit leaves the shared reference table, the opt links
+    or the kegs out of step with the profile records, so another profile can rebuild
+    or collect a keg in use, or a failed commit loses a working keg.
+  limitations:
+  - The Cellar, the receipts and brew are simulated. Real Homebrew installs on macOS
+    are covered by host acceptance.
+  - Volume boundaries are simulated with failed renames; a real second volume is not
+    used.
+  review:
+    status: draft
+- id: forge.homebrew-commit.restore-keeps-a-copy-when-the-backup-is-on-another-volume
+  title: Restore across volumes
+  purpose: The keg content is restored by copy when the backup cannot be renamed into
+    place.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_restore_keeps_a_copy_when_the_backup_is_on_another_volume
+  scenario:
+    inputs:
+      environment: Two disposable Forge homes that share one simulated Homebrew prefix
+        and Cellar, with a fake brew that records native writes.
+    action: Let the rebuild fail and every rename of the backup fail with a cross-device
+      error.
+  criteria:
+  - id: behavior
+    expected: The keg content is restored by copy when the backup cannot be renamed
+      into place.
+    verification: automated
+  failure_meaning: A profile commit leaves the shared reference table, the opt links
+    or the kegs out of step with the profile records, so another profile can rebuild
+    or collect a keg in use, or a failed commit loses a working keg.
+  limitations:
+  - The Cellar, the receipts and brew are simulated. Real Homebrew installs on macOS
+    are covered by host acceptance.
+  - Volume boundaries are simulated with failed renames; a real second volume is not
+    used.
+  review:
+    status: draft
+- id: forge.homebrew-commit.backup-failure-stops-before-native-changes
+  title: Backup failure
+  purpose: The command stops before any native write and names the backup failure.
+    The keg is unchanged.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_backup_failure_stops_before_native_changes
+  scenario:
+    inputs:
+      environment: Two disposable Forge homes that share one simulated Homebrew prefix
+        and Cellar, with a fake brew that records native writes.
+    action: Let copying the keg fail before a rebuild.
+  criteria:
+  - id: behavior
+    expected: The command stops before any native write and names the backup failure.
+      The keg is unchanged.
+    verification: automated
+  failure_meaning: A profile commit leaves the shared reference table, the opt links
+    or the kegs out of step with the profile records, so another profile can rebuild
+    or collect a keg in use, or a failed commit loses a working keg.
+  limitations:
+  - The Cellar, the receipts and brew are simulated. Real Homebrew installs on macOS
+    are covered by host acceptance.
+  - Volume boundaries are simulated with failed renames; a real second volume is not
+    used.
+  review:
+    status: draft
+- id: forge.homebrew-commit.cleanup-failure-after-commit-keeps-the-new-state
+  title: Cleanup after commit
+  purpose: The rebuild is committed; the backup that could not be removed is reported
+    in cleanup_error.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_cleanup_failure_after_commit_keeps_the_new_state
+  scenario:
+    inputs:
+      environment: Two disposable Forge homes that share one simulated Homebrew prefix
+        and Cellar, with a fake brew that records native writes.
+    action: Let removing the backup fail after the commit.
+  criteria:
+  - id: behavior
+    expected: The rebuild is committed; the backup that could not be removed is reported
+      in cleanup_error.
+    verification: automated
+  failure_meaning: A profile commit leaves the shared reference table, the opt links
+    or the kegs out of step with the profile records, so another profile can rebuild
+    or collect a keg in use, or a failed commit loses a working keg.
+  limitations:
+  - The Cellar, the receipts and brew are simulated. Real Homebrew installs on macOS
+    are covered by host acceptance.
+  - Volume boundaries are simulated with failed renames; a real second volume is not
+    used.
+  review:
+    status: draft
+- id: forge.homebrew-commit.profile-removal-releases-only-its-own-references
+  title: Profile removal
+  purpose: Only the removed profile's references are dropped. The shared keg stays.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_profile_removal_releases_only_its_own_references
+  scenario:
+    inputs:
+      environment: Two disposable Forge homes that share one simulated Homebrew prefix
+        and Cellar, with a fake brew that records native writes.
+    action: Remove one of two profiles that share a keg.
+  criteria:
+  - id: behavior
+    expected: Only the removed profile's references are dropped. The shared keg stays.
+    verification: automated
+  failure_meaning: A profile commit leaves the shared reference table, the opt links
+    or the kegs out of step with the profile records, so another profile can rebuild
+    or collect a keg in use, or a failed commit loses a working keg.
+  limitations:
+  - The Cellar, the receipts and brew are simulated. Real Homebrew installs on macOS
+    are covered by host acceptance.
+  - Volume boundaries are simulated with failed renames; a real second volume is not
+    used.
+  review:
+    status: draft
+- id: forge.homebrew-commit.failed-repair-restores-the-shared-references
+  title: Failed repair
+  purpose: The references, the profile record and the entries stay as before.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_failed_repair_restores_the_shared_references
+  scenario:
+    inputs:
+      environment: Two disposable Forge homes that share one simulated Homebrew prefix
+        and Cellar, with a fake brew that records native writes.
+    action: Let writing the profile entry fail during a repair that also updates the
+      references.
+  criteria:
+  - id: behavior
+    expected: The references, the profile record and the entries stay as before.
+    verification: automated
+  failure_meaning: A profile commit leaves the shared reference table, the opt links
+    or the kegs out of step with the profile records, so another profile can rebuild
+    or collect a keg in use, or a failed commit loses a working keg.
+  limitations:
+  - The Cellar, the receipts and brew are simulated. Real Homebrew installs on macOS
+    are covered by host acceptance.
+  - Volume boundaries are simulated with failed renames; a real second volume is not
+    used.
+  review:
+    status: draft
+- id: forge.homebrew-commit.registry-failure-after-the-native-uninstall-is-reported-as-committed
+  title: A registry failure after the native uninstall is reported as committed
+  purpose: apt remove returns state_committed with cleanup_pending records naming
+    the deleted keg; the result, operation log, entry and package record agree; a
+    later user install at the same path is neither uninstalled nor claimed by autoremove.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_registry_failure_after_the_native_uninstall_is_reported_as_committed
+  scenario:
+    inputs:
+      environment: One disposable Forge home with a simulated Homebrew prefix and
+        Cellar, a fake brew that records native writes, and one injected failure.
+    action: Install gsl, fail the shared ownership write once after brew uninstall,
+      remove gsl, reinstall it natively and run apt autoremove.
+  criteria:
+  - id: behavior
+    expected: apt remove returns state_committed with cleanup_pending records naming
+      the deleted keg; the result, operation log, entry and package record agree;
+      a later user install at the same path is neither uninstalled nor claimed by
+      autoremove.
+    verification: automated
+  failure_meaning: A committed Homebrew removal is reported as failed, or a retry
+    uninstalls a keg that Forge does not own.
+  limitations:
+  - The Cellar, the receipts and brew are simulated. Real Homebrew installs on macOS
+    are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.homebrew-commit.permission-error-before-the-native-uninstall-leaves-a-reclaimable-keg
+  title: A permission error before the native uninstall leaves a reclaimable keg
+  purpose: apt remove returns state_committed with cleanup_pending kegs; one autoremove
+    deletes the keg and its record, and a second autoremove does nothing.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_permission_error_before_the_native_uninstall_leaves_a_reclaimable_keg
+  scenario:
+    inputs:
+      environment: One disposable Forge home with a simulated Homebrew prefix and
+        Cellar, a fake brew that records native writes, and one injected failure.
+    action: Install gsl, make brew uninstall fail once with a permission error, then
+      remove gsl and run apt autoremove twice.
+  criteria:
+  - id: behavior
+    expected: apt remove returns state_committed with cleanup_pending kegs; one autoremove
+      deletes the keg and its record, and a second autoremove does nothing.
+    verification: automated
+  failure_meaning: A committed Homebrew removal is reported as failed, or a retry
+    uninstalls a keg that Forge does not own.
+  limitations:
+  - The Cellar, the receipts and brew are simulated. Real Homebrew installs on macOS
+    are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.homebrew-commit.a-removal-that-fails-before-its-commit-changes-nothing
+  title: A removal that fails before its commit changes nothing
+  purpose: The command exits 1 and packages.json, the shared references, the ownership
+    records and the keg are unchanged; brew uninstall never runs.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_a_removal_that_fails_before_its_commit_changes_nothing
+  scenario:
+    inputs:
+      environment: One disposable Forge home with a simulated Homebrew prefix and
+        Cellar, a fake brew that records native writes, and one injected failure.
+    action: Fail the profile definition write during apt remove gsl.
+  criteria:
+  - id: behavior
+    expected: The command exits 1 and packages.json, the shared references, the ownership
+      records and the keg are unchanged; brew uninstall never runs.
+    verification: automated
+  failure_meaning: A committed Homebrew removal is reported as failed, or a retry
+    uninstalls a keg that Forge does not own.
+  limitations:
+  - The Cellar, the receipts and brew are simulated. Real Homebrew installs on macOS
+    are covered by host acceptance.
+  review:
+    status: draft

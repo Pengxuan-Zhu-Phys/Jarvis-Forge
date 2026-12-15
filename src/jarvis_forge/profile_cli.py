@@ -140,6 +140,9 @@ def show(
     if path:
         if ctx.obj.as_json:
             raise ForgeError("--path and --json are mutually exclusive.")
+        from .profile_entry import handoff
+
+        handoff(ctx.obj.home, scope, data)
         print(scope.root / "activate.sh")
         return
     state = (

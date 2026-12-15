@@ -7,6 +7,7 @@ import pytest
 
 from jarvis_forge.package_lifecycle import Transaction,reverse_dependents,protect_apps,history,historical
 from jarvis_forge.storage import ForgeHome,ForgeError,write_json,read_json,digest
+from profile_fixtures import enabled_app
 
 
 def package(home,name='lib',version='1.0',hash='old'):
@@ -88,14 +89,30 @@ def test_removal_moves_directories_then_really_reclaims_space(transaction):
     assert calls==[{'action':'detach','hashes':['old']}]
 
 
+def app_profile(tmp_path):
+    base=ForgeHome(tmp_path/'forge');home=ForgeHome(base.root/'profiles/ubuntu24');home.initialize()
+    write_json(home.root/'config.json',{**read_json(home.root/'config.json'),'forge_home':str(base.root)})
+    return base,home
+
+
 def test_reverse_closure_and_app_references_block_package_removal(tmp_path):
     packages=[{'name':'lib','node':{}},{'name':'middle','node':{'dependencies':[{'name':'lib'}]}},
               {'name':'app','node':{'dependencies':[{'name':'middle'}]}}]
     assert reverse_dependents(packages,{'lib'})=={'lib','middle','app'}
-    home=ForgeHome(tmp_path/'profile')
-    write_json(home.root/'metadata.json',{'apps':[{'name':'cbs','enabled':True,'packages':[{'name':'lib','hash':'old'}]}]})
-    with pytest.raises(ForgeError,match='cbs'):protect_apps(home,[{'name':'lib','hash':'old'}])
-    protect_apps(home,[{'name':'unrelated','hash':'other'}])
+    base,home=app_profile(tmp_path);lib=package(home);other=package(home,name='other')
+    enabled_app(base,home,'cbs',packages=[lib])
+    with pytest.raises(ForgeError,match='cbs 1.0 → lib 1.0'):protect_apps(home,{'remove':[lib]})
+    protect_apps(home,{'remove':[other]})
+
+
+def test_transaction_stops_before_it_detaches_or_moves_a_package_of_an_app(tmp_path):
+    base,home=app_profile(tmp_path);lib=package(home);other=package(home,name='other')
+    enabled_app(base,home,'cbs',packages=[lib])
+    op=tmp_path/'operation';op.mkdir();checkpoint=op/'database-before.json';checkpoint.write_text('{}')
+    calls=[];tx=Transaction(home,op,[lib,other],calls.append,checkpoint)
+    with pytest.raises(ForgeError,match='cbs'):tx.prepare({'packages':[{**other,'hash':'new'},{**lib,'hash':'new'}]})
+    with pytest.raises(ForgeError,match='cbs'):tx.move([other,lib])
+    assert not calls and (Path(lib['prefix'])/'payload').is_file() and (Path(other['prefix'])/'payload').is_file()
 
 
 def test_history_has_only_lock_manifest_and_result_and_checks_integrity(tmp_path):
@@ -146,7 +163,16 @@ def test_database_restore_failure_still_restores_shell_files_and_preserves_recov
 
 
 def test_app_hash_protects_its_exact_version_not_an_unused_older_version(tmp_path):
-    home=ForgeHome(tmp_path/'scope')
-    write_json(home.root/'metadata.json',{'apps':[{'name':'app','packages':[{'name':'lib','hash':'new'}]}]})
-    protect_apps(home,[{'name':'lib','hash':'old'}])
-    with pytest.raises(ForgeError,match='app'):protect_apps(home,[{'name':'lib','hash':'new'}])
+    base,home=app_profile(tmp_path);old=package(home);new=package(home,version='2.0',hash='new')
+    enabled_app(base,home,'app',packages=[new])
+    protect_apps(home,{'remove':[old],'rebuild':[{**new,'hash':'replaced-build'}]})
+    for action in ('remove','rebuild'):
+        with pytest.raises(ForgeError,match='app 1.0 → lib 2.0'):protect_apps(home,{action:[new]})
+
+
+def test_a_disabled_app_protects_only_what_an_enabled_app_needs_from_it(tmp_path):
+    base,home=app_profile(tmp_path);lib=package(home)
+    old=enabled_app(base,home,'root',version='6.38',packages=[lib],enabled=False)
+    protect_apps(home,{'remove':[lib]})
+    enabled_app(base,home,'cbs',apps=[old])
+    with pytest.raises(ForgeError,match='cbs 1.0 → root 6.38 → lib 1.0'):protect_apps(home,{'remove':[lib]})

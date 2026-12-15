@@ -46,20 +46,6 @@ definitions:
   failure_meaning: A shared tree reuses the other application's configuration or loses its cache.
   limitations: [CMake execution is simulated]
   review: {status: draft}
-- id: forge.presets.stale-app
-  title: Recheck installed app evidence before reuse
-  purpose: A stale in-place app must enter the build runner again.
-  binding: {adapter: pytest, selector: 'tests/test_build_cards.py::test_install_rechecks_changed_shared_cache_before_reusing_an_app'}
-  scenario:
-    inputs: {environment: Local profile with a stale application receipt and simulated build runner}
-    action: Install the previously successful app after its artifact verification fails.
-  criteria:
-  - id: evidence
-    expected: The runner is called and its failure is reported instead of enabling the stale receipt.
-    verification: automated
-  failure_meaning: A stale app is reported as successfully installed without rebuilding.
-  limitations: [No native package installation or project compilation]
-  review: {status: draft}
 - id: forge.sources.concurrent-reuse
   title: Acquire one shared source for concurrent users
   purpose: Serialize download and extraction for applications sharing a source.

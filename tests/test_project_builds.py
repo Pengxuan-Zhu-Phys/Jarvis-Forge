@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from jarvis_forge import cmake, builds, build_catalog
+from jarvis_forge import cmake, builds, build_catalog, build_checks, release_catalog
 from jarvis_forge.cli import main
 from jarvis_forge.storage import ForgeHome, ForgeError, digest, read_json, write_json
 
@@ -131,8 +131,7 @@ def test_cmake_producer_consumer_and_reuse(home, projects):
         builds.artifact(home, output['artifact_id'])
 
 
-@pytest.mark.parametrize("legacy_marker", [False, True])
-def test_resume_uses_original_recipe_and_retries_failed_check(home, projects, tmp_path, legacy_marker):
+def test_resume_uses_original_recipe_and_retries_failed_check(home, projects, tmp_path):
     producer, _ = projects
     config = yaml.safe_load(producer.read_text())
     marker = tmp_path / 'allow-success'
@@ -146,11 +145,6 @@ def test_resume_uses_original_recipe_and_retries_failed_check(home, projects, tm
     first = builds.execute(home, producer)
     assert first['status'] == 'failed'
     assert first['failed_step']['id'] == 'check'
-    if legacy_marker:
-        step = next(Path(first['attempt']).glob('*/tiny/environment.sh'))
-        configured = next((home.root / 'profiles/default/build').glob('*/tiny/.jforge-configure.json'))
-        argv = read_json(step.parent / 'command-1.json')['requested_argv']
-        write_json(configured, {'fingerprint': builds.fingerprint({'configure': argv, 'environment': digest(step)})})
     assert not list((home.root / 'builds/artifacts').glob('*/manifest.json'))
     producer.write_text('broken original; resume must use snapshot')
     marker.touch()
@@ -168,26 +162,15 @@ def test_build_reuse_tracks_selected_profile_and_installed_dag(home, projects, m
     config["steps"][1]["needs"] = ["deps"]
     config["steps"][1]["with"]["dependencies"] = ["deps"]
     producer.write_text(yaml.safe_dump(config))
-    monkeypatch.setattr(spack_backend, "bootstrap", fake_bootstrap)
+    from profile_fixtures import NativeStore, project_profile
     targets = []
+    store = NativeStore({"gsl": ("2.8", {})})
 
-    def install(target, action, specs, **options):
+    def install(target, *args, **options):
         targets.append(target.root.name)
-        activation = target.root / "spack/runtime/environment.sh"
-        activation.write_text(":\n")
-        state = read_json(target.root / "packages.json")
-        selected = state["spack"]
-        selected["roots"] = ["gsl"]
-        if not selected["packages"]:
-            selected["packages"] = [{"name": "gsl", "hash": "first", "prefix": str(target.root)}]
-        write_json(target.root / "packages.json", state)
-        lock = target.root / ("lock-" + selected["packages"][0]["hash"])
-        lock.write_text("{}")
-        return {"activation": str(activation), "lockfile": str(lock), "packages": selected["packages"],
-                "roots": selected["roots"]}
+        return store.transact(target, *args, **options)
 
     monkeypatch.setattr(spack_backend, "transact", install)
-    from profile_fixtures import project_profile
     project_profile(home,"first")
     first = builds.execute(home, producer)
     assert first["status"] == "passed", first
@@ -197,17 +180,16 @@ def test_build_reuse_tracks_selected_profile_and_installed_dag(home, projects, m
     second = builds.execute(home, producer)
     assert second["status"] == "passed", second
     assert second["outputs"]["installation"]["artifact_id"] != first["outputs"]["installation"]["artifact_id"]
-    state_file = apt_profiles.active_home(home).root / "packages.json"
-    state = read_json(state_file)
-    state["spack"]["packages"][0]["hash"] = "changed"
-    write_json(state_file, state)
+    store.catalog["gsl"]["build"] = "changed"
+    store.deposit(apt_profiles.active_home(home), "gsl")
     changed = builds.execute(home, producer)
-    assert changed["status"] == "failed" and "Different inputs occupy" in changed["error"]
+    assert changed["status"] == "failed" and "gsl@2.8" in changed["error"] and "replaced by another build" in changed["error"]
     assert targets == ["first", "second"]
 
 
 def test_pending_apt_step_resumes_with_original_profile(home, tmp_path, monkeypatch):
     from jarvis_forge import apt_profiles, spack_backend
+    from profile_fixtures import NativeStore
 
     monkeypatch.setattr(spack_backend, "bootstrap", fake_bootstrap)
     targets = []
@@ -216,11 +198,7 @@ def test_pending_apt_step_resumes_with_original_profile(home, tmp_path, monkeypa
         targets.append(target.root.name)
         if len(targets) == 1:
             raise ForgeError("transient package failure", code=1)
-        activation = target.root / "spack/runtime/environment.sh"
-        activation.write_text(":\n")
-        lock = target.root / "spack.lock"
-        lock.write_text("{}")
-        return {"activation": str(activation), "lockfile": str(lock), "packages": []}
+        return NativeStore({"gsl": ("2.8", {})}).transact(target, *args, **kwargs)
 
     monkeypatch.setattr(spack_backend, "transact", install)
     path = save(tmp_path / "apt.yaml", id="apt-build",
@@ -337,9 +315,9 @@ def test_incompatible_standard_blocks_dependency(home, projects):
     config = yaml.safe_load(consumer.read_text())
     config['parameters']['cxx_standard'] = 20
     consumer.write_text(yaml.safe_dump(config))
-    result = builds.execute(home, consumer)
-    assert result['status'] == 'failed'
-    assert 'Incompatible' in result['error']
+    with pytest.raises(ForgeError, match=r"consumer uses C\+\+ standard 20, but tiny uses 17"):
+        builds.execute(home, consumer)
+    assert not list((home.root / "runs").iterdir())
 
 
 def test_cross_workflow_cycle_and_bad_dependency(tmp_path, home):
@@ -396,13 +374,13 @@ def test_catalog_refresh_downloads_only_supported_builds(tmp_path, home, monkeyp
     index = tmp_path / "index.json"
     write_json(index, {"schema_version": 1, "requires_forge": ">=1.1.0", "builds": [linux, mac, legacy]})
     downloaded = []
-    fetch = build_catalog.fetch
+    fetch = release_catalog.fetch
 
     def track(url, *args):
         downloaded.append(url)
         return fetch(url, *args)
 
-    monkeypatch.setattr(build_catalog, "fetch", track)
+    monkeypatch.setattr(release_catalog, "fetch", track)
     result = build_catalog.update(home, index.as_uri(), platform="darwin")
     assert result["builds"] == [mac]
     assert result["excluded_builds"] == {"linux-only": ["linux"], "legacy-linux": ["linux"]}
@@ -438,11 +416,11 @@ def test_profile_restricted_recipes_are_hidden_and_refused(tmp_path, home, monke
     assert main(["--home", str(home.root), "--json", "build", "search", "recipe"]) == 0
     assert [r["id"] for r in json.loads(capsys.readouterr().out)["builds"]] == ["recipe-current"]
 
-    monkeypatch.setattr(builds, "sys", SimpleNamespace(platform="linux"))
-    builds._check_host(home, builds.graph(home, "recipe-current"))
+    monkeypatch.setattr(build_checks, "sys", SimpleNamespace(platform="linux"))
+    builds.check_graph(home, builds.graph(home, "recipe-current"))
     with pytest.raises(ForgeError, match="Build recipe-newer supports profiles ubuntu26. "
                                          "Current profile is ubuntu24.") as error:
-        builds._check_host(home, builds.graph(home, "recipe-newer"))
+        builds.check_graph(home, builds.graph(home, "recipe-newer"))
     assert error.value.hint == "jforge profile create ubuntu26; jforge profile use ubuntu26"
     assert builds.host_requirements(builds.load(paths["recipe-newer"])["config"]) == {
         "platforms": ["linux"], "profiles": ["ubuntu26"]}
@@ -941,11 +919,11 @@ def test_higgstools_dataset_install_matches_the_pin(tmp_path):
 ])
 def test_linux_recipe_rejected_on_macos_before_run(home, name, requirements, monkeypatch, capsys):
     path = Path(__file__).parents[1] / "builds" / f"{name}.yaml"
-    monkeypatch.setattr(builds, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(build_checks, "sys", SimpleNamespace(platform="darwin"))
     args = ["--home", str(home.root), "--json", "build"]
     assert builds.host_requirements(builds.load(path,home=home)['config'])==requirements
     with pytest.raises(ForgeError,match='requires platform linux'):
-        builds._check_host(home,builds.graph(home,str(path)))
+        builds.check_graph(home,builds.graph(home,str(path)))
     assert not list((home.root/'runs').iterdir())
 
 
@@ -957,10 +935,10 @@ def test_dependency_host_requirements_are_checked_before_parent(home, tmp_path, 
                   requires={"child": {"build": str(child), "output": "installation"}},
                   steps=[{"id": "command", "uses": "command", "with": {"argv": ["true"]}}])
     monkeypatch.setattr(cmake, "capture", lambda *args: pytest.fail("Environment captured before compatibility checks"))
-    monkeypatch.setattr(builds, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(build_checks, "sys", SimpleNamespace(platform="darwin"))
     with pytest.raises(ForgeError, match="Build child requires platform linux"):
         builds.execute(home, parent)
-    monkeypatch.setattr(builds, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(build_checks, "sys", SimpleNamespace(platform="linux"))
     from jarvis_forge import apt_profiles
     monkeypatch.setattr(apt_profiles,'backend_name',lambda scope:'homebrew')
     with pytest.raises(ForgeError, match="Build child requires a Spack apt profile"):
@@ -974,13 +952,14 @@ def test_required_output_exclusion_fails_before_build(home, projects, excluded):
     config = yaml.safe_load(consumer.read_text())
     config["environment"] = {"outputs_off": [excluded]}
     consumer.write_text(yaml.safe_dump(config))
-    with pytest.raises(ForgeError, match="Build graph requires excluded output tiny-build"):
+    with pytest.raises(ForgeError, match="consumer excludes tiny, but needs it: consumer → tiny"):
         builds.execute(home, consumer)
     assert not list((home.root / "runs").iterdir())
 
 
 def test_package_install_uses_active_apt_profile(home, tmp_path, monkeypatch, linux_apt):
     from jarvis_forge import spack_backend
+    from profile_fixtures import NativeStore
     seen = {}
     monkeypatch.setattr(spack_backend, "bootstrap", fake_bootstrap)
 
@@ -988,11 +967,7 @@ def test_package_install_uses_active_apt_profile(home, tmp_path, monkeypatch, li
         seen["root"] = target.root
         seen["action"] = action
         seen["specs"] = list(specs)
-        activation = target.root / "spack/runtime/activate.sh"
-        activation.write_text(":\n")
-        lock = target.root / "spack.lock"
-        lock.write_text("{}")
-        return {"activation": str(activation), "lockfile": str(lock), "packages": []}
+        return NativeStore({"gsl": ("2.8", {})}).transact(target, action, specs, **kwargs)
 
     monkeypatch.setattr(spack_backend, "transact", install)
     path = tmp_path / "deps.yaml"
@@ -1008,6 +983,7 @@ def test_package_install_uses_active_apt_profile(home, tmp_path, monkeypatch, li
 @pytest.mark.parametrize("verbose", [False, True])
 def test_build_package_install_uses_apt_progress_display(home, tmp_path, monkeypatch, capfdbinary, verbose, linux_apt):
     from jarvis_forge import spack_backend
+    from profile_fixtures import NativeStore
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setattr(spack_backend, "bootstrap", fake_bootstrap)
     tree = b"==> Concretized dependency tree: gsl@2.8\n"
@@ -1022,11 +998,7 @@ def test_build_package_install_uses_apt_progress_display(home, tmp_path, monkeyp
         progress.output("stdout", status)
         progress.installation_plan([])
         progress("[4/4] Save environment")
-        activation = target.root / "spack/runtime/activate.sh"
-        activation.write_text(":\n")
-        lock = target.root / "spack.lock"
-        lock.write_text("{}")
-        return {"activation": str(activation), "lockfile": str(lock), "packages": []}
+        return NativeStore({"gsl": ("2.8", {})}).transact(target, action, specs, **kwargs)
 
     monkeypatch.setattr(spack_backend, "transact", install)
     path = tmp_path / "deps.yaml"
@@ -1110,6 +1082,7 @@ def test_build_success_keeps_command_output_for_verbose_and_logs(home, tmp_path,
 
 def test_inline_package_archive_and_cmake_paths(home,projects,tmp_path,monkeypatch,linux_apt):
     from jarvis_forge import spack_backend
+    from profile_fixtures import NativeStore
     import tarfile
     producer,_=projects
     source=Path(yaml.safe_load(producer.read_text())['sources']['tiny']['path'])
@@ -1117,14 +1090,12 @@ def test_inline_package_archive_and_cmake_paths(home,projects,tmp_path,monkeypat
     archive=tmp_path/'source.tar.gz'
     with tarfile.open(archive,'w:gz') as tar:
         tar.add(source,arcname='source')
-    package=tmp_path/'dependency'; (package/'include').mkdir(parents=True); (package/'lib').mkdir()
-    (package/'include/dependency.h').write_text('#define DEP_VALUE 42\n')
-    monkeypatch.setattr(spack_backend,'bootstrap',fake_bootstrap)
+    package=home.root/'profiles/default/pkg/dep-1'
+    store=NativeStore({'dep':('1',{})})
     def install(target,*args,**kwargs):
-        activation=target.root/'spack/runtime/activate.sh'; activation.write_text(':\n')
-        lock=target.root/'spack.lock'; lock.write_text('{}')
-        return {'activation':str(activation),'lockfile':str(lock),'packages':[{
-            'name':'dep','version':'1','hash':'dep-hash','prefix':str(package)}]}
+        result=store.transact(target,*args,**kwargs)
+        (package/'include/dependency.h').write_text('#define DEP_VALUE 42\n')
+        return result
     monkeypatch.setattr(spack_backend,'transact',install)
     path=tmp_path/'inline.yaml'
     path.write_text(yaml.safe_dump({'Workflow':{'name':'inline'},'LibDeps':{'Modules':[{
@@ -1147,6 +1118,7 @@ def test_package_paths_reach_cmake_discovery_and_nested_build(home, projects, tm
     """Reproduce ROOT's nested header/-l search failures with real compiler commands."""
     import subprocess
     from jarvis_forge import spack_backend
+    from profile_fixtures import NativeStore
     producer, _ = projects
     source = Path(yaml.safe_load(producer.read_text())['sources']['tiny']['path'])
     cmakelists = source / 'CMakeLists.txt'
@@ -1154,13 +1126,14 @@ def test_package_paths_reach_cmake_discovery_and_nested_build(home, projects, tm
     dependency = builds.execute(home, producer)
     assert dependency['status'] == 'passed', dependency
     prefix = dependency['outputs']['installation']['prefix']
-    monkeypatch.setattr(spack_backend, 'bootstrap', fake_bootstrap)
+    store = NativeStore({'dep': ('1', {})})
+    installed = home.root / 'profiles/default/pkg/dep-1'
     def install(target, *args, **kwargs):
-        # No Spack search-path activation: Forge must provide the selected prefix itself.
-        activation = target.root / 'activate.sh'; activation.write_text(':\n')
-        lock = target.root / 'spack.lock'; lock.write_text('{}')
-        return {'activation': str(activation), 'lockfile': str(lock), 'packages': [
-            {'name':'dep', 'version':'1', 'hash':'dep-hash', 'prefix':prefix}]}
+        # No Spack search paths: Forge must provide the selected prefix itself.
+        result = store.transact(target, *args, **kwargs)
+        shutil.copytree(prefix, installed, dirs_exist_ok=True)
+        result['selection']['modifications'] = []
+        return result
     monkeypatch.setattr(spack_backend, 'transact', install)
     project = tmp_path / 'nested-source'; (project / 'nested').mkdir(parents=True)
     (project / 'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.20)
@@ -1191,6 +1164,7 @@ target_link_libraries(raw PRIVATE tiny)
     subprocess.run([result['outputs']['installation']['prefix'] + '/bin/raw'], check=True)
     report = next(Path(result['attempt']).rglob('dependency-paths.json'))
     paths = read_json(report)
+    prefix = str(installed)
     assert prefix in paths['CMAKE_PREFIX_PATH']
     assert str(Path(prefix) / 'include') in paths['CPATH']
     assert str(Path(prefix) / 'lib') in paths['LIBRARY_PATH']
@@ -1472,7 +1446,7 @@ def _inplace_card(directory, source):
     return path
 
 
-def test_in_place_preset_build_reuses_until_the_cache_changes(home, tmp_path):
+def test_in_place_preset_build_is_reused_until_its_program_changes(home, tmp_path):
     if not shutil.which("cmake") or not shutil.which("make"):
         pytest.skip("CMake and make are required")
     source = _inplace_source(tmp_path)
@@ -1500,18 +1474,19 @@ def test_in_place_preset_build_reuses_until_the_cache_changes(home, tmp_path):
     assert all(node["status"] == "reused" for node in second["nodes"].values())
     cache = source / "build" / "CMakeCache.txt"
     cache.write_text(cache.read_text() + "\n# jforge tamper\n")
-    with pytest.raises(ForgeError, match="CMake cache changed"):
-        builds.artifact(home, output["artifact_id"])
+    builds.artifact(home, output["artifact_id"])
     third = builds.execute(home, path, jobs=2)
     assert third["status"] == "passed", third
-    assert all(node["status"] == "passed" for node in third["nodes"].values())
-    builds.artifact(home, output["artifact_id"])
+    assert all(node["status"] == "reused" for node in third["nodes"].values())
     (source / "build" / "tool").unlink()
     with pytest.raises(ForgeError, match="missing or modified"):
         builds.artifact(home, output["artifact_id"])
     rebuilt = builds.execute(home, path, jobs=2)
     assert rebuilt["status"] == "passed", rebuilt
     assert (source / "build" / "tool").is_file()
+    # The edited shared cache is read again only because a build really runs.
+    commands = [read_json(item)["requested_argv"] for item in Path(rebuilt["attempt"]).rglob("command-*.json")]
+    assert any("--preset" in argv and "--build" not in argv for argv in commands)
 
 
 def test_in_place_card_rejects_the_install_phase(tmp_path):
@@ -1591,6 +1566,7 @@ def test_source_lock_lives_in_the_git_directory(home, tmp_path):
 
 def test_build_dependency_plan_uses_its_active_package_console(home,tmp_path,monkeypatch,linux_apt):
     import io
+    from profile_fixtures import NativeStore
     from rich.console import Console
     from jarvis_forge import cli, apt_cli, spack_backend
     from jarvis_forge.apt_progress import current_progress
@@ -1612,9 +1588,7 @@ def test_build_dependency_plan_uses_its_active_package_console(home,tmp_path,mon
         kwargs['confirm']({'rebuild':[{'name':'gsl','version':'2.8'}]})
         assert display.live.live.is_started and len(display.in_flight)==1
         progress.output('stdout',b'[+] abcdefg gsl@2.8 /prefix (1s)\n')
-        activation=target.root/'spack/runtime/activate.sh';activation.write_text(':\n')
-        lock=target.root/'spack.lock';lock.write_text('{}')
-        return {'activation':str(activation),'lockfile':str(lock),'packages':[]}
+        return NativeStore({'gsl':('2.8',{})}).transact(target,action,specs,**kwargs)
     monkeypatch.setattr(spack_backend,'transact',install)
     card=tmp_path/'deps.yaml';card.write_text(yaml.safe_dump({'name':'deps','dependencies':['gsl'],'checks':{'after':[['true']]}}))
     result=builds.execute(home,card,confirm=lambda plan:apt_cli._changes_confirmation(context,False,plan))

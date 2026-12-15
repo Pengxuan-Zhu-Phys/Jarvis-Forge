@@ -9,8 +9,10 @@ import sys
 import pytest
 import yaml
 
+from jarvis_forge.build_environment import Dependencies
 from jarvis_forge import spack_backend as backend,spack_planning
 from jarvis_forge.storage import ForgeHome,ForgeError,read_json,write_json
+from profile_fixtures import enabled_app
 
 
 @pytest.fixture
@@ -24,7 +26,7 @@ def native(tmp_path,monkeypatch):
                    'python':python,'extension_recipes':False,'install_tree':tree})
     engine=tmp_path/'forge/spack/spack-1.2.2/bin/spack'
     engine.parent.mkdir(parents=True);engine.write_text('#!/bin/sh\n')
-    db={};calls=[];fail={'install':False}
+    db={};calls=[];fail={'install':False,'recipes':''}
     def rows_for(specs):
         requested={backend.name_of(spec):spec for spec in specs}
         versions={name:(re.search(r'@=?([0-9.]+)',spec)[1] if re.search(r'@=?([0-9.]+)',spec) else '1.0') for name,spec in requested.items()}
@@ -34,8 +36,8 @@ def native(tmp_path,monkeypatch):
         for name in sorted(names):
             version=versions[name]
             variant='shared' if '+shared' in requested.get(name,'') else 'plain'
-            value=f'{name}-{version}-{variant}'+('-lib'+versions['lib'] if name=='app' else '')
-            dependencies=[{'name':'lib','hash':f'lib-{versions["lib"]}-plain','parameters':{'deptypes':['link','run'],'virtuals':[]}}] if name=='app' else []
+            value=f'{name}-{version}-{variant}'+('-lib'+versions['lib'] if name=='app' else '')+fail['recipes']
+            dependencies=[{'name':'lib','hash':f'lib-{versions["lib"]}-plain'+fail['recipes'],'parameters':{'deptypes':['link','run'],'virtuals':[]}}] if name=='app' else []
             rows.append({'name':name,'version':version,'hash':value,'prefix':str(home.root/'pkg'/f'{name}-{version}'),
                          'spec':requested.get(name,f'{name}@={version}'),'root':name in requested,'external':False,
                          'installed':value in db,'deprecated':False,'node':{'arch':{'target':'x86_64'},'dependencies':dependencies}})
@@ -82,7 +84,10 @@ def native(tmp_path,monkeypatch):
             return ''
         if label=='installed':
             rows=refresh(read_json(env/'spack.lock')['packages'])
-            return json.dumps({'packages':rows,'inventory':list(db.values()),'modifications':[]})
+            value={'packages':rows,'inventory':list(db.values()),'modifications':[]}
+            if args[-1]!='installed':
+                value['selected_modifications']=[{'type':'SetEnv','name':'SELECTED','value':','.join(json.loads(args[-1]))}]
+            return json.dumps(value)
         if 'installation-plan' in args:
             rows=refresh(read_json(env/'spack.lock')['packages'])
             return json.dumps({'packages':rows,'modifications':[]})
@@ -221,15 +226,177 @@ def test_dry_run_solves_and_saves_history_then_from_uses_exact_lock_without_reso
     assert {file.name for file in Path(restored['history_path']).iterdir()}=={'spack.yaml','spack.lock','result.json'}
 
 
-def test_enabled_app_blocks_remove_and_autoremove(native):
-    home,db,calls,fail,install=native
+def consumers(home, *rows):
+    """Enable cbs, which needs root, which loads the given packages."""
+    base = ForgeHome(home.root.parent.parent)
+    upstream = enabled_app(base, home, 'root', version='6.40.2', packages=rows)
+    return enabled_app(base, home, 'cbs', version='2.0.0', apps=[upstream])
+
+
+def state(home, db):
+    files = [home.root / name for name in ('packages.json', 'activate.sh', 'spack/spack.lock', 'spack/runtime/activate.sh')]
+    files += sorted((home.root / 'pkg').glob('*-*/payload'))
+    return deepcopy(db), {str(file): file.read_bytes() for file in files if file.is_file()}
+
+
+CHAIN = ['cbs 2.0.0', 'root 6.40.2', 'lib 1.0']
+
+
+@pytest.mark.parametrize('change,action', [
+    ('variant', 'rebuild'), ('reinstall', 'rebuild'), ('upgrade', 'rebuild'), ('history', 'rebuild'), ('remove', 'remove')])
+def test_no_package_command_changes_a_library_that_an_enabled_app_loads(native, change, action):
+    home, db, calls, fail, install = native
+    first = install(['lib@1.0'])
+    if change == 'history':
+        install(['lib@1.0 +shared'], confirm=lambda plan: None)
+    consumers(home, *db.values())
+    if change == 'upgrade':
+        fail['recipes'] = '-updated'
+
+    def command(**options):
+        options = {'target': 'x86_64', 'cache': 'never', **options}
+        if change == 'variant':
+            return backend.transact(home, 'install', ['lib@1.0 +shared'], **options)
+        if change == 'history':
+            return backend.transact(home, 'install', from_history=first['history'], **options)
+        return backend.transact(home, change, ['lib'], **options)
+
+    before = state(home, db)
+    calls.clear()
+    confirmed = []
+    errors = []
+    for options in ({'dry_run': True}, {'confirm': confirmed.append}):
+        with pytest.raises(ForgeError) as caught:
+            command(**options)
+        errors.append(caught.value)
+    preview, execution = errors
+    assert str(preview) == str(execution)
+    assert 'cbs 2.0.0 → root 6.40.2 → lib 1.0' in str(execution)
+    assert preview.details == execution.details
+    blocked, = [row for row in execution.details['blocked_by'] if row['app'] == 'cbs']
+    assert blocked['action'] == action and blocked['package']['name'] == 'lib'
+    assert blocked['dependency_path'] == CHAIN
+    assert {row['app'] for row in execution.details['blocked_by']} == {'cbs', 'root'}
+    assert 'jforge build show cbs --profile cbs' in execution.hint
+    assert not confirmed and 'database-detach' not in calls and 'install' not in calls
+    assert state(home, db) == before
+    assert not list((home.root / 'pkg/rollback').glob('[0-9]*'))
+
+
+def test_version_an_app_uses_stays_beside_the_new_one_until_the_app_is_gone(native):
+    home, db, calls, _, install = native
+    install(['lib@1.0', 'other@1.0'])
+    consumers(home, db['lib-1.0-plain'])
+    upgraded = install(['lib@2.0', 'other@2.0'])
+    assert [row['name'] for row in upgraded['changes']['install']] == ['lib', 'other']
+    assert (home.root / 'pkg/lib-1.0/payload').read_text() == 'lib-1.0-plain'
+
+    preview = backend.autoremove(home, dry_run=True)
+    result = backend.autoremove(home, confirm=lambda plan: None)
+    for value in (preview['changes'], result['changes']):
+        assert [(row['name'], row['version']) for row in value['remove']] == [('other', '1.0')]
+    for value in (preview, result):
+        kept = {row['app']: row for row in value['kept']}
+        assert kept['cbs']['dependency_path'] == CHAIN and kept['cbs']['package']['version'] == '1.0'
+    assert (home.root / 'pkg/lib-1.0').is_dir() and not (home.root / 'pkg/other-1.0').exists()
+
+    # Removing the selected version leaves the one that the apps still load.
+    removed = backend.transact(home, 'remove', ['lib'], target='x86_64', confirm=lambda plan: None)
+    assert [row['version'] for row in removed['removed']] == ['2.0']
+    assert set(db) == {'lib-1.0-plain', 'other-2.0-plain'}
+    assert (home.root / 'pkg/lib-1.0/payload').read_text() == 'lib-1.0-plain'
+
+    data = read_json(home.root / 'metadata.json')
+    write_json(home.root / 'metadata.json', {**data, 'apps': [{**row, 'enabled': False} for row in data['apps']]})
+    assert [row['name'] for row in backend.autoremove(home, confirm=lambda plan: None)['removed']] == ['lib']
+    assert not (home.root / 'pkg/lib-1.0').exists()
+
+
+def test_a_same_named_build_that_no_app_loads_can_be_replaced(native):
+    home, db, _, _, install = native
     install(['lib@1.0'])
-    write_json(home.root/'metadata.json',{'kind':'test-fixture','apps':[{'name':'cbs','packages':[{'name':'lib','hash':'lib-1.0-plain'}]}]})
-    with pytest.raises(ForgeError,match='cbs'):
-        backend.transact(home,'remove',['lib'],target='x86_64',confirm=lambda plan:None)
-    assert (home.root/'pkg/lib-1.0').exists()
-    install(['lib@2.0'])
-    with pytest.raises(ForgeError,match='cbs'):backend.autoremove(home,confirm=lambda plan:None)
+    consumers(home, {**db['lib-1.0-plain'], 'hash': 'lib-1.0-older-build'})
+    result = install(['lib@1.0 +shared'], confirm=lambda plan: None)
+    assert [row['name'] for row in result['changes']['rebuild']] == ['lib']
+
+
+def test_missing_dependency_evidence_blocks_only_destructive_package_changes(native):
+    home, db, _, _, install = native
+    install(['lib@1.0', 'other@1.0'])
+    binding = consumers(home, db['lib-1.0-plain'])
+    record = home.root.parent.parent / 'builds/artifacts' / binding['artifact_id'] / 'dependencies.json'
+    record.unlink()
+    before = state(home, db)
+    for command in (lambda: backend.transact(home, 'remove', ['other'], target='x86_64', confirm=lambda plan: None),
+                    lambda: install(['other@1.0 +shared'], confirm=lambda plan: None)):
+        with pytest.raises(ForgeError, match='cannot be checked: cbs 2.0.0') as caught:
+            command()
+        assert 'dependency record' in str(caught.value) and 'jforge build install cbs' in caught.value.hint
+        assert state(home, db) == before
+    # An addition replaces nothing, so it needs no evidence.
+    assert install(['third'])['state_committed']
+    install(['other@2.0'])
+    with pytest.raises(ForgeError, match='cannot be checked: cbs 2.0.0'):
+        backend.autoremove(home, confirm=lambda plan: None)
+    assert (home.root / 'pkg/other-1.0').is_dir()
+
+
+@pytest.mark.parametrize('phase', ['source-plan', 'plan-cache-retry'])
+def test_every_recomputed_plan_is_checked_before_it_replaces_packages(native, monkeypatch, phase):
+    """A safe binary plan is no permission for the source plan that follows it."""
+    home, db, calls, _, install = native
+    install(['lib@1.0'])
+    install(['other@1.0'])
+    consumers(home, db['lib-1.0-plain'])
+    before = state(home, db)
+    original = backend.run
+
+    def fall_back(scope, args, op, label, **kwargs):
+        if label in {'install-cache', 'install-binaries'}:
+            # The first attempt already replaced an unprotected package.
+            prefix = home.root / 'pkg/other-1.0'
+            prefix.mkdir(exist_ok=True)
+            (prefix / 'payload').write_text('partial')
+            write_json(op / f'command-{label}.json', {'status': 'failed', 'exit_code': 1})
+            raise ForgeError('archive unavailable', code=1)
+        if label.startswith('concretize'):
+            kwargs['planning'] = {**kwargs['planning'], 'source_if_uncached': False}
+        output = original(scope, args, op, label, **kwargs)
+        if label in {'source-plan', phase}:
+            value = json.loads(output)
+            for row in value['packages']:
+                row['cached'] = True
+                if label == phase and row['name'] == 'lib':
+                    row.update(hash='lib-1.0-other-compiler', installed=False)
+            return json.dumps(value)
+        return output
+
+    monkeypatch.setattr(backend, 'run', fall_back)
+    asked = []
+    with pytest.raises(ForgeError, match='cbs 2.0.0 → root 6.40.2 → lib 1.0'):
+        backend.transact(home, 'install', ['other@1.0 +shared'], target='x86_64', confirm=asked.append)
+    assert [[row['name'] for row in plan['rebuild']] for plan in asked] == [['other']]
+    assert state(home, db) == before
+    assert not list((home.root / 'pkg/rollback').glob('[0-9]*'))
+
+
+def test_a_commit_that_lost_a_package_of_an_app_is_rolled_back(native, monkeypatch):
+    home, db, _, _, install = native
+    install(['lib@1.0'])
+    consumers(home, db['lib-1.0-plain'])
+    before = state(home, db)
+    original = backend.run
+
+    def drop(scope, args, op, label, **kwargs):
+        output = original(scope, args, op, label, **kwargs)
+        if args[0] == 'install':
+            db.pop('lib-1.0-plain')
+        return output
+
+    monkeypatch.setattr(backend, 'run', drop)
+    with pytest.raises(ForgeError, match='cbs 2.0.0 → root 6.40.2 → lib 1.0'):
+        install(['lib@2.0'])
+    assert state(home, db) == before and not (home.root / 'pkg/lib-2.0').exists()
 
 
 def test_named_upgrade_holds_other_roots_to_current_versions():
@@ -336,7 +503,11 @@ def test_historical_tool_becomes_a_native_root_without_rebuilding_consumers(nati
             return ''
         if label == 'installed':
             rows = [{**p, 'installed': True} for p in read_json(env / 'spack.lock')['packages'] if p['root']]
-            return json.dumps({'packages': rows, 'modifications': [], 'inventory': list(db.values())})
+            value = {'packages': rows, 'modifications': [], 'inventory': list(db.values())}
+            if args[-1] != 'installed':
+                value['selected_modifications'] = [
+                    {'type': 'SetEnv', 'name': 'SELECTED', 'value': ','.join(json.loads(args[-1]))}]
+            return json.dumps(value)
         return original_run(scope, args, op, label, **kwargs)
 
     monkeypatch.setattr(backend, 'run', engine)
@@ -363,8 +534,13 @@ def test_historical_tool_becomes_a_native_root_without_rebuilding_consumers(nati
         step = card['steps'][0]; logs = tmp_path / 'step'; logs.mkdir()
         result = builds._step(ForgeHome(tmp_path / 'forge'), step, step['with'], tmp_path, logs, {},
                               {'python': {'path': sys.executable}}, {}, {}, {}, 2, lambda *a, **k: None, None,
-                              apt_profile={'path': str(home.root)}, toolchain=chain)
+                              scope=home, permitted=Dependencies(home, home, 'app', [], [tmp_path]),
+                              toolchain=chain)
         assert result['status'] == 'passed'
+        # The step keeps only its own request, not the other roots of the profile.
+        assert [(p['name'], p['hash']) for p in result['packages']] == [('tool', 'native-tool')]
+        assert result['native']['requests'] == [{'request': 'tool', 'name': 'tool', 'hash': 'native-tool'}]
+        assert 'export SELECTED=native-tool' in Path(result['activation']).read_text()
     current = backend.current(home)
     native_tool = next(p for p in current['packages'] if p['name'] == 'tool')
     assert not native_tool['external'] and native_tool['hash'] == 'native-tool'
@@ -422,3 +598,85 @@ def test_fixed_binding_is_checked_on_the_full_committed_dag_before_solving(nativ
     assert f"{name}@{expected['version']}" in str(error.value) and expected['prefix'] in str(error.value)
     assert 'profile check ubuntu24' in error.value.hint and 'Recreate the profile' in error.value.hint
     assert calls == [] and lock.read_bytes() == before and (home.root / 'packages.json').read_bytes() == state
+
+
+def test_selection_comes_from_the_graph_resolved_after_cache_fallback(native, monkeypatch):
+    home, db, calls, _, _ = native
+    original = backend.run
+
+    def fall_back(scope, args, op, label, **kwargs):
+        env = kwargs.get('envdir')
+        if label in {'install-cache', 'install-binaries'}:
+            write_json(op / f'command-{label}.json', {'status': 'failed', 'exit_code': 1})
+            raise ForgeError('archive unavailable', code=1)
+        if label.startswith('concretize'):
+            kwargs['planning'] = {**kwargs['planning'], 'source_if_uncached': False}  # The index promises binaries.
+        manifest = env / 'spack.yaml' if env else None
+        if label == 'concretize-cache-retry':
+            # Without the cache the solver chooses another version for the same request.
+            text = manifest.read_text()
+            manifest.write_text(text.replace('- lib\n', '- lib@2.0\n'))
+            assert manifest.read_text() != text
+        output = original(scope, args, op, label, **kwargs)
+        if label == 'source-plan':
+            value = json.loads(output)
+            for row in value['packages']:
+                row['cached'] = True
+            return json.dumps(value)
+        return output
+
+    monkeypatch.setattr(backend, 'run', fall_back)
+    result = backend.transact(home, 'install', ['lib'], target='x86_64', confirm=lambda plan: None, select=True)
+    assert [row['version'] for row in read_json(Path(result['path']) / 'plan.json')['packages']] == ['1.0']
+    assert result['selection'] == {
+        'requests': [{'request': 'lib', 'name': 'lib', 'hash': 'lib-2.0-plain'}],
+        'modifications': [{'type': 'SetEnv', 'name': 'SELECTED', 'value': 'lib-2.0-plain'}]}
+
+
+def test_selection_covers_reused_roots_and_only_the_requested_closure(native):
+    home, _, calls, _, install = native
+    install(['app', 'other'])
+    calls.clear()
+    result = install(['app'], select=True)
+    assert result['changes']['install'] == [] and 'database-detach' not in calls
+    assert result['selection']['requests'] == [{'request': 'app', 'name': 'app', 'hash': 'app-1.0-plain-lib1.0'}]
+    assert {row['name'] for row in result['packages']} == {'app', 'lib', 'other'}
+    from jarvis_forge.app_dependencies import bind
+    bound = bind(result['packages'], result['selection'])
+    assert [row['name'] for row in bound['packages']] == ['app', 'lib']
+    assert 'selection' not in install(['app'])
+
+
+def test_request_maps_to_the_provider_in_the_final_lock(tmp_path):
+    lock = tmp_path / 'spack.lock'
+    write_json(lock, {'roots': [{'hash': 'openblas-hash', 'spec': 'blas'}, {'hash': 'gsl-hash', 'spec': 'builtin.gsl@2.8 +shared'},
+                                {'hash': 'one', 'spec': 'twice@1'}, {'hash': 'two', 'spec': 'twice@2'}]})
+    assert backend._requested_hashes(lock, ['blas', 'gsl@=2.8']) == {'blas': 'openblas-hash', 'gsl@=2.8': 'gsl-hash'}
+    with pytest.raises(ForgeError, match='no root for missing'):
+        backend._requested_hashes(lock, ['missing'])
+    with pytest.raises(ForgeError, match='more than one root for twice'):
+        backend._requested_hashes(lock, ['twice'])
+
+
+@pytest.mark.parametrize('change', ['absent', 'moved'])
+def test_selection_stops_when_the_graph_and_the_inventory_disagree(native, monkeypatch, change):
+    home, _, _, _, install = native
+    install(['app'])
+    state = (home.root / 'packages.json').read_bytes()
+    original = backend.run
+
+    def drift(scope, args, op, label, **kwargs):
+        output = original(scope, args, op, label, **kwargs)
+        if label == 'installed':
+            value = json.loads(output)
+            rows = [row for row in value['inventory'] if row['name'] != 'lib']
+            if change == 'moved':
+                rows += [{**row, 'prefix': str(home.root / 'pkg/elsewhere')} for row in value['inventory'] if row['name'] == 'lib']
+            value['inventory'] = rows
+            return json.dumps(value)
+        return output
+
+    monkeypatch.setattr(backend, 'run', drift)
+    with pytest.raises(ForgeError, match='lib@1.0 is in the graph but not in the installed inventory'):
+        install(['app'], select=True)
+    assert (home.root / 'packages.json').read_bytes() == state

@@ -14,10 +14,11 @@ import uuid
 
 
 class ForgeError(Exception):
-    def __init__(self, message: str, *, code: int = 2, hint: str | None = None):
+    def __init__(self, message: str, *, code: int = 2, hint: str | None = None, details: dict | None = None):
         super().__init__(message)
         self.code = code
         self.hint = hint
+        self.details = details or {}  # Extra facts for the JSON error object.
 
 
 def now() -> str:
@@ -38,6 +39,29 @@ def digest(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def file_record(path):
+    """Digest plus the identity that lets a later check skip an unchanged file."""
+    info = path.stat()
+    return {
+        "sha256": digest(path),
+        "stat": [info.st_size, info.st_mtime_ns, info.st_ctime_ns],
+    }
+
+
+def unchanged(path, record):
+    """Hash a file only when its size or timestamps differ from the record."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    info = path.stat()
+    if record.get("stat") == [info.st_size, info.st_mtime_ns, info.st_ctime_ns]:
+        return True
+    return digest(path) == record["sha256"]
+
+
+def fingerprint(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
 def read_json(path: Path) -> dict:

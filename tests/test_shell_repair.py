@@ -104,7 +104,7 @@ def test_managed_repair_discovers_legacy_workspaces_and_keeps_rebuild_links(tmp_
     missing_source = tmp_path / "alias" / missing.name / "activate.sh"
     user_script = tmp_path / "env.sh"
     user_script.write_text(f"source {shlex.quote(str(missing_source))}\nsource {tmp_path}/unrelated.sh\n")
-    old = add(home, "default", user_script)
+    old = add(home, "site", user_script)
     personal = tmp_path / "activate.sh"
     personal.write_text("source /not/managed\n")
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -114,14 +114,14 @@ def test_managed_repair_discovers_legacy_workspaces_and_keeps_rebuild_links(tmp_
     assert main([*args, "--dry-run"]) == 0
     preview = json.loads(capsys.readouterr().out)
     assert preview["changed"] == 2 and preview["removed"] == 2 and preview["deferred"] == 1
-    assert show(home, "default")["revision"] == old["revision"]
+    assert show(home, "site")["revision"] == old["revision"]
     assert main(args) == 0
     report = json.loads(capsys.readouterr().out)
     assert {target["kind"] for target in report["targets"]} == {"named", "workspace"}
     assert personal.read_text() == "source /not/managed\n"
     assert activation.read_text() == WORKSPACE_HEADER
 
-    repaired = show(home, "default", strict=True)
+    repaired = show(home, "site", strict=True)
     code = ('set -e; python_before=$(python3 -c "$2"); source "$1"; '
             'test "$python_before" = "$(python3 -c "$2")"; echo "${FIXTURE_ROOT-unset}"')
     identity = "import sys; print(sys.executable, sys.prefix, sys.base_prefix)"
@@ -133,7 +133,7 @@ def test_managed_repair_discovers_legacy_workspaces_and_keeps_rebuild_links(tmp_
     assert subprocess.check_output(command, env=env, text=True).strip() == "reinstalled"
     assert main(args) == 0
     assert json.loads(capsys.readouterr().out)["changed"] == 0
-    assert show(home, "default")["revision"] == repaired["revision"]
+    assert show(home, "site")["revision"] == repaired["revision"]
 
 
 def test_managed_repair_continues_after_a_broken_record(tmp_path, capsys, monkeypatch):

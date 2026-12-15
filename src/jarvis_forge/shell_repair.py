@@ -444,9 +444,47 @@ def repair_apt(home, *, dry_run=False):
     return repair_apt_profile(active_home(home), dry_run=dry_run)
 
 
-def repair_apt_profile(home, *, dry_run=False, save_unchanged=True):
+def existing_settings(rows, origin=""):
+    """Leave out search directories and files that are gone; also return one finding per value."""
+    kept_rows, found = [], []
+
+    def note(index, kind, status, reason, name, value=None):
+        found.append({"script": str(origin), "entry": index, "kind": kind, "status": status, "reason": reason,
+                      "name": name, **({} if value is None else {"value": value})})
+
+    for index, row in enumerate(rows, 1):
+        name, action, value = row["name"], row["type"], row.get("value")
+        path_list = action in {"SetPath", "PrependPath", "AppendPath"} or (
+            action == "SetEnv" and name in PATH_LISTS)
+        scalar = action == "SetEnv" and name in DIRECTORIES | EXECUTABLES | FILES
+        if (not path_list and not scalar) or name in PYTHON_SELECTION or row.get("raw"):
+            note(index, action, "unchecked", "no filesystem check defined", name)
+            kept_rows.append(row)
+            continue
+        separator = row.get("separator", os.pathsep)
+        values = value.split(separator) if path_list else [value]
+        kept = []
+        for entry in values:
+            if any(character in entry for character in "$*?["):
+                status, reason = "unchecked", "dynamic or template path"
+            else:
+                status, reason = _path_status(entry, _variable_kind(name))
+            note(index, action, "removed" if status == "invalid" else status, reason, name, entry)
+            if status != "invalid":
+                kept.append(entry)
+        if kept:
+            kept_rows.append({**row, "value": separator.join(kept)})
+    return kept_rows, found
+
+
+def repair_apt_profile(home, *, dry_run=False):
+    """Remove dead search directories from the package settings of one profile.
+
+    Each repair starts again from the settings of the last package commit, so a
+    directory that exists again comes back, and a second repair changes nothing.
+    """
     from .package_operations import _inside, locked
-    from .spack_backend import repaired_runtime_environment
+    from .spack_backend import REPAIR_HINT, check_entry, repair_entry, write_repair
 
     state_path = _inside(home, home.root / "packages.json")
 
@@ -455,56 +493,47 @@ def repair_apt_profile(home, *, dry_run=False, save_unchanged=True):
         if not state.get("spack") or not state.get("activation"):
             raise ForgeError("No Spack package environment has been published.")
         original = _inside(home, Path(state["activation"]))
-        revision = original.parent
-        operation_id = "preview"
-        directory = _inside(home, revision / "repairs" / operation_id)
-        if state.get("activation_repair"):
-            current, modifications = repaired_runtime_environment(home, state, materialize=False)
-        else:
-            current, modifications = original, _inside(home, revision / "modifications.json")
+        modifications = _inside(home, original.parent / "modifications.json")
+        # The committed scripts may be gone while their settings are intact; a
+        # copy made from the settings then replaces them. Missing settings stop here.
+        try:
+            check_entry(home, state, copy=False)
+            broken = None
+        except ForgeError as exc:
+            if exc.hint != REPAIR_HINT:
+                raise
+            broken = str(exc)
         rows = _spack_rows(modifications)
-        operation = Repair(current, directory, dry_run)
-        repaired = []
-        for index, row in enumerate(rows, 1):
-            name, action, value = row["name"], row["type"], row.get("value")
-            path_list = action in {"SetPath", "PrependPath", "AppendPath"} or (
-                action == "SetEnv" and name in PATH_LISTS)
-            scalar = action == "SetEnv" and name in DIRECTORIES | EXECUTABLES | FILES
-            if (not path_list and not scalar) or name in PYTHON_SELECTION or row.get("raw"):
-                operation._record(modifications, index, action, "unchecked", "no filesystem check defined",
-                                  name=name, entry=True)
-                repaired.append(row)
-                continue
-            separator = row.get("separator", os.pathsep)
-            values = value.split(separator) if path_list else [value]
-            kept = []
-            for entry in values:
-                if any(character in entry for character in "$*?["):
-                    status, reason = "unchecked", "dynamic or template path"
-                else:
-                    status, reason = _path_status(entry, _variable_kind(name))
-                operation._record(modifications, index, action, "removed" if status == "invalid" else status,
-                                  reason, name=name, value=entry, entry=True)
-                if status != "invalid":
-                    kept.append(entry)
-            if kept:
-                repaired.append({**row, "value": separator.join(kept)})
-        report = operation.report(changed=rows != repaired, name="apt")
-        if not dry_run and (report["changed"] or save_unchanged):
-            operation_id = new_id("repair", root=revision / "repairs")
-            directory = _inside(home, revision / "repairs" / operation_id)
-            directory.mkdir(parents=True, mode=0o700)
-            report["report"] = str(directory / "report.json")
-            selected = None
-            if report["changed"]:
-                updated = directory / "modifications.json"
-                write_text(updated, json.dumps(repaired, indent=2) + "\n")
-                selected = {**state, "activation_repair": {"id": operation_id, "sha256": digest(updated)}}
-                activation, _ = repaired_runtime_environment(home, selected)
+        operation = Repair(original, original.parent / "repairs" / "preview", dry_run)
+        repaired, operation.items = existing_settings(rows, modifications)
+        needs_copy = repaired != rows or broken is not None
+        current, damaged = (None if broken else rows), None
+        if state.get("activation_repair"):
+            try:
+                current = _spack_rows(check_entry(home, state).parent / "modifications.json")
+            except ForgeError as exc:
+                current, damaged = None, str(exc)
+        changed = (damaged is not None or current != repaired
+                   or (not needs_copy and bool(state.get("activation_repair"))))
+        report = operation.report(changed=changed, name="apt", activation=str(original))
+        if broken:
+            report["broken"] = broken
+        if damaged:
+            report["damaged"] = damaged
+        elif state.get("activation_repair"):
+            report["activation"] = str(repair_entry(home, state)[0])
+        if not dry_run and report["changed"]:
+            selected = {key: value for key, value in state.items() if key != "activation_repair"}
+            if needs_copy:
+                selected["activation_repair"] = write_repair(home, state, repaired)
+                activation, _ = repair_entry(home, selected)
+                directory = activation.parent
                 report["activation"] = str(activation)
-            write_json(directory / "report.json", report)
-            if selected:
-                write_json(state_path, selected)
+                report["report"] = str(directory / "report.json")
+                write_json(directory / "report.json", report)
+            else:
+                report["activation"] = str(original)
+            write_json(state_path, selected)
         return report
 
     if not state_path.is_file():

@@ -94,11 +94,25 @@ def installation_specs(environment, roots, policy, overwrite, *, omit_cached_bui
     return selected.values()
 
 
-def snapshot(runtime_only=False, policy=None, overwrite=(), omit_cached_build_deps=False, *, emit=True, cached_index=False):
+def run_environment(specs):
+    """Dump the run environment Spack defines for these concrete roots."""
+    import spack.user_environment as uenv
+
+    rows = []
+    for op in uenv.environment_modifications_for_specs(*specs):
+        row = {"type": type(op).__name__, "name": op.name}
+        for field in ["value", "separator", "force", "raw"]:
+            if hasattr(op, field):
+                row[field] = getattr(op, field)
+        rows.append(row)
+    return rows
+
+
+def snapshot(runtime_only=False, policy=None, overwrite=(), omit_cached_build_deps=False, *, emit=True, cached_index=False,
+             selected=None):
     import spack.environment as ev
     import spack.traverse
     import spack.store
-    import spack.user_environment as uenv
 
     environment = ev.active_environment()
     if environment is None:
@@ -153,15 +167,20 @@ def snapshot(runtime_only=False, policy=None, overwrite=(), omit_cached_build_de
         )
         if binary_index is not None:
             packages[-1]["cached"] = (not spec.external) and spec.dag_hash() in binary_index
-    modifications = []
-    if all(row["installed"] for row in packages):
-        for op in uenv.environment_modifications_for_specs(*roots):
-            row = {"type": type(op).__name__, "name": op.name}
-            for field in ["value", "separator", "force", "raw"]:
-                if hasattr(op, field):
-                    row[field] = getattr(op, field)
-            modifications.append(row)
-    document = {"packages": packages, "modifications": modifications}
+    ready = all(row["installed"] for row in packages)
+    document = {"packages": packages, "modifications": run_environment(roots) if ready else []}
+    if selected is not None and ready:
+        # An app uses only the roots its own step requested, not the whole profile.
+        def settings_of(hashes):
+            chosen = [s for s in roots if s.dag_hash() in hashes]
+            if {s.dag_hash() for s in chosen} != set(hashes):
+                raise RuntimeError("A requested package is not a root of the final environment")
+            return run_environment(chosen)
+
+        if isinstance(selected, dict):
+            document["selections"] = {name: settings_of(hashes) for name, hashes in selected.items()}
+        else:
+            document["selected_modifications"] = settings_of(selected)
     if runtime_only or policy is not None:document["inventory"]=store_inventory()
     if omit_cached_build_deps:
         document["cached_build_dependencies"] = "omit"
@@ -377,7 +396,8 @@ if __name__ == "__main__":
     elif sys.argv[1] == "trust-cache-keys":
         trust_cache_keys(sys.argv[2])
     elif sys.argv[1] in {"snapshot", "installed"}:
-        snapshot(runtime_only=sys.argv[1] == "installed")
+        snapshot(runtime_only=sys.argv[1] == "installed",
+                 selected=json.loads(sys.argv[2]) if len(sys.argv) > 2 else None)
     elif sys.argv[1] == "installation-plan":
         if len(sys.argv) > 5 or (len(sys.argv) == 5 and sys.argv[4] != "omit-cached-build-deps"):
             raise SystemExit("Unknown installation-plan option")

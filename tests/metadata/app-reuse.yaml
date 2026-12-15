@@ -1,0 +1,357 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: app-reuse
+definitions:
+- id: forge.app-reuse.unrelated-changes-reuse-the-installed-app
+  title: Unrelated changes
+  purpose: The app is reused without a solve, a run or a rebuild, and the preview
+    says the same.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_reuse.py::test_unrelated_changes_reuse_the_installed_app
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a fake package store and small CMake
+        projects built by the host compiler.
+    action: Commit another package or app, republish the activation, or edit the description.
+  criteria:
+  - id: behavior
+    expected: The app is reused without a solve, a run or a rebuild, and the preview
+      says the same.
+    verification: automated
+  failure_meaning: An install request compiles again without a reason, or keeps an
+    app that no longer matches its dependencies.
+  limitations:
+  - Packages are simulated. Real applications and NAS file systems are not exercised.
+  review:
+    status: draft
+- id: forge.app-reuse.disabled-intact-version-is-enabled-again-after-other-commits
+  title: Enable an older version
+  purpose: The disabled version is enabled without building.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_reuse.py::test_disabled_intact_version_is_enabled_again_after_other_commits
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a fake package store and small CMake
+        projects built by the host compiler.
+    action: Install two versions, commit a package and request the first version.
+  criteria:
+  - id: behavior
+    expected: The disabled version is enabled without building.
+    verification: automated
+  failure_meaning: An install request compiles again without a reason, or keeps an
+    app that no longer matches its dependencies.
+  limitations:
+  - Packages are simulated. Real applications and NAS file systems are not exercised.
+  review:
+    status: draft
+- id: forge.app-reuse.unusable-app-is-reported-and-never-handed-over
+  title: Stale and broken states
+  purpose: The list names the state and the changed object, and show --path refuses
+    the prefix.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_reuse.py::test_unusable_app_is_reported_and_never_handed_over
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a fake package store and small CMake
+        projects built by the host compiler.
+    action: Change the package, a library, the program, Python or the dependency record.
+  criteria:
+  - id: behavior
+    expected: The list names the state and the changed object, and show --path refuses
+      the prefix.
+    verification: automated
+  failure_meaning: An install request compiles again without a reason, or keeps an
+    app that no longer matches its dependencies.
+  limitations:
+  - Packages are simulated. Real applications and NAS file systems are not exercised.
+  review:
+    status: draft
+- id: forge.app-reuse.broken-dependency-is-rebuilt-before-its-consumer
+  title: Rebuild in dependency order
+  purpose: The preview and the run rebuild the required app first. A working consumer
+    still protects it.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_reuse.py::test_broken_dependency_is_rebuilt_before_its_consumer
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a fake package store and small CMake
+        projects built by the host compiler.
+    action: Replace a library used by the required app, then request the consumer.
+  criteria:
+  - id: behavior
+    expected: The preview and the run rebuild the required app first. A working consumer
+      still protects it.
+    verification: automated
+  failure_meaning: An install request compiles again without a reason, or keeps an
+    app that no longer matches its dependencies.
+  limitations:
+  - Packages are simulated. Real applications and NAS file systems are not exercised.
+  review:
+    status: draft
+- id: forge.app-reuse.switching-a-shared-preset-keeps-programs-that-did-not-change
+  title: Two presets, one checkout
+  purpose: A preset switch changes no state. An overwritten program is broken.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_reuse.py::test_switching_a_shared_preset_keeps_programs_that_did_not_change
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a fake package store and small CMake
+        projects built by the host compiler.
+    action: Build two presets in one checkout and edit one program by hand.
+  criteria:
+  - id: behavior
+    expected: A preset switch changes no state. An overwritten program is broken.
+    verification: automated
+  failure_meaning: An install request compiles again without a reason, or keeps an
+    app that no longer matches its dependencies.
+  limitations:
+  - Packages are simulated. Real applications and NAS file systems are not exercised.
+  review:
+    status: draft
+- id: forge.app-reuse.failed-install-resumes-after-an-unrelated-package-commit
+  title: Resume after another commit
+  purpose: The same run continues and keeps its CMake configuration.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_reuse.py::test_failed_install_resumes_after_an_unrelated_package_commit
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a fake package store and small CMake
+        projects built by the host compiler.
+    action: Commit a package between a failed and a repeated install.
+  criteria:
+  - id: behavior
+    expected: The same run continues and keeps its CMake configuration.
+    verification: automated
+  failure_meaning: An install request compiles again without a reason, or keeps an
+    app that no longer matches its dependencies.
+  limitations:
+  - Packages are simulated. Real applications and NAS file systems are not exercised.
+  review:
+    status: draft
+- id: forge.app-reuse.resume-starts-again-at-the-first-step-that-no-longer-holds
+  title: Resume after a real change
+  purpose: The program is compiled again against the current dependency.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_reuse.py::test_resume_starts_again_at_the_first_step_that_no_longer_holds
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a fake package store and small CMake
+        projects built by the host compiler.
+    action: Replace a package at the same path with old timestamps, or change the
+      compiler.
+  criteria:
+  - id: behavior
+    expected: The program is compiled again against the current dependency.
+    verification: automated
+  failure_meaning: An install request compiles again without a reason, or keeps an
+    app that no longer matches its dependencies.
+  limitations:
+  - Packages are simulated. Real applications and NAS file systems are not exercised.
+  review:
+    status: draft
+- id: forge.app-reuse.killed-install-is-interrupted-and-resumes
+  title: Killed process
+  purpose: The unfinished app is listed as interrupted and the same run resumes.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_reuse.py::test_killed_install_is_interrupted_and_resumes
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a fake package store and small CMake
+        projects built by the host compiler.
+    action: End the process without any cleanup during a step.
+  criteria:
+  - id: behavior
+    expected: The unfinished app is listed as interrupted and the same run resumes.
+    verification: automated
+  failure_meaning: An install request compiles again without a reason, or keeps an
+    app that no longer matches its dependencies.
+  limitations:
+  - Packages are simulated. Real applications and NAS file systems are not exercised.
+  review:
+    status: draft
+- id: forge.app-reuse.failed-rebuild-keeps-the-app-and-reports-the-last-failure
+  title: Failed rebuild
+  purpose: The app stays ready and enabled; the failed step and reason are shown separately.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_reuse.py::test_failed_rebuild_keeps_the_app_and_reports_the_last_failure
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a fake package store and small CMake
+        projects built by the host compiler.
+    action: Fail a requested rebuild, then repeat it successfully.
+  criteria:
+  - id: behavior
+    expected: The app stays ready and enabled; the failed step and reason are shown
+      separately.
+    verification: automated
+  failure_meaning: An install request compiles again without a reason, or keeps an
+    app that no longer matches its dependencies.
+  limitations:
+  - Packages are simulated. Real applications and NAS file systems are not exercised.
+  review:
+    status: draft
+- id: forge.app-reuse.running-build-is-shown-as-building-and-cannot-start-twice
+  title: Running build
+  purpose: The app is building while the lock is held, and a second install is refused.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_reuse.py::test_running_build_is_shown_as_building_and_cannot_start_twice
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a fake package store and small CMake
+        projects built by the host compiler.
+    action: Hold the app lock from another file handle.
+  criteria:
+  - id: behavior
+    expected: The app is building while the lock is held, and a second install is
+      refused.
+    verification: automated
+  failure_meaning: An install request compiles again without a reason, or keeps an
+    app that no longer matches its dependencies.
+  limitations:
+  - Packages are simulated. Real applications and NAS file systems are not exercised.
+  review:
+    status: draft
+- id: forge.app-reuse.requested-parameters-stay-until-they-are-changed
+  title: Parameters
+  purpose: Later commands keep the chosen parameters until a new value is given.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_reuse.py::test_requested_parameters_stay_until_they_are_changed
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a fake package store and small CMake
+        projects built by the host compiler.
+    action: Install with a parameter, repeat, upgrade, then change the value.
+  criteria:
+  - id: behavior
+    expected: Later commands keep the chosen parameters until a new value is given.
+    verification: automated
+  failure_meaning: An install request compiles again without a reason, or keeps an
+    app that no longer matches its dependencies.
+  limitations:
+  - Packages are simulated. Real applications and NAS file systems are not exercised.
+  review:
+    status: draft
+- id: forge.app-reuse.changed-source-is-a-new-request-for-a-healthy-app
+  title: Changed source
+  purpose: The installed app stays ready; the request plans a rebuild and names the
+    sources.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_reuse.py::test_changed_source_is_a_new_request_for_a_healthy_app
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a fake package store and small CMake
+        projects built by the host compiler.
+    action: Edit a local source file after the installation.
+  criteria:
+  - id: behavior
+    expected: The installed app stays ready; the request plans a rebuild and names
+      the sources.
+    verification: automated
+  failure_meaning: An install request compiles again without a reason, or keeps an
+    app that no longer matches its dependencies.
+  limitations:
+  - Packages are simulated. Real applications and NAS file systems are not exercised.
+  review:
+    status: draft
+- id: forge.app-reuse.upstream-recipe-refresh-does-not-rebuild-its-consumer
+  title: Refreshed upstream recipe
+  purpose: The consumer is reused because its recorded upstream did not change.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_reuse.py::test_upstream_recipe_refresh_does_not_rebuild_its_consumer
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a fake package store and small CMake
+        projects built by the host compiler.
+    action: Edit the recipe of a required app without rebuilding it.
+  criteria:
+  - id: behavior
+    expected: The consumer is reused because its recorded upstream did not change.
+    verification: automated
+  failure_meaning: An install request compiles again without a reason, or keeps an
+    app that no longer matches its dependencies.
+  limitations:
+  - Packages are simulated. Real applications and NAS file systems are not exercised.
+  review:
+    status: draft
+- id: forge.app-reuse.removed-app-can-be-installed-again
+  title: Install after removal
+  purpose: A managed app is built again; verified files in a user workspace are registered
+    again.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_reuse.py::test_removed_app_can_be_installed_again
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a fake package store and small CMake
+        projects built by the host compiler.
+    action: Remove an app and repeat the installation.
+  criteria:
+  - id: behavior
+    expected: A managed app is built again; verified files in a user workspace are
+      registered again.
+    verification: automated
+  failure_meaning: An install request compiles again without a reason, or keeps an
+    app that no longer matches its dependencies.
+  limitations:
+  - Packages are simulated. Real applications and NAS file systems are not exercised.
+  review:
+    status: draft
+- id: forge.app-reuse.publication-failure-after-the-build-is-the-last-attempt
+  title: Publication failure
+  purpose: The run is recorded as failed and the next install completes.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_reuse.py::test_publication_failure_after_the_build_is_the_last_attempt
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a fake package store and small CMake
+        projects built by the host compiler.
+    action: Fail the profile update after a successful build.
+  criteria:
+  - id: behavior
+    expected: The run is recorded as failed and the next install completes.
+    verification: automated
+  failure_meaning: An install request compiles again without a reason, or keeps an
+    app that no longer matches its dependencies.
+  limitations:
+  - Packages are simulated. Real applications and NAS file systems are not exercised.
+  review:
+    status: draft
+- id: forge.app-reuse.show-explains-relations-and-the-last-attempt
+  title: Explain one app
+  purpose: The details list required apps, packages, consumers and the dependency
+    path.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_reuse.py::test_show_explains_relations_and_the_last_attempt
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a fake package store and small CMake
+        projects built by the host compiler.
+    action: Show a producer and consumer before and after a package change.
+  criteria:
+  - id: behavior
+    expected: The details list required apps, packages, consumers and the dependency
+      path.
+    verification: automated
+  failure_meaning: An install request compiles again without a reason, or keeps an
+    app that no longer matches its dependencies.
+  limitations:
+  - Packages are simulated. Real applications and NAS file systems are not exercised.
+  review:
+    status: draft

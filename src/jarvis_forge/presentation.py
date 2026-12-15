@@ -260,6 +260,27 @@ def package_change_plan(console, changes, *, verbose=False, indent=""):
         line(console, indent + message)
 
 
+def kept(console, rows):
+    """Say why something unused stays: an enabled app still loads it."""
+    from .app_dependencies import chains
+
+    for chain in chains(rows or []):
+        line(console, "  Kept for " + chain)
+
+
+def apt_autoremove(console, values):
+    changes = values["changes"]
+    line(console, "APT autoremove: " + ("preview" if values.get("dry_run") else str(values.get("status", "completed"))), style="bold")
+    package_change_plan(console, changes, verbose=True, indent="  ")
+    if not changes.get("remove"):
+        line(console, "  Nothing to remove.")
+    kept(console, values.get("kept"))
+    if values.get("activation"):
+        field(console, "activation", values.get("environment_activation", values["activation"]))
+    if values.get("path"):
+        field(console, "logs", values["path"])
+
+
 def apt_transaction(console, command, values):
     preview = values.get("dry_run")
     line(console, f"APT {command.removeprefix('apt ')}: " + ("preview" if preview else str(values.get("status", "completed"))), style="bold")
@@ -267,6 +288,9 @@ def apt_transaction(console, command, values):
         line(console, "Requests: " + (", ".join(values["roots"]) or "none"))
     if preview and values.get("backend") == "homebrew":
         line(console, "To install with Homebrew: " + (", ".join(values["would_install"]) or "none"))
+    if preview:
+        package_change_plan(console, values.get("changes", {}), verbose=True)
+    kept(console, values.get("kept"))
     for reason in values.get("deferred_roots", {}).values():
         line(console, "  " + reason)
     if "packages" in values:
@@ -352,7 +376,7 @@ def _step_detail(step):
     options = step.get("with") or {}
     if step.get("uses") == "apt.install":
         specs = options.get("specs") or []
-        return f"{len(specs)} packages into the active apt environment"
+        return f"{len(specs)} packages into the profile"
     if step.get("uses") == "cmake.project":
         bits = []
         phases = options.get("phases") or []
@@ -636,6 +660,33 @@ def _app_table(console, headers, rows):
         line(console, "    " + str(row[-1]))
 
 
+def last_attempt(console, attempt):
+    """Explain the newest run when it did not produce the installed app."""
+    if not attempt or attempt["status"] == "passed":
+        return
+    step = f" at step {attempt['step']}" if attempt.get("step") else ""
+    line(console, f"  Last build {attempt['status']}{step}.", style="yellow")
+    if attempt.get("reason"):
+        line(console, "    " + attempt["reason"].splitlines()[0], style="dim")
+    line(console, "    log  " + attempt["log"], style="dim")
+
+
+def build_states(console, artifacts, unfinished=()):
+    """List what needs attention after the table of installed apps."""
+    for row in artifacts:
+        attempt = row.get("last_attempt") or {}
+        if row.get("reason") or attempt.get("status") not in (None, "passed"):
+            line(console)
+            line(console, f"{row['name']} {row['version']}: {row['status']}", style="bold")
+            if row.get("reason"):
+                line(console, "  " + row["reason"])
+            last_attempt(console, attempt)
+    for row in unfinished:
+        line(console)
+        line(console, f"{row['name']} {row['version']}: not installed", style="bold")
+        last_attempt(console, row["last_attempt"])
+
+
 def build_artifacts(console, artifacts, *, installed=False):
     if not artifacts:
         line(console, "No apps installed in this profile." if installed else "No recorded build artifacts.")
@@ -704,10 +755,10 @@ def build_result(console, values, prog, resume_command, *, handed_off=False):
     if workspace_activation and not handed_off:
         line(console, shlex.join(["source", str(Path(values["workspace"]) / "activate.sh")]))
     if status == "passed" and values.get("environment_entry"):
-        line(console, "Added to the apt environment:")
+        line(console, "Added to the default environment:")
         line(console, "  " + values["environment_entry"])
     elif status == "passed" and values.get("environment_entry_error"):
-        line(console, "Could not add this installation to the apt environment.")
+        line(console, "Could not add this installation to the default environment.")
         line(console, "  " + values["environment_entry_error"])
     field(console, "build_log", str(Path(values["attempt"]) / "build.log"))
     if failed_step:
@@ -730,6 +781,8 @@ def shell_repair(console, values):
             line(console, f"  {target['kind']} {target['name']} · {state}")
             for reason in target.get("deferred_roots", {}).values():
                 line(console, "    " + reason, style="dim")
+            for entry in target.get("entries", ()):
+                line(console, "    rewrote " + entry, style="dim")
             if target.get("report"):
                 line(console, "    " + target["report"], style="dim")
         return
@@ -745,94 +798,14 @@ def shell_repair(console, values):
             line(console, f"  {name}{target} · {item['reason']}")
             location = f" entry {item['entry']}" if "entry" in item else f":{item['line']}"
             line(console, f"    {item['script']}{location}", style="dim")
+    for entry in values.get("entries", ()):
+        line(console, ("  would rewrite " if preview else "  rewrote ") + entry)
+    for problem in values.get("problems", ()):
+        line(console, "  " + problem["message"], style="red")
     if values.get("backup"):
         line(console, "Backup " + values["backup"])
     if values.get("report"):
         line(console, "Report " + values["report"])
-
-
-def environment_list(console, environments, profiles):
-    if not environments:
-        line(console, "No shell environments.")
-    else:
-        line(console, f"Environments ({len(environments)})", style="bold")
-        for item in environments:
-            line(console, f"  {item['name']} [{item.get('status') or 'ready'}]")
-            if item.get("description"):
-                line(console, "    " + item["description"])
-            if item.get("path"):
-                line(console, "    " + item["path"], style="dim")
-    line(console)
-    line(console, "Load one with jforge env switch <name>. Use apt for packages.", style="dim")
-    line(console, "Show metadata with jforge env metadata <name>.", style="dim")
-    line(console)
-    apt_profile_list(console, profiles)
-
-
-def environment_metadata(console, record, path):
-    kind = record.get("kind") or "shell"
-    line(console, f"{record.get('name', 'environment')} [{kind}]", style="bold")
-    if record.get("description"):
-        line(console, "  " + record["description"])
-    line(console)
-    field(console, "metadata", path)
-    if record.get("activation"):
-        field(console, "activation", record["activation"])
-    if record.get("profile"):
-        field(console, "profile", record["profile"])
-    field(console, "revision", record.get("revision"))
-    backend = record.get("backend_activation")
-    if backend:
-        field(console, "packages" if kind == "apt" else "revision_script", backend)
-    builds = record.get("builds") if isinstance(record.get("builds"), list) else []
-    line(console, f"Builds ({len(builds)}):", style="bold")
-    if not builds:
-        line(console, "  none")
-    for item in builds:
-        if not isinstance(item, dict):
-            line(console, "  " + scalar(item))
-            continue
-        title = app_name(item.get("build_id") or "build")
-        output = item.get("output")
-        if output and output != title:
-            title += " · " + str(output)
-        line(console, "  " + title)
-        if item.get("artifact_id"):
-            line(console, "    artifact " + str(item["artifact_id"]), style="dim")
-        if item.get("activation"):
-            line(console, "    " + item["activation"], style="dim")
-    if kind == "apt":
-        omitted = record.get("omitted_builds")
-        names = [item for item in omitted if isinstance(item, str)] if isinstance(omitted, list) else []
-        line(console, f"Omitted ({len(names)}):", style="bold")
-        if not names:
-            line(console, "  none")
-        for item in names:
-            line(console, "  " + app_name(item))
-
-
-def environment_selection(console, command, values):
-    if command == "env detach":
-        line(console, "Detached.", style="bold")
-        if values.get("previous"):
-            field(console, "previous", values["previous"])
-    elif command == "env drop":
-        line(console, "Removed from the apt environment: " + app_name(values["build_id"]), style="bold")
-        field(console, "path", values["path"])
-        if values.get("description"):
-            field(console, "description", values["description"])
-    else:
-        line(console, "Selected environment: " + str(values.get("selected")), style="bold")
-        if values.get("description"):
-            field(console, "description", values["description"])
-        field(console, "path", values["path"])
-    if values.get("shell") == "pending":
-        line(console, "This shell applies the change when the command returns.")
-    elif values.get("shell") == "unchanged" and command == "env drop":
-        line(console, "The apt file no longer sources it. This shell is unchanged.")
-    elif values.get("shell") == "unchanged":
-        line(console, "Saved for new shells. This shell is unchanged.")
-        line(console, 'Load the hook with: eval "$(command jforge shell-init)"', style="dim")
 
 
 def _card_title(card):
@@ -1074,8 +1047,11 @@ def profile_check(console, values):
     line(console, f"{host['system']} {host['version']} · {host['machine']}", style="bold")
     for profile in values["profiles"]:
         line(console, f"  {profile.get('id', profile['name'])} · {profile['status']}")
-        if profile.get("reason"):
-            line(console, "    " + profile["reason"])
+        problems = profile.get("problems") or ([{"message": profile["reason"]}] if profile.get("reason") else [])
+        for problem in problems:
+            line(console, "    " + problem["message"])
+            if problem.get("hint"):
+                line(console, "    Try: " + problem["hint"].replace("\n", "; "), style="dim")
     if values.get("default"):
         field(console, "default profile", values["default"])
 
@@ -1093,14 +1069,21 @@ def app_operation(console,command,values):
     line(console,f"{command.capitalize()} · {status}",style='bold')
     rows=values.get('apps',[])
     if rows:
-        _app_table(console,['App','Version','State','Location'],
-                   [[row.get('name',row.get('app','')),str(row.get('version','')),
-                     'ON' if row.get('enabled') else 'OFF' if 'enabled' in row else 'planned',
-                     str(row.get('prefix',''))] for row in rows])
+        if 'action' in rows[0]:
+            _app_table(console,['App','Version','Action','Reason'],
+                       [[row['name'],str(row.get('version','')),row['action'],row.get('reason') or ''] for row in rows])
+        else:
+            _app_table(console,['App','Version','State','Location'],
+                       [[row.get('name',row.get('app','')),str(row.get('version','')),
+                         'ON' if row.get('enabled') else 'OFF' if 'enabled' in row else 'planned',
+                         str(row.get('prefix',''))] for row in rows])
     elif status=='passed':line(console,'  No app changes.')
+    kept(console,values.get('kept'))
     if values.get('error'):
         error=values['error'];line(console,error.get('message','') if isinstance(error,dict) else str(error),style='red')
     if values.get('activation'):field(console,'activation',values['activation'])
+    for row in values.get('needs_rebuild',[]):
+        line(console,f"{row['name']} {row['version']} still uses the previous build. Run jforge build install {row['name']}@{row['version']}.",style='yellow')
     for run in values.get('runs',[]):
         if run.get('attempt'):field(console,'log',str(Path(run['attempt'])/'build.log'))
     for plan in values.get('plans',[]):
@@ -1117,8 +1100,15 @@ def render(console, command, values):
         app_operation(console,command,values);return
     if command=='build show' and 'app' in values:
         row=values['app'];line(console,f"{row['name']} {row['version']} · {'ON' if row.get('enabled') else 'OFF'}",style='bold')
+        field(console,'status',row['status'])
+        if row.get('reason'):line(console,'  '+row['reason'],style='yellow')
+        if row.get('dependency_path'):field(console,'affected by',' → '.join([row['name'],*row['dependency_path']]))
         field(console,'prefix',row['prefix'])
         if row.get('workspace'):field(console,'workspace',row['workspace'])
+        if row.get('requires'):field(console,'requires',', '.join(f"{app['name']} {app['version']}" for app in row['requires']))
+        if row.get('required_by'):field(console,'required by',', '.join(row['required_by']))
+        if row.get('packages'):field(console,'packages',', '.join(f"{item['name']}@{item['version']}" for item in row['packages']))
+        last_attempt(console,row.get('last_attempt'))
         return
     if command=='apt show':
         package=values['package'];line(console,package['name'],style='bold')
@@ -1226,6 +1216,7 @@ def render(console, command, values):
         return
     if command == "build list" and values.get("view") == "installed":
         build_artifacts(console, values["builds"], installed=True)
+        build_states(console, values["builds"], values.get("unfinished", []))
         return
     if command in {"build list", "build update", "build search"}:
         build_catalog(console, command, values)
@@ -1253,18 +1244,17 @@ def render(console, command, values):
     if command in {"apt install", "apt reinstall", "apt remove", "apt upgrade", "apt full-upgrade", "apt satisfy", "apt check"}:
         apt_transaction(console, command, values)
         return
+    if command == "apt autoremove":
+        apt_autoremove(console, values)
+        return
     if command == "apt update":
         apt_update(console, values)
         return
-    if command == "env list" and "profiles" in values:
-        environment_list(console, values["environments"], values["profiles"])
-        return
-    if command in {"env switch", "env detach", "env drop"}:
-        environment_selection(console, command, values)
-        return
-    if command == "env metadata" and "metadata" in values:
-        environment_metadata(console, values["metadata"], values.get("path"))
-        return
+    if command.startswith("env "):
+        from .env_presentation import render as environment
+
+        if environment(console, command, values):
+            return
     if command in {"apt profile", "apt switch"} and "environments" in values:
         presets = values.get("presets") or []
         if presets:

@@ -344,6 +344,13 @@ def selection(base):
             ForgeError("Several profiles are selected for this machine.", hint=hint)
         )
     if len(names) == 1:
+        if len({str(item.get("environment")) for item in found}) > 1:
+            raise _mark_selection(
+                ForgeError(
+                    f"Several environments of profile {found[0]['id']} are selected for this machine.",
+                    hint=f"jforge profile use {found[0]['id']}",
+                )
+            )
         return found[0]
     if rejected:
         raise rejected[0]
@@ -377,6 +384,21 @@ def clear_default(base):
         if index.get("schema_version") != 3 or not isinstance(index.get("hosts"), dict):
             raise ForgeError(f"Invalid profile selection index: {path}")
         index["hosts"] = _retain_other_machines(index["hosts"], host())
+        write_json(path, index)
+
+
+def save_choice(base, name, environment):
+    """Write this host's row; the rows of other machines stay as they are."""
+    from .paths import directory_lock
+
+    path = selection_path(base)
+    with directory_lock(path.parent, ".selection.lock"):
+        index = read_json(path) if path.is_file() else {"schema_version": 3, "hosts": {}}
+        if index.get("schema_version") != 3 or not isinstance(index.get("hosts"), dict):
+            raise ForgeError(f"Invalid profile selection index: {path}")
+        current = host()
+        index["hosts"] = _retain_other_machines(index["hosts"], current)
+        index["hosts"][_host_id(current)] = {"id": name, "host": current, "environment": environment}
         write_json(path, index)
 
 
@@ -665,28 +687,17 @@ def _prepare_tools(base, profile, *, target=None, stage=None, jobs=None, timeout
                 data["toolchain"], data["fingerprints"] = _mac_install(
                     path, base, definition, jobs, timeout, progress, confirm
                 )
+            from .profile_entry import tools_identity, tools_text
+
             bin_dir = path.root / "bin"
             bin_dir.mkdir(exist_ok=True)
             for command, executable in _commands(data).items():
                 link = bin_dir / command
                 link.unlink(missing_ok=True)
                 link.symlink_to(executable)
-            script = [
-                "#!/usr/bin/env bash",
-                "export PATH=" + shlex.quote(str(bin_dir)) + "${PATH:+:$PATH}",
-            ]
-            script += [
-                f"export {key}={shlex.quote(value)}"
-                for key, value in data["toolchain"]["drivers"].items()
-            ]
-            if paths := _runtime_dirs(data):
-                script += [
-                    "export LD_LIBRARY_PATH="
-                    + shlex.quote(":".join(paths))
-                    + "${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-                ]
-            write_text(path.root / "activate.sh", "\n".join(script) + "\nreturn 0\n")
-            data.update(status="ready", activation=str(path.root / "activate.sh"))
+            data.update(activation=str(path.root / "activate.sh"))
+            write_text(path.root / "activate.sh", tools_text(data))
+            data.update(status="ready", entry_identity=tools_identity(path.root / "activate.sh"))
             write_json(marker, data)
             return data
         except BaseException:
@@ -812,23 +823,16 @@ def create(base, name, *, stage=None, target=None, jobs=None, timeout=14400, cac
 
 
 def refresh_activation(profile):
-    from .env_entries import _activation_text
-    from .package_operations import environment_path
+    from .profile_entry import refresh
 
     data = record(profile)
     if not data:
-        return
-    platform_data = tools_record(profile)
-    scripts = [environment_path(profile), platform_data["activation"]]
-    # External apps deliberately stay out of the profile activation.
-    for app in data.get("apps", []):
-        if app.get("enabled") and not app.get("external"):
-            scripts.append(app["activation"])
-    target = profile.root / "activate.sh"
-    text = _activation_text(data["id"], scripts, managed=data, activation=target)
-    if not target.is_file() or target.read_text() != text:
-        write_text(target, text)
-    return str(target)
+        return None
+    entry = refresh(profile, data)
+    from .env_instances import sync_default
+
+    sync_default(profile)
+    return entry
 
 
 def build_environment(profile, data, environment):
@@ -873,13 +877,17 @@ def check(base, name=None):
             continue
         installed = record(_scoped_home(base, "profiles", key))
         if installed and installed.get("status") == "ready":
+            from .profile_entry import problems
+
+            scope = _scoped_home(base, "profiles", key)
             try:
-                verify(_scoped_home(base, "profiles", key), installed)
+                verify(scope, installed)
                 validate_python(installed, os.environ)
+                found = problems(base, scope, installed)
             except ForgeError as exc:
-                rows.append({"name": key, "backend": preset["backend"], "status": "blocked", "reason": str(exc)})
-            else:
-                rows.append({"name": key, "backend": preset["backend"], "status": "ready", "reason": None})
+                found = [{"part": "profile", "message": str(exc), "hint": exc.hint, "repairable": False}]
+            rows.append({"name": key, "backend": preset["backend"], "status": "blocked" if found else "ready",
+                         "reason": found[0]["message"] if found else None, "problems": found})
             continue
         try:
             _prerequisites(base, preset, host())
@@ -911,6 +919,23 @@ def check(base, name=None):
     }
 
 
+def swap_choices(base, rows, *, undo=False):
+    """Exchange saved environment choices, host by host; a row that changed meanwhile stays."""
+    from .paths import directory_lock
+
+    path = selection_path(base)
+    with directory_lock(path.parent, ".selection.lock"):
+        index = _selection_index(base)
+        for key, (before, after) in rows.items():
+            if undo:
+                before, after = after, before
+            row = (index or {}).get("hosts", {}).get(key)
+            if row and row.get("environment") == before:
+                row["environment"] = after
+        if index and rows:
+            write_json(path, index)
+
+
 def set_default(base, name):
     from .paths import directory_lock
     from .build_apps import locked as app_locked
@@ -926,23 +951,11 @@ def set_default(base, name):
         if not data:
             raise ForgeError(f"No profile named {name}.", hint="jforge profile")
         with app_locked(profile):
-            verify(profile, data)
-            validate_python(data, os.environ)
-        with directory_lock(base.root / "profiles", ".selection.lock"):
-            path = selection_path(base)
-            index = (
-                read_json(path)
-                if path.is_file()
-                else {"schema_version": 3, "hosts": {}}
-            )
-            if index.get("schema_version") != 3 or not isinstance(
-                index.get("hosts"), dict
-            ):
-                raise ForgeError(f"Invalid profile selection index: {path}")
-            current = host()
-            index["hosts"] = _retain_other_machines(index["hosts"], current)
-            index["hosts"][_host_id(current)] = {"id": name, "host": current}
-            write_json(path, index)
+            from .profile_entry import handoff
+
+            handoff(base, profile, data)
+        # Selecting a profile always selects its default environment.
+        save_choice(base, name, {"type": "default", "name": "default"})
     return {
         **data,
         "activation": str(profile.root / "activate.sh"),
@@ -958,16 +971,36 @@ def build(base, name, **kwargs):
 
 
 def sync_definition(profile):
-    """Keep the editable profile description current with the committed state."""
+    """Keep the readable profile description current with the committed state.
+
+    A profile created before this projection existed, or a test stand-in that
+    never wrote the file, still receives it. The committed records stay valid
+    if this write fails later.
+    """
     import yaml
 
-    file = profile.root / "profile.yaml"
-    if not file.is_file():
-        return
     data = record(profile)
-    state = read_json(profile.root / "packages.json").get(data["backend"], {})
-    definition = yaml.safe_load(file.read_text())
-    definition["packages"] = state.get("roots", [])
+    if not data:
+        return
+    file = profile.root / "profile.yaml"
+    packages = profile.root / "packages.json"
+    state = read_json(packages).get(data["backend"], {}) if packages.is_file() else {}
+    if file.is_file():
+        definition = yaml.safe_load(file.read_text()) or {}
+        if not isinstance(definition, dict):
+            raise ForgeError(f"Profile description is not a mapping: {file}")
+    else:
+        python = data.get("python") or {}
+        definition = {
+            "schema_version": 3,
+            "name": data["name"],
+            "preset": data.get("preset", data["name"]),
+            "python": python.get("version") if isinstance(python, dict) else None,
+        }
+    from .env_instances import direct_roots, summaries
+
+    definition["packages"] = direct_roots(state)
+    definition["environments"] = summaries(profile)
     definition["apps"] = [
         {
             "name": app["name"],
@@ -1009,27 +1042,31 @@ def remove(base, name, *, dry_run=False, confirm=None):
             if confirm:
                 confirm()
             file = selection_path(base)
-            index = read_json(file) if file.is_file() else None
-            if index is not None:
-                if index.get("schema_version") != 3 or not isinstance(
-                    index.get("hosts"), dict
-                ):
-                    raise ForgeError(f"Invalid selection index: {file}")
-                index["hosts"] = {
-                    key: row for key, row in index["hosts"].items() if row["id"] != name
-                }
+            _selection_index(base)  # An index that cannot be read stops the removal before it starts.
             from .scope_locks import lease
             from .scope_cleanup import delete
             if target.root.exists():
+                brew = target.root / "homebrew.json"
+                shared = read_json(brew) if brew.is_file() and not brew.is_symlink() else None
                 with lease(target, exclusive=True):
                     with app_locked(target), locked(target):
                         pass
                     delete(base, target)
+                if shared:
+                    from . import homebrew_backend
+                    try:
+                        homebrew_backend.release(shared, str(target.root))
+                    except (ForgeError, OSError):
+                        pass  # Readers ignore the references of a profile without packages.json.
             else:
                 from .scope_cleanup import receipt
                 receipt(base, target).unlink(missing_ok=True)
-            if index is not None:
-                write_json(file, index)
+            with directory_lock(file.parent, ".selection.lock"):
+                if index := _selection_index(base):
+                    index["hosts"] = {
+                        key: row for key, row in index["hosts"].items() if row["id"] != name
+                    }
+                    write_json(file, index)
     return {"name": name, "path": str(target.root), "dry_run": dry_run}
 
 

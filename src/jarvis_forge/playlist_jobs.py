@@ -12,10 +12,10 @@ import sys
 import time
 from urllib.parse import quote
 
-from . import cmake, playlist_collections as collections, playlist_commands, playlist_library as library, testing
+from . import env_runtime, playlist_collections as collections, playlist_commands, playlist_library as library, testing
 from .builds import file_lock
 from .paths import named_path
-from .storage import ForgeError, ForgeHome, digest, identifier, new_id, now, read_json, write_json
+from .storage import ForgeError, ForgeHome, digest, fingerprint, identifier, new_id, now, read_json, write_json
 
 
 ACTIVE = {"queued", "running"}
@@ -74,7 +74,7 @@ def _submit(home, selected, *, name=None, cases=(), jobs=1, environment=None, fr
     members = collections._closure(cases, by_id)
     if not members:
         raise ForgeError("Select at least one case to run.")
-    units = _units(inventory, by_id, members, environment or (item or {}).get("environment"))
+    units = _units(home, inventory, by_id, members, environment or (item or {}).get("environment"))
     # A live profile entry must retain its gate semantics in jforge test run.
     profile_ref = name if item and not item.get("stored") else None
     if item and len(item.get("entries", [])) == 1:
@@ -105,7 +105,7 @@ def _submit(home, selected, *, name=None, cases=(), jobs=1, environment=None, fr
     return initial
 
 
-def _units(inventory, by_id, members, environment):
+def _units(home, inventory, by_id, members, environment):
     projects = {project["id"]: project for project in inventory["projects"]}
     grouped = defaultdict(list)
     for case_id in members:
@@ -117,6 +117,8 @@ def _units(inventory, by_id, members, environment):
         source = next(item for item in project["sources"] if item["id"] == sid)
         unit = {"project": pid, "root": project["root"], "source": source,
                 "environment": environment or source.get("env") or project.get("environment"), "cases": ids}
+        config = {}
+        card_dir = None
         if source["kind"] == "test":
             card = (Path(project["root"]) / source["path"]).resolve()
             if not card.is_relative_to(project["root"]):
@@ -125,9 +127,12 @@ def _units(inventory, by_id, members, environment):
             if digest(card) != revision:
                 raise ForgeError(f"Test card changed during playlist submission: {card}")
             loaded = testing.load_card(card)
+            config = loaded["environment"]
+            card_dir = card.parent
             names = [item.rsplit("/", 1)[1] for item in ids]
             testing.check_intersections(loaded, testing.select(loaded, groups=names)["ids"])
             unit.update(card=str(card), sha256=revision)
+        unit["environment_binding"] = env_runtime.queued_binding(home, unit["environment"], config, card_dir)
         units.append(unit)
     return units
 
@@ -333,9 +338,18 @@ def _steps(home, directory, unit, fresh, jobs):
     test = source["kind"] == "test"
     env = {**os.environ, "JFORGE_PLAYLIST_JOB": directory.parent.name} if test else None
     ids = [case.rsplit("/", 1)[1] for case in unit["cases"]]
+    expected = unit.get("environment_binding")
     if test:
         if digest(Path(unit["card"])) != unit["sha256"]:
             raise ForgeError(f"Test card changed after submission: {unit['card']}")
+        card = Path(unit["card"])
+        config = testing.load_card(card)["environment"]
+        env_runtime.check(expected, env_runtime.queued_binding(home, unit["environment"], config, card.parent))
+        # The test CLI resolves the name in a new process. Check again there,
+        # before sourcing its script, even if the worker already verified it.
+        env.pop("_JFORGE_PLAYLIST_BINDING", None)
+        if expected is not None:
+            env["_JFORGE_PLAYLIST_BINDING"] = fingerprint(expected)
         argv = [sys.executable, "-m", "jarvis_forge", "--home", str(home.root), "--json", "test", "run", unit["card"]]
         if unit.get("profile"):
             argv.extend(("--profile", unit["profile"]))
@@ -354,8 +368,10 @@ def _steps(home, directory, unit, fresh, jobs):
         replacements = {"${request}": str(request), "${result_dir}": str(directory)}
         argv = playlist_commands.command_argv([replacements.get(part, part) for part in source["run"]])
         if unit["environment"]:
-            from .environment_registry import show
-            env = cmake.capture(show(home, unit["environment"], strict=True)["activation"])
+            name = unit["environment"]
+            record = env_runtime.resolve(home, name)
+            env_runtime.check(expected, env_runtime.binding(name, record))
+            env = env_runtime.capture(home, name, record)
     code = _invoke(argv, directory, unit["root"], env, test=test,
                    observe=(lambda: _observe_test(home, directory, unit, acceptance_id)) if test else None)
     if code in (130, -signal.SIGINT) or (directory.parent / "cancel").exists():

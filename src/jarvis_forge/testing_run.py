@@ -722,8 +722,10 @@ class _CardRun:
         if project_metadata(self.project)["digest"] != self.test_metadata["digest"]:
             raise ForgeError("Metadata changed while preparing the run. Run again.", code=409)
         card = self.card
+        previous_origin = None if self.previous is None else (self.previous["request"].get("environment") or {})
         environment, observed, origin, script, name = checker.prepare_environment(
-            self.home, self.directory, card["environment"], Path(card["path"]).parent, self.plan["environment_name"])
+            self.home, self.directory, card["environment"], Path(card["path"]).parent, self.plan["environment_name"],
+            expected_binding=os.environ.get("_JFORGE_PLAYLIST_BINDING"), previous_origin=previous_origin)
         self.environment, self.observed, self.origin, self.script = environment, observed, origin, script
         self.python = observed.get("python", {})
         if not self.python.get("path"):

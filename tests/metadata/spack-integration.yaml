@@ -1,0 +1,62 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: spack-integration
+definitions:
+- id: forge.spack-integration.real-plan-keeps-build-tools-out-of-the-runtime
+  title: Real plan and runtime closure
+  purpose: A build-only dependency is planned and built but not selected; prefixes
+    follow name-version; a check commits nothing; a rebuild needs its build dependencies
+    again.
+  binding:
+    adapter: pytest
+    selector: tests/test_spack_integration.py::test_real_plan_keeps_build_tools_out_of_the_runtime
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a built-in profile record that uses
+        the host cc and c++; the pinned Spack engine and builtin repository are downloaded,
+        and tests/fixtures/spack_repo is added.
+    action: Install a root with a build-only dependency, check another root, rebuild
+      the first.
+  criteria:
+  - id: behavior
+    expected: A build-only dependency is planned and built but not selected; prefixes
+      follow name-version; a check commits nothing; a rebuild needs its build dependencies
+      again.
+    verification: automated
+  failure_meaning: Forge commits a package graph, prefix, activation or rollback that
+    real Spack does not produce, or lets a package that an app records be removed.
+  limitations:
+  - Opt in with JFORGE_SPACK_INTEGRATION=1; needs network access for the pinned archives.
+  - The host compilers are used as found; no compiler is bootstrapped.
+  review:
+    status: draft
+- id: forge.spack-integration.real-install-activation-rollback-and-app-protection
+  title: Real install, shell, rollback and app protection
+  purpose: Bash and Zsh load and unload the profile entry with the package settings;
+    a failed install leaves the record and entry; an app that records a library blocks
+    its removal with the dependency path; an unused package is removed.
+  binding:
+    adapter: pytest
+    selector: tests/test_spack_integration.py::test_real_install_activation_rollback_and_app_protection
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a built-in profile record that uses
+        the host cc and c++; the pinned Spack engine and builtin repository are downloaded,
+        and tests/fixtures/spack_repo is added.
+    action: Install two packages, load the entry in new shells, install an unknown
+      package, register an app and remove packages.
+  criteria:
+  - id: behavior
+    expected: Bash and Zsh load and unload the profile entry with the package settings;
+      a failed install leaves the record and entry; an app that records a library
+      blocks its removal with the dependency path; an unused package is removed.
+    verification: automated
+  failure_meaning: Forge commits a package graph, prefix, activation or rollback that
+    real Spack does not produce, or lets a package that an app records be removed.
+  limitations:
+  - Opt in with JFORGE_SPACK_INTEGRATION=1; needs network access for the pinned archives.
+  - The host compilers are used as found; no compiler is bootstrapped.
+  review:
+    status: draft

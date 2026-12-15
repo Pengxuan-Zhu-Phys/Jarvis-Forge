@@ -366,27 +366,6 @@ definitions:
   - Does not certify a real GCC bootstrap, NAS installation or Homebrew installation.
   review:
     status: draft
-- id: forge.profiles.enabled-app-blocks-remove-and-autoremove
-  title: Enabled app blocks remove and autoremove
-  purpose: Enabled app blocks remove and autoremove.
-  binding:
-    adapter: pytest
-    selector: tests/test_profile_transactions.py::test_enabled_app_blocks_remove_and_autoremove
-  scenario:
-    inputs:
-      environment: Disposable local Forge homes; fake native backends or local tiny
-        CMake sources.
-    action: Exercise enabled app blocks remove and autoremove.
-  criteria:
-  - id: contract
-    expected: Enabled app blocks remove and autoremove.
-    verification: automated
-  failure_meaning: The profile, prefix, transaction or exported identity boundary
-    regressed.
-  limitations:
-  - Does not certify a real GCC bootstrap, NAS installation or Homebrew installation.
-  review:
-    status: draft
 - id: forge.profiles.same-version-rebuild-uses-original-prefix-and-restores-files-database-and-shell
   title: Same version rebuild uses original prefix and restores files database and
     shell
@@ -839,20 +818,20 @@ definitions:
   - Does not certify a real GCC bootstrap, NAS installation or Homebrew installation.
   review:
     status: draft
-- id: forge.profiles.rebuild-rollback-preserves-last-successful-workspace-state
-  title: Rebuild rollback preserves last successful workspace state
-  purpose: Rebuild rollback preserves last successful workspace state.
+- id: forge.profiles.failed-rebuild-of-an-edited-recipe-keeps-the-last-good-workspace-record
+  title: Failed rebuild of an edited recipe keeps the last good workspace record
+  purpose: A failed rebuild of an edited recipe restores the workspace record byte for byte.
   binding:
     adapter: pytest
-    selector: tests/test_build_apps.py::test_rebuild_rollback_preserves_last_successful_workspace_state
+    selector: tests/test_build_apps.py::test_failed_rebuild_of_an_edited_recipe_keeps_the_last_good_workspace_record
   scenario:
     inputs:
       environment: Disposable local Forge homes; fake native backends or local tiny
         CMake sources.
-    action: Exercise rebuild rollback preserves last successful workspace state.
+    action: Edit an installed recipe so that its build fails.
   criteria:
   - id: contract
-    expected: Rebuild rollback preserves last successful workspace state.
+    expected: The workspace record is unchanged after the failure.
     verification: automated
   failure_meaning: The profile, prefix, transaction or exported identity boundary
     regressed.
@@ -1337,27 +1316,6 @@ definitions:
   criteria:
   - id: contract
     expected: Spack build step reports homebrew boundary.
-    verification: automated
-  failure_meaning: Native package or app ownership, identity, transaction or planning
-    regressed.
-  limitations:
-  - Does not certify a real GCC bootstrap, NAS installation or Homebrew installation.
-  review:
-    status: draft
-- id: forge.profiles.reuse-preserves-recorded-dependency-version
-  title: Reuse preserves recorded dependency version
-  purpose: Reuse preserves recorded dependency version.
-  binding:
-    adapter: pytest
-    selector: tests/test_homebrew_backend.py::test_reuse_preserves_recorded_dependency_version
-  scenario:
-    inputs:
-      environment: Disposable local Forge homes and fake native backends; tiny local
-        CMake sources where needed.
-    action: Exercise reuse preserves recorded dependency version.
-  criteria:
-  - id: contract
-    expected: Reuse preserves recorded dependency version.
     verification: automated
   failure_meaning: Native package or app ownership, identity, transaction or planning
     regressed.

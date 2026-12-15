@@ -23,6 +23,7 @@ TRACKED = (
     "JFORGE_ENV_NAME", "JFORGE_ENV_REVISION", "JFORGE_ACTIVE_OUTPUTS",
 )
 _EXPORT = re.compile(r"(?m)^export ([A-Za-z_][A-Za-z0-9_]*)=")
+UNIQUE = sorted({name for name in TRACKED if name.endswith("PATH")} | {"INFOPATH", "MANPATH"})
 
 
 def forge_base(home):
@@ -146,18 +147,28 @@ def _variables(scripts):
     return sorted(names)
 
 
-def _activation_text(name, scripts, *, managed=None, activation=None):
+def _activation_text(name, scripts, *, managed=None, activation=None, native=None, exports=None, guard=None):
+    """Write one entry. `native`, `exports` and `guard` belong to the entries of installed environments.
+
+    `native` holds the package settings of this environment only, `exports` its literal
+    variables and `guard` the file that exists while its records are being replaced.
+    """
     lines = [
         "#!/usr/bin/env bash",
         f"# Managed by Jarvis-Forge. Source this file to load the {name} environment.",
     ]
+    if guard:
+        message = shlex.quote(f"Environment {name} is being updated or its last update was interrupted.")
+        lines += [f"if [ -e {shlex.quote(str(guard))} ]; then", f"  printf '%s\\n' {message} >&2", "  return 1", "fi"]
     if managed:
         from .unified_profiles import activation_checks
 
         lines.extend(activation_checks(managed))
     lines.append("if typeset -f _jforge_env_restore >/dev/null 2>&1; then _jforge_env_restore; fi")
     if managed:
-        lines.extend(_profile_tracking(managed, scripts, activation))
+        if native:
+            lines += ["_jforge_env_native() {", native.rstrip("\n"), "  :", "}"]
+        lines.extend(_profile_tracking(managed, scripts, activation, native=bool(native), exports=exports))
         return "\n".join(lines) + "\n"
     variables = _variables(scripts)
     for variable in variables:
@@ -179,10 +190,12 @@ def _activation_text(name, scripts, *, managed=None, activation=None):
     return "\n".join(lines) + "\n"
 
 
-def _profile_tracking(managed, scripts, activation):
+def _profile_tracking(managed, scripts, activation, *, native=False, exports=None):
     from .builds import BUILD_ENV_KEYS
 
-    keys = sorted(BUILD_ENV_KEYS | {"JFORGE_PROFILE_INSTANCE"})
+    # A worker has no access to the parent shell's restore function. Include the
+    # recipe's own settings so it can undo them before loading a different one.
+    keys = sorted(BUILD_ENV_KEYS | {"JFORGE_PROFILE_INSTANCE"} | set(exports or {}))
     probe = (f"import json,os,re; print(json.dumps({{k:os.environ[k] for k in {keys!r} if k in os.environ}})); "
              "print('\\n'.join(k for k in sorted(os.environ) "
              "if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',k) and not k.startswith('_JFORGE_') "
@@ -220,17 +233,39 @@ _jforge_env_restore() {
     fi
   done <<< "$_JFORGE_ENV_KEYS"
   unset _JFORGE_ENV_KEYS _JFORGE_PROFILE_BUILD_ENV _JFORGE_ACTIVE_APT_ENTRY
-  unset -f _jforge_env_restore _jforge_profile_restore_path
+  unset -f _jforge_env_restore _jforge_profile_restore_path _jforge_profile_unique
+}
+_jforge_profile_unique() {
+  local rest=$1 before=$2 piece out='' more seen=:
+  while :; do
+    case "$rest" in *:*) piece=${rest%%:*}; rest=${rest#*:}; more=1 ;; *) piece=$rest; more=0 ;; esac
+    case ":$before:" in
+      *":$piece:"*) out=${out:+$out:}$piece ;;
+      *) case "$seen" in *":$piece:"*) ;; *) out=${out:+$out:}$piece; seen=$seen$piece: ;; esac ;;
+    esac
+    [ "$more" = 1 ] || break
+  done
+  printf '%s' "$out"
 }
 _jforge_profile_load() {
-  local _JFORGE_key _JFORGE_before _JFORGE_after _JFORGE_status=0''',
+  local _JFORGE_key _JFORGE_before _JFORGE_after _JFORGE_status=0 _JFORGE_value''',
             f"  _JFORGE_before=$({names}) || return $?",
             r'''  while IFS= read -r _JFORGE_key; do
     [ -n "$_JFORGE_key" ] || continue
     eval "_JFORGE_ENV_HAD_$_JFORGE_key=x _JFORGE_ENV_OLD_$_JFORGE_key=\${$_JFORGE_key-}"
   done <<< "${_JFORGE_before#*$'\n'}"''',
             f'  [ "$_JFORGE_status" != 0 ] || export JFORGE_PROFILE_INSTANCE={shlex.quote(managed["id"])}',
+            *(['  [ "$_JFORGE_status" != 0 ] || _jforge_env_native || _JFORGE_status=$?', "  unset -f _jforge_env_native"]
+              if native else []),
             *[f'  [ "$_JFORGE_status" != 0 ] || source {shlex.quote(str(script))} || _JFORGE_status=$?' for script in scripts],
+            *[f'  [ "$_JFORGE_status" != 0 ] || export {key}={shlex.quote(str(value))}' for key, value in (exports or {}).items()],
+            # Apps also load the apps and packages they need; keep the first copy of each new entry.
+            f"  for _JFORGE_key in {' '.join(UNIQUE)}; do",
+            r'''    [ "$_JFORGE_status" = 0 ] || break
+    eval "[ -n \"\${$_JFORGE_key+x}\" ]" || continue
+    eval "_JFORGE_value=\$(_jforge_profile_unique \"\${$_JFORGE_key}\" \"\${_JFORGE_ENV_OLD_$_JFORGE_key-}\")"
+    export "$_JFORGE_key=$_JFORGE_value"
+  done''',
             f"  _JFORGE_after=$({names}) || return $?",
             r'''  _JFORGE_ENV_KEYS="${_JFORGE_before#*$'\n'}"$'\n'"${_JFORGE_after#*$'\n'}"
   while IFS= read -r _JFORGE_key; do
@@ -445,90 +480,6 @@ def _set_profile_output(base, profile, managed, manifests, selector, enabled):
                       builds=builds, omitted_builds=omitted, managed=managed, app_choices=choices)
 
 
-def _output_matches(item, names):
-    return bool(names.intersection({app_name(item["build_id"]), app_name(item.get("package", ""))}))
-
-
-def require_outputs_off(base, profile, names, environment):
-    from .unified_profiles import record
-
-    managed = record(profile)
-    instance = managed["id"] if managed else None
-    visible = {app_name(name) for name in environment.get("JFORGE_ACTIVE_OUTPUTS", "").split(":")}
-    hint = "Reload the profile in a fresh shell and retry the build."
-    if found := sorted(names & visible):
-        raise ForgeError(f"Excluded output {found[0]} is still loaded in the build environment.", hint=hint)
-    # Older output scripts lack an activation marker. Check their known prefixes too.
-    search = {Path(part).resolve() for key, value in environment.items() if key.endswith("PATH")
-              for part in value.split(":") if part.startswith("/")}
-    for item in _output_manifests(base, instance):
-        if _output_matches(item, names):
-            prefix = Path(item["prefix"]).resolve()
-            if any(path.is_relative_to(prefix) for path in search):
-                raise ForgeError(f"Excluded output {app_name(item['build_id'])} has paths in the build environment.", hint=hint)
-
-
-def _before_profile(environment, instance):
-    """Undo the activated profile's build-facing exports, preserving later user additions."""
-    result = dict(environment)
-    if snapshot := result.pop("_JFORGE_PROFILE_BUILD_ENV", None):
-        try:
-            before, after = (json.loads(line) for line in snapshot.splitlines())
-            if (not all(isinstance(values, dict) and all(isinstance(value, str) for value in values.values())
-                        for values in (before, after)) or after.get("JFORGE_PROFILE_INSTANCE") != instance):
-                raise ValueError("Profile instance changed.")
-        except (ValueError, TypeError, KeyError) as exc:
-            raise ForgeError("Cannot read the active profile environment.",
-                             hint="Reload the profile in a fresh shell and retry.") from exc
-        for key in before.keys() | after.keys():
-            old, applied = before.get(key), after.get(key)
-            if old == applied:
-                continue
-            current = result.get(key)
-            if current == applied:
-                if old is None:
-                    result.pop(key, None)
-                else:
-                    result[key] = old
-            elif key.endswith("PATH") and current is not None:
-                added = set((applied or "").split(":")) - set((old or "").split(":"))
-                result[key] = ":".join(part for part in current.split(":") if part not in added)
-    return result
-
-
-def prepare_build_environment(base, profile, managed, names, environment, script):
-    """Activate a filtered view of the existing profile in a build subprocess."""
-    from . import cmake
-    from .builds import safe_environment
-    from .package_operations import environment_path
-    from .unified_profiles import activation_checks
-
-    instance = managed["id"]
-    if environment.get("JFORGE_PROFILE_INSTANCE") not in {None, "", instance}:
-        raise ForgeError("Shell profile differs from the saved build profile.",
-                         hint="Load the build's profile in a fresh shell and retry.")
-    clean = _before_profile(environment, instance)
-    require_outputs_off(base, profile, names, clean)
-    with _output_lock(profile, managed):
-        apps = ([row for row in managed.get("apps",[]) if row.get("enabled") and not row.get("external")]
-                if managed.get("schema_version")==3 else _apt_builds(base, profile, instance, _omitted(profile, "apt")))
-        scripts = [environment_path(profile), Path(managed["tools"]["activation"])]
-        suppressed = []
-        for app in apps:
-            dependencies = _output_dependencies(base, (app["artifact_id"],))
-            if any(_output_matches(item, names) for item in (app, *dependencies.values())):
-                suppressed.append(app_name(app["build_id"]))
-            else:
-                scripts.append(app["activation"])
-        lines = activation_checks(managed)
-        lines.append("export JFORGE_PROFILE_INSTANCE="+shlex.quote(instance))
-        lines.extend("source " + shlex.quote(str(item)) + " || return $?" for item in scripts)
-        write_text(script, "\n".join(lines) + "\n")
-    result = cmake.capture(script, environment=safe_environment(clean))
-    require_outputs_off(base, profile, names, result)
-    return result, suppressed
-
-
 def _output_label(item):
     if app_name(item.get("build_id") or "") == "root":
         return "ROOT"
@@ -665,9 +616,14 @@ def attach_build(base, profile, *, build_id, output, artifact_id, activation):
              'packages':output_record.get('runtime_packages',[]),'external':output_record.get('workspace_external',bool(output_record.get('workspace'))),
              'workspace':output_record.get('workspace'),'in_place':bool(output_record.get('in_place')),
              'enabled':True,'version':output_record.get('version'),'metadata':str(manifest)}
+        from .env_requests import current as requester
+        scoped=requester() is not None
+        if scoped:  # An environment fills the inventory; the selection of default stays as it is.
+            app['enabled']=any(row['name']==app['name'] and row['version']==app['version'] and row.get('enabled')
+                               for row in managed.get('apps',[]))
         existing=[row for row in managed.get('apps',[]) if row['artifact_id']!=artifact_id and not (row['name']==app['name'] and row['version']==app['version'])]
         for row in existing:
-            if row['name']==app['name']:row['enabled']=False
+            if row['name']==app['name'] and not scoped:row['enabled']=False
         managed['apps']=existing+[app]
         write_json(profile.root/'metadata.json',managed)
         return publish_apt(base,profile,backend)
@@ -709,7 +665,7 @@ def drop_build(base, profile, build_id):
             managed=record(profile)
             rows=[row for row in installed(base,profile) if row['name']==app_name(build_id) and row.get('enabled')]
             if not rows:raise ForgeError(f'No enabled app named {app_name(build_id)}.')
-            _dependent_apps(base,profile,rows)
+            _dependent_apps(base,profile,rows,'disable')
             for row in managed.get('apps',[]):
                 if row['name']==app_name(build_id):row['enabled']=False
             write_json(profile.root/'metadata.json',managed)
@@ -751,14 +707,17 @@ def attach_build_outputs(home, result):
     if result.get("status") != "passed":
         return None
     from .apt_profiles import active_home
+    from .unified_profiles import record
 
     profile = ForgeHome(Path(result["profile_path"])) if result.get("profile_instance") else active_home(home)
     attached = None
-    groups = [result.get("outputs") or {}]
-    groups.extend(node.get("outputs") or {} for node in (result.get("nodes") or {}).values())
-    for group in groups:
+    # A required app that was already installed keeps its ON or OFF state.
+    known = {row["artifact_id"] for row in (record(profile) or {}).get("apps", [])}
+    groups = [(True, result.get("outputs") or {})]
+    groups.extend((False, node.get("outputs") or {}) for node in (result.get("nodes") or {}).values())
+    for requested, group in groups:
         for output in group.values():
-            if output.get("activation"):
+            if output.get("activation") and (requested or output.get("artifact_id") not in known):
                 entry = attach_build(home, profile, build_id=output["build_id"], output=output.get("output") or "ROOT",
                                      artifact_id=output.get("artifact_id") or "", activation=output["activation"])
                 attached = entry or attached

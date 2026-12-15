@@ -187,7 +187,7 @@ def test_drop_keeps_root_out_until_the_next_successful_build(home, linux_apt, ca
     assert str(script) in Path(first["activation"]).read_text()
     assert main(["--home", str(home.root), "env", "drop", "root-build"]) == 0
     dropped = capsys.readouterr().out
-    assert "Removed from the apt environment: root" in dropped
+    assert "Removed from the default environment: root" in dropped
     assert "This shell is unchanged" in dropped
     text = (home.root / "env/apt/activate.sh").read_text()
     assert str(script) not in text and str(backend) in text
@@ -244,7 +244,7 @@ def test_switch_and_detach_select_what_a_new_shell_loads(home, tmp_path, capsys)
     script = tmp_path / "cbs.sh"
     script.write_text("export FIXTURE_ENV=cbs\n")
     add(home, "cbs", script)
-    assert main(["--home", str(home.root), "--json", "env", "switch", "cbs"]) == 0
+    assert main(["--home", str(home.root), "--json", "env", "use", "cbs"]) == 0
     selected = json.loads(capsys.readouterr().out)
     assert selected["selected"] == "cbs"
     assert main(["--home", str(home.root), "env", "current", "--path"]) == 0
@@ -258,7 +258,7 @@ def test_switch_and_detach_select_what_a_new_shell_loads(home, tmp_path, capsys)
     assert main(["--home", str(home.root), "env", "current", "--path"]) == 0
     assert capsys.readouterr().out == ""
     assert (home.root / "env/cbs/env.json").is_file()
-    assert main(["--home", str(home.root), "env", "switch", "missing"]) == 2
+    assert main(["--home", str(home.root), "env", "use", "missing"]) == 2
 
 
 def test_shell_hook_switches_and_detaches_the_current_shell(home, capsys):
@@ -273,7 +273,7 @@ def test_shell_hook_switches_and_detaches_the_current_shell(home, capsys):
         "#!/bin/bash\n"
         'case "$1 $2${3:+ $3}" in\n'
         '  "env current --path") printf "%s\\n" "$ACTIVATION" ;;\n'
-        '  "env switch cbs") printf "source\\0%s\\0" "$ACTIVATION" >&9 ;;\n'
+        '  "env use cbs") printf "source\\0%s\\0" "$ACTIVATION" >&9 ;;\n'
         '  "env detach") printf "detach\\0\\0" >&9 ;;\n'
         "  *) exit 2 ;;\n"
         "esac\n"
@@ -282,7 +282,7 @@ def test_shell_hook_switches_and_detaches_the_current_shell(home, capsys):
     code = r'''
 export PATH="$1:$PATH" ACTIVATION="$2"
 eval "$3"
-jforge env switch cbs
+jforge env use cbs
 printf 'switch %s\n' "${FIXTURE_ENV-unset}"
 jforge env detach
 printf 'detach %s\n' "${FIXTURE_ENV-unset}"
@@ -309,14 +309,14 @@ def test_metadata_command_reads_the_file_without_rewriting_it(home, linux_apt, c
     before = path.read_bytes()
     assert main(["--home", str(home.root), "env", "metadata"]) == 0
     shown = capsys.readouterr().out
-    assert "apt [apt]" in shown
+    assert "default [default]" in shown
     assert "kept by metadata" in shown
     assert "root · ROOT" in shown
     assert str(backend) in shown and str(script) in shown
     assert "Omitted (0):" in shown
     assert path.read_bytes() == before
     assert entry["activation"] in shown
-    assert main(["--home", str(home.root), "env", "metadata", "apt", "--json"]) == 0
+    assert main(["--home", str(home.root), "env", "metadata", "default", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["command"] == "env metadata"
     assert payload["path"] == str(path)
@@ -325,7 +325,7 @@ def test_metadata_command_reads_the_file_without_rewriting_it(home, linux_apt, c
     assert path.read_bytes() == before
     assert main(["--home", str(home.root), "env", "drop", "root-build"]) == 0
     capsys.readouterr()
-    assert main(["--home", str(home.root), "env", "metadata", "apt"]) == 0
+    assert main(["--home", str(home.root), "env", "metadata", "default"]) == 0
     omitted = capsys.readouterr().out
     assert "Builds (0):" in omitted and "Omitted (1):" in omitted and "root" in omitted
     shell = tmp_path / "hep.sh"
@@ -333,7 +333,7 @@ def test_metadata_command_reads_the_file_without_rewriting_it(home, linux_apt, c
     add(home, "hep", shell, description="HEP stack")
     assert main(["--home", str(home.root), "env", "metadata", "hep"]) == 0
     named = capsys.readouterr().out
-    assert "hep [shell]" in named and "HEP stack" in named
+    assert "hep [script]" in named and "HEP stack" in named
     assert "Omitted" not in named
     assert str(home.root / "env/hep/env.json") in named
     assert main(["--home", str(home.root), "env", "metadata", "missing"]) == 2

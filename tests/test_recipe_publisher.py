@@ -311,7 +311,7 @@ def test_invalid_build_companion_is_rejected(build_source, tmp_path, path):
 
 
 def test_build_and_library_catalog_consumed_by_current_client(build_source, tmp_path, monkeypatch):
-    from jarvis_forge import build_catalog
+    from jarvis_forge import build_catalog, release_catalog
     from jarvis_forge.storage import ForgeHome
 
     libraries = build_source / "library"
@@ -325,7 +325,7 @@ def test_build_and_library_catalog_consumed_by_current_client(build_source, tmp_
     def fetch(url, target, logs):
         target.write_bytes((output / url.rsplit("/", 1)[1]).read_bytes())
 
-    monkeypatch.setattr(build_catalog, "fetch", fetch)
+    monkeypatch.setattr(release_catalog, "fetch", fetch)
     home = ForgeHome(tmp_path / "consumer")
     home.initialize()
     result = build_catalog.update(home)
@@ -409,7 +409,7 @@ def test_build_update_can_raise_client_floor_and_keeps_only_latest_files(source,
 
 
 def test_project_release_requires_the_current_client(tmp_path, monkeypatch):
-    from jarvis_forge import build_catalog
+    from jarvis_forge import build_catalog, release_catalog
     from jarvis_forge.storage import ForgeError, ForgeHome
     from tools.build_project_assets import build
 
@@ -432,11 +432,11 @@ def test_project_release_requires_the_current_client(tmp_path, monkeypatch):
         downloads.append(name)
         target.write_bytes((output / name).read_bytes())
 
-    monkeypatch.setattr(build_catalog, "fetch", fetch)
+    monkeypatch.setattr(release_catalog, "fetch", fetch)
     home = ForgeHome(tmp_path / "home")
     home.initialize()
     with monkeypatch.context() as previous:
-        previous.setattr(build_catalog, "__version__", "1.1.17")
+        previous.setattr(release_catalog, "__version__", "1.1.17")
         with pytest.raises(ForgeError) as error:
             build_catalog.update(home, platform="linux")
         assert f"requires Jarvis-Forge {required}; installed version is 1.1.17" in str(error.value)

@@ -40,12 +40,12 @@ def test_real_cli_switch_and_detach_use_fd_handoff_and_preserve_python(tmp_path,
 export PATH="$1:$PATH"
 eval "$3"
 before=$(command -v python3)
-jforge env switch example --home "$2"
+jforge env use example --home "$2"
 printf 'switch %s\n' "${FIXTURE_HANDOFF-unset}"
 jforge --home="$2" env detach
 printf 'detach %s\n' "${FIXTURE_HANDOFF-unset}"
 test "$before" = "$(command -v python3)" || exit 31
-jforge --home "$2" --json env switch example
+jforge --home "$2" --json env use example
 printf 'json %s\n' "${FIXTURE_HANDOFF-unset}"
 '''
     result = subprocess.run([shell, *options, "-ic", code, "test", str(bin_dir), str(home.root), hook],
@@ -98,3 +98,63 @@ def test_hook_has_no_argument_interpretation():
     assert 'for _jf_arg in "$@"' not in shell_handoff.HOOK
     assert "--dry-run" not in shell_handoff.HOOK and "--json" not in shell_handoff.HOOK
     assert "build:run" not in shell_handoff.HOOK and "apt install" not in shell_handoff.HOOK
+
+
+def _older_quote_reuse(path):
+    """f-string fields that hold an enclosing quote or a backslash: Python < 3.12 rejects both."""
+    import io
+    import tokenize
+
+    if not hasattr(tokenize, "FSTRING_START"):
+        return []  # An older interpreter already compiled the module to import it.
+    found, stack = [], []
+    for token in tokenize.generate_tokens(io.StringIO(path.read_text(encoding="utf-8")).readline):
+        # Literal parts and the closing quote belong to the innermost f-string; the rest sits in its fields.
+        literal = token.type in {tokenize.FSTRING_MIDDLE, tokenize.FSTRING_END}
+        enclosing = stack[:-1] if literal else stack
+        if any(quote in token.string for quote in enclosing) or (enclosing and not literal and "\\" in token.string):
+            found.append(f"{path}:{token.start[0]}")
+        if token.type == tokenize.FSTRING_START:
+            stack.append(token.string.lstrip("rRfFbBuU"))
+        elif token.type == tokenize.FSTRING_END:
+            stack.pop()
+    return found
+
+
+def test_sources_parse_on_every_supported_python():
+    root = Path(__file__).resolve().parents[1] / "src/jarvis_forge"
+    files = sorted(root.rglob("*.py"))
+    assert [hit for path in files for hit in _older_quote_reuse(path)] == []
+    # Compile with each older interpreter on this host. The scan above covers the rest.
+    script = ("import sys\nfrom pathlib import Path\n"
+              "for p in sorted(Path(sys.argv[1]).rglob('*.py')):\n"
+              "    compile(p.read_bytes(), str(p), 'exec')\n")
+    for name in ("python3.10", "python3.11"):
+        if interpreter := shutil.which(name):
+            result = subprocess.run([interpreter, "-B", "-c", script, str(root)], capture_output=True, text=True)
+            assert result.returncode == 0, (name, result.stderr)
+
+
+@pytest.mark.parametrize("shell", ["bash", "zsh"])
+def test_generated_path_edits_keep_one_argument_per_value(tmp_path, shell):
+    from jarvis_forge.shell_activation import modification_script
+
+    if not shutil.which(shell):
+        pytest.skip(f"{shell} is not installed")
+    rows = [
+        {"type": "RemovePath", "name": "DEMO_PATH", "value": "/opt/with space"},
+        {"type": "RemovePath", "name": "DEMO_PATH", "value": "/opt/it's"},
+        {"type": "PruneDuplicatePaths", "name": "DEMO_PATH"},
+        {"type": "DeprioritizeSystemPaths", "name": "DEMO_PATH"},
+        {"type": "RemovePath", "name": "DEMO_EMPTY", "value": ""},
+        {"type": "PruneDuplicatePaths", "name": "DEMO_EMPTY"},
+    ]
+    script = tmp_path / "edit.sh"
+    script.write_text(modification_script(rows), encoding="utf-8")
+    start = "/usr/bin:/a b:/opt/with space:/a b:/opt/it's:/c"
+    command = (f"DEMO_PATH={shlex.quote(start)}; DEMO_EMPTY=':x::x'; . {shlex.quote(str(script))}; "
+               "printf '%s\\n%s\\n' \"$DEMO_PATH\" \"$DEMO_EMPTY\"; "
+               "typeset -f _jforge_path_edit >/dev/null 2>&1 && echo leaked || true")
+    result = subprocess.run([shell, "-c", command], capture_output=True, text=True, env={"PATH": os.environ["PATH"]})
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["/a b:/c:/usr/bin", "x"]

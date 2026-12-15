@@ -64,29 +64,77 @@ def verify(record):
                              hint="Register a new revision with jforge env add NAME --shell PATH --replace.")
 
 
+def _recipe(base, profile, name, *, strict):
+    """Describe one installed recipe environment in the fields that every consumer reads."""
+    from . import env_instances as instances
+    from .profile_entry import package_settings
+
+    if strict:
+        instances.handoff(base, profile, name)
+    record = instances.load(base, profile, name)
+    row = instances.describe(base, profile, name)
+    folder = instances.directory(profile, name)
+    files = {file: digest(folder / file) for file in instances.FILES if (folder / file).is_file()}
+    return {"schema_version": 1, "managed_by": "jforge-env-recipe", "kind": "recipe", "home": str(base.root),
+            "name": name, "profile": profile.root.name, "revision": record["source"].get("revision"),
+            "generation": record["generation"], "identity": record["identity"], "path": str(folder),
+            "variable_names": sorted(set(record["requested"]["variables"]) |
+                                     {change["name"] for change in package_settings(record)}),
+            "activation": str(folder / instances.ENTRY), "entry": str(folder / instances.ENTRY),
+            "description": record.get("description", ""), "source": record["source"], "files": files,
+            "status": row["status"], "problems": row["problems"]}
+
+
 def show(home, name, revision=None, *, strict=False):
-    if name == "apt":
+    """Resolve one name: the default environment, an installed recipe or a registered script.
+
+    `script:NAME` always means the script. A name with two meanings is refused.
+    """
+    from . import env_instances as instances
+
+    if name.startswith(instances.SCRIPT):
+        kind, name, profile = "script", name[len(instances.SCRIPT):], None
+    else:
+        try:
+            profile = instances.target(home)
+        except ForgeError:
+            if name in {instances.DEFAULT, "apt"} or not instances.script_exists(home, name):
+                raise
+            profile = None  # A script needs no usable profile.
+        kind, name = instances.resolve(home, profile, name)
+    if kind == "recipe":
+        if revision:
+            raise ForgeError("--revision reads a retained script. A recipe environment has one installed state.",
+                             hint=f"jforge env show {name}{instances.option(profile)}")
+        return _recipe(home, profile, name, strict=strict)
+    if kind == instances.DEFAULT:
         from .apt_profiles import active_home
         from .env_entries import publish_apt
 
         base = home
         home = active_home(home)
         if revision:
-            raise ForgeError("Use jforge profile show --path for the current apt activation script.")
+            raise ForgeError("Use jforge profile show NAME --path for the activation script of a profile.")
         state_path = home.root / "packages.json"
         state = read_json(state_path) if state_path.exists() else {}
         from .unified_profiles import record as profile_record
         if managed:=profile_record(home):
+            from .profile_entry import handoff, problems
             entry=home.root/'activate.sh'
             if strict:
-                from .apt_profiles import validate_active
-                validate_active(home)
-                if not entry.is_file():raise ForgeError(f'Profile activation is missing: {entry}',hint='jforge env repair')
-            return {'schema_version':1,'managed_by':'jforge-profile','home':str(base.root),'name':'apt',
+                handoff(base, home, managed)
+                found = []
+            else:
+                try:
+                    found = problems(base, home, managed)
+                except ForgeError as exc:
+                    found = [{'part': 'profile', 'message': str(exc), 'hint': exc.hint, 'repairable': False}]
+            return {'schema_version':1,'managed_by':'jforge-profile','kind':'default','home':str(base.root),'name':instances.DEFAULT,
                     'revision':state.get('last_operation_id'), 'path':str(home.root),'activation':str(entry),'entry':str(entry),
                     'backend_activation':state.get('activation'),'description':'Profile '+managed['id'],
                     'builds':managed.get('apps',[]),'profile':managed['id'],'files':{},
-                    'status':'ready' if entry.is_file() else 'missing'}
+                    'identity':instances.default_record(base, home, managed)[0]['identity'],
+                    'status':'broken' if found else 'ready','problems':found}
         if not state.get("activation"):
             raise ForgeError("No apt environment has been published.", hint="jforge apt install PACKAGE")
         backend = _inside(home, Path(state["activation"]))
@@ -95,10 +143,11 @@ def show(home, name, revision=None, *, strict=False):
 
             backend = Path(environment_path(home))
         elif not strict and state.get("activation_repair"):
-            from .spack_backend import repaired_runtime_environment
+            from .spack_backend import repair_entry
 
-            backend, _ = repaired_runtime_environment(home, state, materialize=False)
-            if not backend.is_file():
+            try:
+                backend, _ = repair_entry(home, state)
+            except ForgeError:
                 backend = _inside(home, Path(state["activation"]))
         if backend.is_file():
             entry = publish_apt(base, home, backend)
@@ -114,6 +163,7 @@ def show(home, name, revision=None, *, strict=False):
                       "name": "apt", "revision": state["last_operation_id"], "path": str(backend.parent),
                       "activation": str(backend), "backend_activation": str(backend),
                       "description": "Active user-local packages", "builds": [], "files": {}}
+        record["kind"] = instances.DEFAULT
         record["status"] = "ready" if Path(record["activation"]).is_file() else "missing"
     else:
         base = _base(home, name)
@@ -135,7 +185,7 @@ def show(home, name, revision=None, *, strict=False):
                 or record.get("revision") != revision or not isinstance(record.get("files"), dict)
                 or not {"activate.sh", "source.sh"}.issubset(record["files"])):
             raise ForgeError(f"Invalid environment manifest: {manifest}")
-        record = {**record, "home": str(home.root), "path": str(directory),
+        record = {**record, "kind": "script", "home": str(home.root), "path": str(directory),
                   "activation": str(directory / "activate.sh")}
         try:
             verify(record)
@@ -157,14 +207,28 @@ def show(home, name, revision=None, *, strict=False):
     return record
 
 
+def scripts(home):
+    """Every registered script with its state; a damaged one does not hide the others."""
+    rows = []
+    for path in sorted((home.root / "environments").glob("*/current.json")):
+        name = path.parent.name
+        if name == "apt":
+            continue
+        try:
+            rows.append(show(home, "script:" + name))
+        except (ForgeError, OSError) as exc:
+            rows.append({"kind": "script", "name": name, "revision": None, "status": "broken", "reason": str(exc),
+                         "path": str(path.parent), "activation": None, "description": ""})
+    return rows
+
+
 def list_environments(home):
+    """Scripts and the package environment of the selected profile, without its recipe environments."""
     from .apt_profiles import active_home
-    records = [show(home, read_json(path)["name"])
-               for path in sorted((home.root / "environments").glob("*/current.json"))
-               if path.parent.name != "apt"]
+    records = scripts(home)
     state_path = active_home(home).root / "packages.json"
     if state_path.exists() and read_json(state_path).get("activation"):
-        records.append(show(home, "apt"))
+        records.append(show(home, "default"))
     return sorted(records, key=lambda item: item["name"])
 
 
@@ -192,7 +256,7 @@ def _publish(home, name, script, origin, description, parent=None):
               "source": origin, "files": checks}
     write_json(directory / "manifest.json", record)
     write_json(_base(home, name) / "current.json", {"schema_version": 1, "name": name, "revision": revision})
-    return show(home, name, revision, strict=True)
+    return show(home, "script:" + name, revision, strict=True)
 
 
 def add(home, name, shell, *, replace=False, description=None):
@@ -209,7 +273,11 @@ def add(home, name, shell, *, replace=False, description=None):
     if check.returncode:
         raise ForgeError("Invalid Bash environment script: " + check.stderr.decode(errors="replace"))
     with _locked(home):
-        previous = show(home, name) if (base / "current.json").exists() else None
+        previous = show(home, "script:" + name) if (base / "current.json").exists() else None
+        if not previous:
+            from .env_instances import check_new_script
+
+            check_new_script(home, name)
         if previous and not replace:
             raise ForgeError(f"Environment {name!r} already exists.", hint="Use --replace to save a new revision.")
         return _publish(home, name, content, {"path": str(shell), "sha256": hashlib.sha256(content).hexdigest()},
@@ -223,7 +291,7 @@ def repair(home, name, *, dry_run=False, workspace_sources=(), save_unchanged=Tr
     base = _base(home, name)
 
     def inspect():
-        previous = show(home, name, strict=True)
+        previous = show(home, "script:" + name, strict=True)
         script = Path(previous["path"]) / "source.sh"
         directory = _inside(home, base / "repairs" / "preview")
         operation = Repair(script, directory, dry_run, workspace_sources=workspace_sources)

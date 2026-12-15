@@ -56,22 +56,26 @@ def test_available_and_installed_search_results_have_unambiguous_states(command)
 
 
 def test_env_list_names_the_command_for_each_section():
+    row = {"profile": "ubuntu24", "status": "ready", "revision": None, "reason": None, "selected": False, "description": ""}
     output = displayed("env list", {
-        "environments": [{"name": "apt", "status": "ready", "description": "Active user-local packages + ROOT",
-                          "path": "/forge/env/apt/activate.sh"}],
-        "profiles": [{"id": "spack-default", "active": True, "path": "/forge/apt/profiles/spack-default",
-                      "backend": "spack"}],
+        "view": "installed", "profile": "ubuntu24", "selected": "cbs-analysis", "detached": False, "problem": None,
+        "environments": [
+            {**row, "kind": "default", "name": "default", "source": "builtin"},
+            {**row, "kind": "recipe", "name": "cbs-analysis", "source": "official", "revision": "3", "selected": True,
+             "status": "stale", "reason": "cbs 1.2 is no longer installed.", "available_revision": "4"},
+            {**row, "kind": "script", "name": "site", "source": "script", "profile": None, "revision": "r1",
+             "description": "Modules of the cluster"}],
     })
-    assert "jforge env switch <name>" in output
-    assert "jforge profile use <name>" in output
-    assert "jforge env metadata <name>" in output
-    assert "Active user-local packages + ROOT" in output
-    assert output.index("apt") < output.index("spack-default")
+    assert output.index("Environments · ubuntu24") < output.index("default") < output.index("Registered scripts") < output.index("site")
+    assert "cbs-analysis  ubuntu24  stale  official 3" in output
+    assert "cbs 1.2 is no longer installed." in output and "Modules of the cluster" in output
+    assert "Selected for new shells: cbs-analysis" in output
+    assert "jforge env upgrade cbs-analysis" in output and "jforge env use NAME" in output
 
 
 def test_env_metadata_lists_attached_and_omitted_builds():
     output = displayed("env metadata", {
-        "path": "/forge/env/apt/env.json",
+        "path": "/forge/env/apt/env.json", "name": "default", "kind": "default",
         "metadata": {
             "name": "apt", "kind": "apt", "description": "Active user-local packages + ROOT",
             "revision": "op-1", "profile": "spack-default",
@@ -82,14 +86,14 @@ def test_env_metadata_lists_attached_and_omitted_builds():
             "omitted_builds": [],
         },
     })
-    assert "apt [apt]" in output
+    assert "default [default]" in output
     assert "spack-default" in output
     assert "root · installation" in output
     assert "artifact root-1" in output
     assert "/forge/env/apt/env.json" in output
     assert "Omitted (0):" in output and "none" in output
     omitted = displayed("env metadata", {
-        "path": "/forge/env/apt/env.json",
+        "path": "/forge/env/apt/env.json", "name": "default", "kind": "default",
         "metadata": {"name": "apt", "kind": "apt", "description": "Active user-local packages",
                      "builds": [], "omitted_builds": ["root-build"], "activation": "/forge/env/apt/activate.sh"},
     })
@@ -97,14 +101,14 @@ def test_env_metadata_lists_attached_and_omitted_builds():
 
 
 def test_switch_says_when_this_shell_stays_unchanged():
-    output = displayed("env switch", {"selected": "apt", "path": "/forge/env/apt/activate.sh",
+    output = displayed("env use", {"selected": "default", "path": "/forge/env/apt/activate.sh",
                                       "description": "Active user-local packages", "shell": "unchanged"})
-    assert "Selected environment: apt" in output
+    assert "Selected environment: default" in output
     assert "This shell is unchanged" in output
     assert "shell-init" in output
     pending = displayed("env drop", {"build_id": "root-build", "path": "/forge/env/apt/activate.sh",
                                      "description": "Active user-local packages", "shell": "pending"})
-    assert "Removed from the apt environment: root" in pending
+    assert "Removed from the default environment: root" in pending
     assert "when the command returns" in pending
 
 

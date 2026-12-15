@@ -53,6 +53,13 @@ def _rows(ctx):
     return apps.installed(ctx.obj.home, scope) if record(scope) else []
 
 
+def _unfinished(ctx):
+    from .unified_profiles import record
+
+    scope = _scope(ctx)
+    return apps.unfinished(ctx.obj.home, scope) if record(scope) else []
+
+
 def _emit(ctx, command, result):
     from .cli import emit
 
@@ -63,9 +70,21 @@ def _emit(ctx, command, result):
         result["error"] = {
             "type": "BuildFailed",
             "message": result.get("error") or "App operation failed.",
-            "hint": run.get("hint"),
+            "hint": " ".join(
+                text for text in (result.pop("hint", None), run.get("hint")) if text
+            )
+            or None,
         }
     emit(ctx, "build " + command, ok=not failed, **result)
+    if result.get("cleanup_pending") and not ctx.obj.as_json:
+        from .cli import _console
+        from .presentation import line
+
+        for row in result["cleanup_pending"]:
+            line(
+                _console(stderr=True),
+                f"Could not delete the old backup {row['path']}: {row['error']}",
+            )
     if failed:
         raise typer.Exit(130 if result["status"] == "interrupted" else 1)
 
@@ -88,17 +107,26 @@ def list_builds(
     """List this profile's installed apps and ON/OFF state, or available recipes."""
     from .cli import emit
 
-    rows = (
-        [{**row, "app": app_name(row["id"])} for row in catalog.visible(ctx.obj.home)]
-        if available
-        else _rows(ctx)
-    )
+    if available:
+        emit(
+            ctx,
+            "build list",
+            view="available",
+            builds=[
+                {**row, "app": app_name(row["id"])}
+                for row in catalog.visible(ctx.obj.home)
+            ],
+            libraries=catalog.libraries(ctx.obj.home),
+        )
+        return
+    rows = _rows(ctx)
     emit(
         ctx,
         "build list",
-        view="available" if available else "installed",
+        view="installed",
         builds=rows,
-        libraries=catalog.libraries(ctx.obj.home) if available else [],
+        libraries=[],
+        unfinished=_unfinished(ctx),
     )
 
 
@@ -139,14 +167,28 @@ def show(
     if path:
         if ctx.obj.as_json or expanded:
             raise ForgeError("--path cannot be combined with --json or --expanded.")
-        if len(matches) != 1 or matches[0]["status"] != "ready":
+        if len(matches) != 1:
             raise ForgeError(
                 f"No unique installed prefix for {name}.", hint="jforge build list"
             )
+        row = matches[0]
+        if row["status"] != "ready":
+            raise ForgeError(
+                f"{row['name']} {row['version']} is {row['status']}: {row['reason']}",
+                hint=f"jforge build install {row['name']}@{row['version']}",
+            )
         print(matches[0]["prefix"])
         return
+    if not matches and len(rows) and version is None:
+        # A single disabled version is still the installed app of this name.
+        named = [row for row in rows if row["name"] == selected]
+        matches = named if len(named) == 1 else []
     if matches and not expanded:
-        emit(ctx, "build show", app=matches[0])
+        emit(
+            ctx,
+            "build show",
+            app=apps.describe(ctx.obj.home, _scope(ctx), matches[0]),
+        )
         return
     source = catalog.resolve(ctx.obj.home, name)
     if expanded:
@@ -169,6 +211,14 @@ def show(
     if not isinstance(raw, dict):
         raise ForgeError("Build recipe must be a mapping.")
     requirements = builds.host_requirements(raw)
+    attempt = next(
+        (
+            row["last_attempt"]
+            for row in (() if apps._local(name) else _unfinished(ctx))
+            if row["name"] == selected and version in (None, row["version"])
+        ),
+        None,
+    )
     if ctx.obj.as_json:
         emit(
             ctx,
@@ -176,8 +226,11 @@ def show(
             path=str(source),
             build=raw,
             host_requirements=requirements,
+            last_attempt=attempt,
         )
     else:
+        from .presentation import last_attempt
+
         show_build(
             _console(),
             raw,
@@ -185,6 +238,7 @@ def show(
             sha256=builds.digest(source),
             requirements=requirements,
         )
+        last_attempt(_console(), attempt)
 
 
 @app.command("fetch")
@@ -241,28 +295,40 @@ def install(
         else:
             raise ForgeError("Supply an app name or workspace directory.")
     dry_run = dry_run or ctx.obj.dry_run
-    results = []
-    for name in names:
-        result = apps.install(
-            ctx.obj.home,
-            name,
-            parameters=parameters(setting),
-            rebuild=rebuild,
-            dry_run=dry_run,
-            confirm=lambda plan: _changes_confirmation(ctx, yes, plan),
-            progress=lambda text: line(_console(stderr=True), text),
-            verbose=ctx.obj.verbose,
-            as_json=ctx.obj.as_json,
+    results = apps.install_all(
+        ctx.obj.home,
+        names,
+        parameters=parameters(setting),
+        rebuild=rebuild,
+        dry_run=dry_run,
+        confirm=lambda plan: _changes_confirmation(ctx, yes, plan),
+        progress=lambda text: line(_console(stderr=True), text),
+        verbose=ctx.obj.verbose,
+        as_json=ctx.obj.as_json,
+    )
+    if results[-1]["status"] in {"failed", "interrupted"}:
+        # The apps before the failed one are committed and stay.
+        _emit(
+            ctx,
+            "install",
+            {
+                **results[-1],
+                "apps": [row for item in results for row in item["apps"]],
+                "runs": [row for item in results for row in item["runs"]],
+            },
         )
-        results.append(result)
-        if result["status"] in {"failed", "interrupted"}:
-            _emit(ctx, "install", result)
     result = {
         "status": "planned" if dry_run else "passed",
         "dry_run": dry_run,
         "apps": [row for item in results for row in item.get("apps", [])],
         "runs": [row for item in results for row in item.get("runs", [])],
+        "cleanup_pending": [
+            row for item in results for row in item.get("cleanup_pending", [])
+        ],
         "actions": [item.get("action", "planned") for item in results],
+        "needs_rebuild": [
+            row for item in results for row in item.get("needs_rebuild", [])
+        ],
         "activation": results[-1].get("activation"),
         "no_activate": no_activate,
         "plans": [item for item in results if item.get("dry_run")],

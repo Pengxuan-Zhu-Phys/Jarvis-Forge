@@ -19,18 +19,15 @@ from jsonschema import Draft202012Validator
 from packaging.specifiers import SpecifierSet, InvalidSpecifier
 from packaging.version import Version
 
-from . import cmake
+from . import app_dependencies, build_checks, build_environment, cmake, env_requests
+from .app_dependencies import Unusable
 from .downloads import unpack
 from .environment_registry import show as registered_environment
 from .package_operations import run_command, verified_archive
 from .build_names import app_name
 from .paths import object_path, record_path, named_path, semantic_name
-from .storage import ForgeError, ForgeHome, digest, identifier, new_id, now, read_json, write_json
+from .storage import ForgeError, ForgeHome, digest, file_record, fingerprint, identifier, new_id, now, read_json, write_json, write_text
 from .suite import UniqueLoader, expand
-
-
-def fingerprint(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
 def load(path, *, home=None, library_files=None):
@@ -123,6 +120,9 @@ def load(path, *, home=None, library_files=None):
         for spec in config.get('sources',{}).values():
             if 'path' in spec and not Path(spec['path']).is_absolute() and not (workspace/spec['path']).exists():
                 spec['path']=str((original/spec['path']).resolve())
+        script=config.get('environment',{}).get('shell')
+        if script and not (workspace/script).exists():
+            config['environment']['shell']=str((original/script).resolve())
     raw_sha = digest(path)
     recipe_sha = fingerprint({"raw": raw_sha, "config": config, "cards": card_sources}) if card_sources else raw_sha
     from .build_workspace import locate
@@ -132,13 +132,28 @@ def load(path, *, home=None, library_files=None):
             "workspace": str(workspace) if workspace else None}
 
 
+def _planned_recipe(home, node, alias, request):
+    """The recipe of the app that an environment plan fixed for one requirement."""
+    from .build_apps import required
+
+    name = required(home, node, alias)[1]
+    if key := request.artifact(name):
+        workspace = read_json(app_dependencies.receipt_path(home, key)).get("workspace")
+        return Path(workspace) / "build.yaml" if workspace and (Path(workspace) / "build.yaml").is_file() else None
+    return Path(request.sources[name])
+
+
 def graph(home, reference, *, parameters=None):
     from .build_catalog import resolve
-    nodes, visiting = {}, set()
+    nodes, visiting = {}, {}
+    request = env_requests.current()
 
     def visit(path, dependency=None):
-        item = load(path, home=home)
-        if dependency is not None:
+        item, saved = load(path, home=home), {}
+        if request and dependency is not None:
+            if item.get("workspace"):
+                saved = read_json(Path(item["workspace"]) / "metadata.json").get("parameters") or {}
+        elif dependency is not None:
             from .apt_profiles import active_home
             from .unified_profiles import record
             data=record(active_home(home))
@@ -147,19 +162,24 @@ def graph(home, reference, *, parameters=None):
                 if dependency.get('artifact'):candidates=[row for row in data.get('apps',[]) if row['artifact_id']==dependency['artifact']]
                 for row in candidates:
                     if row.get('workspace') and Version(row['version']) in SpecifierSet(dependency.get('version','')) and (Path(row['workspace'])/'build.yaml').is_file():
-                        item=load(Path(row['workspace'])/'build.yaml',home=home);break
+                        item=load(Path(row['workspace'])/'build.yaml',home=home)
+                        saved=read_json(Path(row['workspace'])/'metadata.json').get('parameters') or {}
+                        break
         key = item["sha256"]
         if key in visiting:
-            raise ForgeError("Cross-build dependency cycle detected.")
+            names = [*visiting.values(), app_name(item["config"]["id"])]
+            raise ForgeError("Cross-build dependency cycle: " + " -> ".join(names))
         if key in nodes:
             return key
-        visiting.add(key)
+        visiting[key] = app_name(item["config"]["id"])
         links = {}
         for name, req in item["config"].get("requires", {}).items():
-            links[name] = visit(resolve(home, req.get("build", req.get("workflow")), Path(item["path"]).parent),req)
-        visiting.remove(key)
+            chosen = _planned_recipe(home, item, name, request) if request else None
+            links[name] = visit(chosen or resolve(home, req.get("build", req.get("workflow")), Path(item["path"]).parent),req)
+        del visiting[key]
         selected = {**item["config"].get("parameters", {})}
-        for name, value in (parameters or {}).items():
+        # An installed app keeps the parameters that it was built with.
+        for name, value in {**saved, **(parameters or {})}.items():
             if name in selected:
                 selected[name] = value
         nodes[key] = {**item, "requirements": links, "parameters": selected}
@@ -260,13 +280,18 @@ def _declared_version(config):
     return versions.pop() if len(versions)==1 else str(config.get('version','dev'))
 
 
-def _instance_directory(base, config, instance, *, installs=None):
+def _instance_directory(base, config, instance, *, replaces=None):
+    """Return the directory of one build; a workspace holds one build at a time.
+
+    `replaces` names the unpublished build of the same run that this one continues.
+    """
     from .build_names import app_name
     base=Path(base)
     if (base/'metadata.json').is_file() and read_json(base/'metadata.json').get('kind')=='workspace':
         data=read_json(base/'metadata.json')
-        if data.get('instance') not in (None,instance):
-            raise ForgeError('Workspace inputs changed; rebuild explicitly in the original workspace.')
+        if data.get('instance') not in (None,instance,replaces):
+            raise ForgeError('This workspace holds another build.',
+                             hint=f'jforge build install {base} --rebuild')
         data['instance']=instance;write_json(base/'metadata.json',data)
         return base
     work=object_path(base,app_name(config['id']),{'instance':instance,'build':config['id']},
@@ -356,24 +381,33 @@ def source_identity(source, parent):
     return {"path": str(path), "sha256": fingerprint(rows)}
 
 
-def artifact(home, artifact_id):
-    path = home.root / "builds/artifacts" / identifier(artifact_id) / "manifest.json"
+def artifact(home, artifact_id, *, _path=(), _verified=None):
+    """Return a published receipt whose files and dependencies still hold.
+
+    Everything else raises Unusable with the state and the first broken dependency.
+    """
+    identifier(artifact_id)
+    verified = {} if _verified is None else _verified
+    if artifact_id in _path:
+        raise Unusable("The dependency records form a cycle: " + " -> ".join([*_path, artifact_id]), state="broken")
+    if artifact_id in verified:
+        return verified[artifact_id]
+    path = app_dependencies.receipt_path(home, artifact_id)
+    if not path.is_file():
+        raise Unusable(f"The build receipt is missing: {path}", state="broken")
     value = read_json(path)
     if value.get("status") != "ready":
-        raise ForgeError(f"Artifact is not ready: {artifact_id}")
-    cmake.verify_manifest(Path(value["prefix"]), value["files"])
-    if value.get("in_place"):
-        cache = Path(value.get("cmake_cache", ""))
-        if not cache.is_file() or digest(cache) != value.get("cmake_cache_sha256"):
-            raise ForgeError(f"In-place CMake cache changed: {cache}", code=1)
-    for package in value.get("runtime_packages", []):
-        if not Path(package["prefix"]).is_dir():
-            raise ForgeError(f"Artifact runtime dependency is missing: {package['name']}", code=1)
+        raise Unusable(f"Artifact is not ready: {artifact_id}", state="broken")
+    try:
+        cmake.verify_manifest(Path(value["prefix"]), value["files"])
+    except ForgeError as exc:
+        raise Unusable(str(exc), state="broken") from exc
     for file, expected in value.get("evidence", {}).items():
         if not Path(file).is_file() or digest(Path(file)) != expected:
-            raise ForgeError(f"Artifact dependency evidence is missing or modified: {file}", code=1)
-    for dep in value.get("dependencies", []):
-        artifact(home, dep)
+            raise Unusable(f"An activation file of {value['build_id']} is missing or modified: {file}", state="broken")
+    app_dependencies.check(home, value, lambda key: artifact(
+        home, key, _path=(*_path, artifact_id), _verified=verified))
+    verified[artifact_id] = value
     return value
 
 
@@ -383,25 +417,29 @@ def compatible(value, request, context):
             and value.get("contract") == request.get("contract", "cmake-prefix/v1")
             and Version(value["version"]) in SpecifierSet(request.get("version", ""))
             and set(request.get("features", [])) <= set(value.get("features", []))
-            and value["context"] == context)
+            and interface(value["context"]) == interface(context))
 
 
-def find_artifact(home, request, context, *, apt=None):
+def enabled_artifacts(home):
+    from .apt_profiles import active_home
+    from .unified_profiles import record
+    return {row["artifact_id"] for row in (record(active_home(home)) or {}).get("apps", []) if row.get("enabled")}
+
+
+def find_artifact(home, request, context):
     paths = list((home.root / "builds/artifacts").glob("*/manifest.json"))
     if request.get("artifact"):
         result = artifact(home, request["artifact"])
         if not compatible(result, request, context):
             raise ForgeError("Explicit artifact does not satisfy build requirements.")
         return result
-    from .apt_profiles import active_home
-    from .unified_profiles import record
-    data=record(active_home(home))
-    enabled={row['artifact_id'] for row in data.get('apps',[]) if row.get('enabled')} if data else None
+    enabled = enabled_artifacts(home)
     matches = []
     for path in paths:
         value = read_json(path)
-        if enabled is not None and value.get('artifact_id') not in enabled:continue
-        if compatible(value, request, context) and (apt is None or value.get("apt") == apt):
+        if value.get("artifact_id") not in enabled:
+            continue
+        if compatible(value, request, context):
             try:
                 matches.append(artifact(home, value["artifact_id"]))
             except ForgeError:
@@ -412,37 +450,55 @@ def find_artifact(home, request, context, *, apt=None):
     return matches[0] if matches else None
 
 
-def _apt_signature(roots, packages):
-    return fingerprint({"roots": sorted(roots),
-                        "packages": sorted((p["name"], p["hash"], p["prefix"]) for p in packages)})
+def request_identity(node, sources, context, origin, *, requires=None, workspace=None, rebuild=None):
+    """Identify what was asked for, before any package is resolved.
+
+    Installed packages and the caller's shell do not take part: the first are
+    recorded by the steps that select them, the second is not an input.
+    """
+    identity = {"recipe": node["sha256"], "parameters": node["parameters"], "sources": sources, "context": context,
+                "environment_origin": origin, "requires": requires or {}}
+    if workspace:
+        identity["workspace"] = str(workspace)
+    if rebuild:
+        identity["rebuild"] = rebuild
+    return fingerprint(identity)
 
 
-def _apt_snapshot(profile):
-    from .spack_backend import current
+def request_inputs(home, node, python, *, sources=None):
+    """What one install request asks for, in parts that can be compared one by one.
 
-    state = current(ForgeHome(Path(profile["path"])))
-    return {"profile": profile, "signature": _apt_signature(state["roots"], state["packages"])}
+    Packages, compilers and upstream apps are not part of it: the dependency
+    record of the installed app names the ones it was built with.
+    """
+    config, parent = node["config"], Path(node["path"]).parent
+    environment = config.get("environment", {})
+    origin = {key: environment[key] for key in ("name", "revision", "shell") if key in environment}
+    if environment.get("shell"):
+        script = (parent / environment["shell"]).resolve()
+        if not script.is_file():
+            raise ForgeError(f"Environment script not found: {script}")
+        origin["sha256"] = digest(script)
+    elif environment.get("name"):
+        origin["files"] = registered_environment(home, environment["name"])["files"]
+    return {
+        # Text for people and the list of supported hosts do not change the result.
+        "recipe": fingerprint({key: value for key, value in config.items()
+                               if key not in {"description", "platforms", "profiles", "sources", "parameters"}}),
+        "scripts": {item["path"]: item["sha256"] for item in node.get("card_sources", []) if "path" in item},
+        "parameters": node["parameters"],
+        "sources": sources if sources is not None else {
+            name: source_identity(value, parent) for name, value in config.get("sources", {}).items()},
+        "environment": origin,
+        "python": {key: python.get(key) for key in app_dependencies.PYTHON},
+    }
 
 
-def _find_apt_instance(home, config, identity, apt):
-    """Find a complete build whose installed apt DAG matches the current one."""
-    folder = home.root / "builds/artifacts"
-    build_identity = fingerprint(identity)
-    for path in sorted(folder.glob("*/manifest.json")):
-        value = read_json(path)
-        if value.get("build_identity") != build_identity or value.get("apt") != apt:
-            continue
-        instance = value["instance"]
-        if all(_artifact_exists(home, config, instance, name)
-               for name in config.get("outputs", {})):
-            return value["apt_input"]
-    apt_input = apt["signature"]
-    while True:
-        instance = fingerprint({**identity, "apt_input": apt_input})
-        if not any(_artifact_exists(home, config, instance, name)
-                   for name in config.get("outputs", {})):
-            return apt_input
-        apt_input = fingerprint(apt_input)
+def record_failure(home, run_id, error):
+    """The build passed, but its result could not be committed; the run did not succeed."""
+    path = home.root / "runs" / run_id / "result.json"
+    write_json(path, {**read_json(path), "status": "failed", "error": str(error), "finished_at": now(),
+                      "failed_step": {"id": "publish", "title": "Publish the app"}})
 
 
 def _source_archive(home, source, log, name, *, show_progress):
@@ -519,78 +575,104 @@ def _step_title(step):
     return "Run " + step["id"]
 
 
-def _require_spack_profile(selected, build_id=None):
+def _require_spack_profile(selected):
     from .apt_profiles import backend_name
 
     if backend_name(selected) != "spack":
-        build = f"Build {build_id}" if build_id else "This build"
-        raise ForgeError(f"{build} requires a Spack apt profile. Current profile {selected.root.name} uses Homebrew.",
-                         hint="Run jforge profile to list profiles, then use jforge profile use NAME.")
+        raise ForgeError(f"This build requires a Spack apt profile. Current profile {selected.root.name} uses Homebrew.",
+                         hint="jforge profile show")
 
 
-def _check_host(home, selected_graph, saved_nodes=None, apt_profile=None):
-    from .apt_profiles import active_home
-
+def check_graph(home, selected_graph, scope=None):
+    """Stop before a run when the profile, the host or the recipes cannot fit together."""
+    from .apt_profiles import active_home, backend_name
     from .unified_profiles import record, verify
-    selected=ForgeHome(Path(apt_profile['path'])) if apt_profile else active_home(home)
-    managed=record(selected)
-    if not managed:raise ForgeError('Builds require a project profile.',hint='jforge profile create ubuntu24')
-    verify(selected,managed)
-    apt_profile={'backend':managed['backend'],'path':str(selected.root)}
-    nodes = selected_graph["nodes"]
-    saved_nodes = saved_nodes or {}
-    for node in nodes.values():
-        config = node["config"]
-        platforms = config.get("platforms", [])
-        if platforms and sys.platform not in platforms:
-            supported = ", ".join(platforms)
-            raise ForgeError(f"Build {config['id']} requires platform {supported}. Current platform is {sys.platform}.",
-                             hint=f"Run this build on a supported host ({supported}).")
-        profiles = config.get("profiles", [])
-        current = managed.get("preset") or managed["name"]
-        if profiles and current not in profiles:
-            supported = ", ".join(profiles)
-            raise ForgeError(f"Build {config['id']} supports profiles {supported}. Current profile is {current}.",
-                             hint=f"jforge profile create {profiles[0]}; jforge profile use {profiles[0]}")
-    for key, node in nodes.items():
-        saved_steps = saved_nodes.get(key, {}).get("steps", {})
-        if any(step["uses"] == "apt.install" and step["id"] not in saved_steps for step in node["ordered"]):
-            target = ForgeHome(Path(apt_profile["path"])) if apt_profile else active_home(home)
-            _require_spack_profile(target, node["config"]["id"])
-            return {"backend": "spack", "path": str(target.root)}
-    return apt_profile
+
+    scope = scope or active_home(home)
+    managed = record(scope)
+    if not managed:
+        raise ForgeError("Builds require a project profile.", hint="jforge profile create ubuntu24")
+    verify(scope, managed)
+    build_checks.graph(home, selected_graph, managed, backend_name(scope))
+    return scope, managed
 
 
-def _configure_fingerprint(argv, script, source, environment):
+CONFIGURE = ".jforge-configure.json"
+
+
+def _configure_request(argv, script, source, environment, bound):
+    """Describe one configure run so that a later one can reuse, repeat or discard it."""
     effective = cmake.capture(script, environment=environment, cwd=source)
     for key in ("_", "SHLVL", "PWD", "OLDPWD"):
         effective.pop(key, None)
-    return fingerprint({"configure": argv, "environment": effective})
+    return {"schema_version": 3, "dependencies": bound,
+            "fingerprint": fingerprint({"configure": argv, "environment": effective, "dependencies": bound}),
+            "options": sorted(re.split("[:=]", value)[0] for value in argv if value.startswith("-D")),
+            "generator": argv[argv.index("-G") + 1] if "-G" in argv else None}
 
 
-def _matches_legacy_configure(saved, requested, argv, logs, source, environment):
-    if len(logs.parents) < 3:
-        return False
-    attempts = logs.parents[2]
-    if attempts.name != "attempts":
-        return False
-    for attempt in attempts.iterdir():
-        folder = attempt / logs.parent.name / logs.name
-        archived = folder / "environment.sh"
-        if not archived.is_file():
-            continue
-        if fingerprint({"configure": argv, "environment": digest(archived)}) != saved:
-            continue
-        runtime = folder / "runtime-environment.sh"
-        script = runtime if runtime.is_file() else archived
-        return _configure_fingerprint(argv, script, source, environment) == requested
-    return False
+def _configure_action(build, requested, *, shared):
+    """Decide between reusing, repeating and starting a configuration from nothing.
+
+    Objects compiled against a replaced dependency can look current to the build
+    tool, because the paths stay the same and old timestamps are preserved.
+    """
+    marker, cache = build / CONFIGURE, build / "CMakeCache.txt"
+    if not marker.is_file():
+        return "configure"
+    saved = read_json(marker)
+    if saved.get("fingerprint") == requested["fingerprint"]:
+        # Other presets can reconfigure a shared directory; a private one only follows its own build.
+        if saved.get("complete") and cache.is_file() and (not shared or saved.get("cache_sha256") == digest(cache)):
+            return "reuse"
+        return "configure"
+    # An option that is no longer passed would survive in the cache.
+    if shared or (saved.get("dependencies") == requested["dependencies"] and saved.get("generator") == requested["generator"]
+                  and set(saved.get("options", [])) <= set(requested["options"])):
+        return "configure"
+    return "clean"
+
+
+def own_paths(scope, node, workspace=None):
+    """List the directories that belong to one build, whatever is installed in them now."""
+    config, parent = node["config"], Path(node["path"]).parent
+    name = semantic_name(app_name(config["id"]), _declared_version(config))
+    own = [workspace] if workspace else []
+    own += [scope.root / area / name for area in ("src", "build", "apps")]
+    for item in config.get("sources", {}).values():
+        if "path" in item:
+            own.append((parent / Path(item["path"]).expanduser()).resolve())
+        elif item.get("shared"):
+            from .build_sources import location
+            own.append(location(scope, item))
+    return own
+
+
+def interface(context):
+    """Return the parts of a build context that decide whether two binaries fit together."""
+    return {**{key: context.get(key) for key in ("platform", "machine", "cxx_standard", "profile_instance")},
+            "tools": {key: context.get("tools", {}).get(key) for key in ("CC", "CXX", "FC", "python")}}
+
+
+def _clean_attempt(home, build, prefix, owner=None):
+    """Drop the private output of an unfinished build; a published prefix is never touched.
+
+    In a workspace only a prefix that the workspace created is removed.
+    """
+    from .build_workspace import claim_directory, owns
+
+    shutil.rmtree(build)
+    published = prefix and any(read_json(path).get("prefix") == str(prefix)
+                               for path in (home.root / "builds/artifacts").glob("*/manifest.json"))
+    if prefix and prefix.exists() and not published and (owner is None or owns(owner, prefix)):
+        shutil.rmtree(prefix)
+    build.mkdir(parents=True)
+    if owner and prefix and not published:
+        claim_directory(home, owner, prefix, prefix=True)
 
 
 def execute(home, reference=None, *, parameters=None, environment_name=None, jobs=None, resume=None, source=None, progress=None, verbose=False, as_json=False, confirm=None):
-    from . import toolchains, unified_profiles
-    from .apt_profiles import active_home
-    from .env_entries import prepare_build_environment, require_outputs_off
+    """Run one build graph, or continue a saved run at the first step that no longer holds."""
     from .parallelism import policy
 
     parallel = policy()
@@ -600,68 +682,42 @@ def execute(home, reference=None, *, parameters=None, environment_name=None, job
     if jobs < 1:
         raise ForgeError("Jobs must be positive.")
     run_id = identifier(resume) if resume else None
-    directory = home.root / "runs" / run_id if run_id else None
     if resume:
+        from .package_operations import _inside
+
         home.require_initialized()
+        directory = home.root / "runs" / run_id
         request = read_json(directory / "request.json")
         if request.get("kind") != "build":
             raise ForgeError("This run is not a project build.")
         if source is not None:
             raise ForgeError("Resume uses the saved source checkout.")
+        if not request.get("profile_path"):
+            raise ForgeError("The profile of the saved run is not available.")
         selected_graph = read_json(directory / "graph.json")
         environment_name = request.get("environment_name")
+        scope, managed = check_graph(home, selected_graph, ForgeHome(_inside(home, Path(request["profile_path"]))))
+        if managed["id"] != request["profile_instance"]:
+            raise ForgeError("The profile of the saved run is not available.")
+        request["toolchain"] = managed["toolchain"]
     else:
         selected_graph = graph(home, reference, parameters=parameters)
         _apply_source_override(selected_graph, source)
-        apt_profile = _check_host(home, selected_graph)
+        scope, managed = check_graph(home, selected_graph)
         home.require_initialized()
-        request = {"kind": "build", "run_id": run_id, "suite_id": selected_graph["nodes"][selected_graph["root"]]["config"]["id"],
-                   "started_at": now(), "environment_name": environment_name,
-                   "workspace": selected_graph["nodes"][selected_graph["root"]].get("workspace")}
-        if apt_profile:
-            request["apt_profile"] = apt_profile
-        target = ForgeHome(Path(apt_profile["path"])) if apt_profile else active_home(home)
-        if managed := unified_profiles.record(target):
-            unified_profiles.verify(target, managed)
-            request.update(profile_instance=managed["id"], profile_path=str(target.root))
-            request["toolchain"] = managed["toolchain"]
-        elif toolchain := toolchains.binding(target):
-            request["toolchain"] = toolchain
-    apt_profile = request.get("apt_profile")
-    toolchain = request.get("toolchain")
-    managed = None
-    if request.get("profile_instance"):
-        from .package_operations import _inside
-
-        managed_home = ForgeHome(_inside(home, Path(request["profile_path"])))
-        managed = unified_profiles.record(managed_home)
-        if not managed or managed["id"] != request["profile_instance"] or toolchain != managed["toolchain"]:
-            raise ForgeError("The saved build profile is unavailable or has changed.")
-        if resume:
-            unified_profiles.verify(managed_home, managed)
-    runtime_profile=managed_home if managed else active_home(home)
-    excluded_outputs = {app_name(name) for node in selected_graph["nodes"].values()
-                        for name in node["config"].get("environment", {}).get("outputs_off", ())}
-    if excluded_outputs:
-        runtime_profile = managed_home if managed else active_home(home)
-        for node in selected_graph["nodes"].values():
-            for name, child in node["requirements"].items():
-                required = selected_graph["nodes"][child]["config"]
-                output = required.get("outputs", {}).get(node["config"]["requires"][name]["output"], {})
-                producer = next((step for step in required["steps"] if step["id"] == output.get("step")), {})
-                package = producer.get("with", {}).get("export", {}).get("package", "")
-                if excluded_outputs.intersection({app_name(required["id"]), app_name(package)}):
-                    raise ForgeError(f"Build graph requires excluded output {required['id']}.")
-    if not resume:
+        root = selected_graph["nodes"][selected_graph["root"]]
         run_id = new_id("build", root=home.root / "runs")
         directory = home.root / "runs" / run_id
-        request["run_id"] = run_id
+        request = {"kind": "build", "run_id": run_id, "suite_id": root["config"]["id"], "started_at": now(),
+                   "environment_name": environment_name, "workspace": root.get("workspace"),
+                   "apt_profile": {"backend": managed["backend"], "path": str(scope.root)},
+                   "profile_instance": managed["id"], "profile_path": str(scope.root), "toolchain": managed["toolchain"],
+                   "inputs": request_inputs(home, root, managed["python"])}
+    toolchain = managed["toolchain"]
     directory.mkdir(parents=True, exist_ok=True)
     with file_lock(directory / "run.lock"):
         state_path = directory / "graph.lock.json"
         state = read_json(state_path) if resume and state_path.exists() else {"schema_version": 1, "nodes": {}}
-        if resume:
-            _check_host(home, selected_graph, state["nodes"], apt_profile)
         if not resume:
             write_json(directory / "request.json", request)
             write_json(directory / "graph.json", selected_graph)
@@ -669,12 +725,16 @@ def execute(home, reference=None, *, parameters=None, environment_name=None, job
         attempts.mkdir(parents=True)
         result = {**request, "path": str(directory), "attempt": str(attempts), "status": "running", "nodes": {},
                   "parallelism": parallel}
+        result.pop("inputs", None)
         write_json(directory / "result.json", result)
+        if request.get("workspace"):
+            # A killed process leaves this link; the next command finds the unfinished run through it.
+            from .build_workspace import link_run
+            link_run(Path(request["workspace"]), directory)
         from .build_logging import ProcessLog
         process_log = ProcessLog(attempts / "build.log", "Jarvis-Forge.Build", progress if verbose else None)
         active_step = None
         built_nodes = {}
-        prepared_environment = None
         bindings_by_parent = state.setdefault("dependency_bindings", {})
 
         def event(message, component="Build", *, echo=True, display=None):
@@ -688,81 +748,43 @@ def execute(home, reference=None, *, parameters=None, environment_name=None, job
                 process_log.write(message, module="Jarvis-Forge." + component)
 
         def run_node(key, policy="reuse-or-build", requirement=None, locked_artifact=None):
-            nonlocal active_step, prepared_environment
+            nonlocal active_step
             node = selected_graph["nodes"][key]
             config = node["config"]
-            config_env = config.get("environment", {})
             old = state["nodes"].get(key, {})
             node_dir = record_path(attempts, config["id"], {"node": key}, create=True)
             node_dir.mkdir(exist_ok=True)
             (node_dir / "build.yaml").write_text(node["text"])
-            if old.get("environment"):
-                environment = old["environment"]
-                environment_origin = old.get("environment_origin", {})
-                observed = cmake.tools(environment)
-                if observed != old["tools"]:
-                    raise ForgeError("Selected compiler/Python changed since the saved run.", code=1)
-            else:
-                name = environment_name or config_env.get("name")
-                if name:
-                    profile = registered_environment(home, name, revision=config_env.get("revision"), strict=True)
-                    original = Path(profile["activation"])
-                    environment_origin = {"name": name, "revision": profile["revision"], "files": profile["files"]}
-                else:
-                    original = ((Path(node["path"]).parent / config_env["shell"]).resolve()
-                                if config_env.get("shell") else None)
-                    environment_origin = {"shell": str(original), "sha256": digest(original)} if original else {"inherited": True}
-                variables = config_env.get("variables", {})
-                if excluded_outputs and managed and prepared_environment is None:
-                    prepared_environment, suppressed = prepare_build_environment(
-                        home, runtime_profile, managed, excluded_outputs, os.environ, attempts / "profile-build.sh")
-                    if suppressed:
-                        event("Temporarily disabled for this build: " + ", ".join(suppressed))
-                captured = cmake.capture(original, environment=prepared_environment)
-                instance = managed["id"] if managed else None
-                if (loaded := captured.get("JFORGE_PROFILE_INSTANCE")) and loaded != instance:
-                    raise ForgeError(f"Shell profile {loaded} differs from the build profile {instance or 'legacy'}.",
-                                     hint="Load the selected profile in a fresh shell before running this build.")
-                if excluded_outputs:
-                    require_outputs_off(home, runtime_profile, excluded_outputs, captured)
-                environment = safe_environment({**captured, **variables}, variables)
-                if managed:
-                    environment = unified_profiles.build_environment(managed_home, managed, environment)
-                    environment_origin["profile_instance"] = managed["id"]
-                elif toolchain:
-                    environment = toolchains.environment(toolchain, environment)
-                    environment_origin["toolchain"] = toolchain["id"]
-                observed = cmake.tools(environment)
-            if excluded_outputs:
-                require_outputs_off(home, runtime_profile, excluded_outputs, environment)
+            environment, environment_origin, explicit = build_environment.assemble(
+                home, node, scope, managed, name=environment_name)
+            observed = cmake.tools(environment)
             context = {"tools": observed, "platform": sys.platform, "machine": os.uname().machine,
-                       "cxx_standard": str(node["parameters"].get("cxx_standard", "unspecified"))}
-            if managed:
-                context["profile_instance"] = managed["id"]
-            node_profile = apt_profile if any(s["uses"] == "apt.install" for s in node["ordered"]) else None
-            apt = None
-            if node_profile and not old.get("instance"):
-                apt = _apt_snapshot(node_profile)
+                       "cxx_standard": str(node["parameters"].get("cxx_standard", "unspecified")),
+                       "profile_instance": managed["id"]}
             if requirement:
                 # A consumer's selected C++ standard is an explicit ABI requirement.
-                if context["cxx_standard"] != requirement["context"]["cxx_standard"] or context["tools"] != requirement["context"]["tools"]:
+                if interface(context) != interface(requirement["context"]):
                     raise ForgeError(f"Incompatible compiler/Python/C++ standard for dependency {config['id']}.")
                 req = {**requirement, "build_id": config["id"]}
+                if requester := env_requests.current():
+                    req["artifact"] = req.get("artifact") or requester.artifact(app_name(config["id"]))
                 existing = None
-                if locked_artifact:
-                    existing = artifact(home, locked_artifact)
-                    if not compatible(existing, req, context):
-                        raise ForgeError("Locked artifact is incompatible with its consumer.")
+                if locked_artifact and not req.get("artifact") and (policy == "rebuild" or locked_artifact in enabled_artifacts(home)):
+                    try:
+                        existing = artifact(home, locked_artifact)
+                    except Unusable as exc:
+                        event(f"{exc} Select {config['id']} again.")
+                    else:
+                        if not compatible(existing, req, context):
+                            existing = None
+                if existing:
+                    pass
                 elif req.get("artifact"):
                     existing = find_artifact(home, req, context)
                 elif key in built_nodes:
                     return built_nodes[key]
-                elif req["output"] in old.get("outputs", {}):
-                    existing = artifact(home, old["outputs"][req["output"]]["artifact_id"])
-                    if not compatible(existing, req, context):
-                        raise ForgeError("Locked artifact is incompatible with its consumer.")
                 elif policy != "rebuild":
-                    existing = find_artifact(home, req, context, apt=apt)
+                    existing = find_artifact(home, req, context)
                 if existing:
                     row = {"outputs": {req["output"]: existing}, "status": "reused"}
                     result["nodes"].setdefault(key, row)
@@ -785,37 +807,31 @@ def execute(home, reference=None, *, parameters=None, environment_name=None, job
                 write_json(state_path, state)
             parent = Path(node["path"]).parent
             sources = {n: source_identity(v, parent) for n, v in config.get("sources", {}).items()}
-            identity = {"recipe": key, "parameters": node["parameters"], "sources": sources, "context": context,
-                        "environment": environment, "environment_origin": environment_origin,
-                        "requires": {n: a["artifact_id"] for n, a in dependencies.items()}}
+            contents = {n: digest(app_dependencies.receipt_path(home, a["artifact_id"])) for n, a in dependencies.items()}
+            if conflict := build_checks.exclusion(node, [build_checks.from_manifest(home, a) for a in dependencies.values()]):
+                raise ForgeError(conflict[0][0], hint=conflict[0][1])
             workspace = Path(node["workspace"]) if node.get("workspace") else None
             workspace_external=bool(workspace and read_json(workspace/'metadata.json').get('external',True))
-            if workspace:
-                identity["workspace"] = str(workspace)
-            if policy == "rebuild":
-                identity["rebuild"] = old.get("rebuild", run_id)
-            apt_input = build_identity = None
-            if node_profile:
-                identity["apt_profile"] = node_profile
-                build_identity = fingerprint(identity)
-                if old.get("instance"):
-                    apt_input = old["apt_input"]
-                else:
-                    # Other nodes may have published dependencies since this node was entered.
-                    apt = _apt_snapshot(node_profile)
-                    apt_input = _find_apt_instance(home, config, identity, apt)
-                identity["apt_input"] = apt_input
-            instance = fingerprint(identity)
+            permitted = build_environment.Dependencies(
+                home, scope, app_name(config["id"]), dependencies.values(), own_paths(scope, node, workspace))
+            for label, values in explicit:
+                permitted.check(values, label, packages=True)
+            renewal = old.get("rebuild", run_id) if policy == "rebuild" else None
+            instance = request_identity(
+                node, sources, context, environment_origin, workspace=workspace, rebuild=renewal,
+                requires={n: {"artifact_id": a["artifact_id"], "manifest_sha256": contents[n]} for n, a in dependencies.items()})
+            replaced = None
             if old.get("instance") and old["instance"] != instance:
-                raise ForgeError("Build inputs changed; start a new run instead of resuming.")
+                event(f"The compilers, Python or required apps of {config['id']} changed since the saved run; check every step again.")
+                replaced, old = old["instance"], {}
             work = _instance_directory(
-                workspace if workspace else (runtime_profile.root if runtime_profile else active_home(home).root) / "src",
-                config, instance, installs=None if workspace else home.root / "builds/installs",
+                workspace if workspace else scope.root / "src",
+                config, instance, replaces=replaced,
             )
             if workspace:
                 from .build_workspace import link_run
                 link_run(workspace, directory)
-                event(f"Workspace: {workspace}; instance: {work}", echo=verbose)
+                event(f"Workspace: {workspace}; build directory: {work}", echo=verbose)
             with file_lock(work / "instance.lock"):
                 existing_outputs = {}
                 for name in config.get("outputs", {}):
@@ -826,37 +842,30 @@ def execute(home, reference=None, *, parameters=None, environment_name=None, job
                     if not manifest.exists():
                         continue
                     saved = read_json(manifest)
-                    if workspace:
-                        prefix = Path(saved["prefix"]) if isinstance(saved.get("prefix"), str) else Path(".")
-                        # A deleted workspace leaves its manifest in Forge home.
-                        # Keep it until a successful build replaces the output.
-                        if (saved.get("artifact_id") == aid and saved.get("instance") == instance
-                                and prefix.is_absolute() and prefix.resolve().is_relative_to(workspace / "install")
-                                and not prefix.exists() and not prefix.is_symlink()):
-                            continue
+                    prefix = Path(saved["prefix"])
+                    if not saved.get("in_place") and not prefix.exists() and not prefix.is_symlink():
+                        # The app was removed; its receipt stays until a successful build replaces it.
+                        continue
                     try:
                         checked = artifact(home, aid)
                     except ForgeError:
-                        # A manual rebuild in the same checkout changes the cache
-                        # or required files. Rebuild in place and register again.
+                        # A manual rebuild in the same checkout changes the required files.
+                        # Build in place and register again.
                         if not saved.get("in_place"):
                             raise
                         continue
-                    if apt and checked.get("apt") != apt:
-                        raise ForgeError("The apt dependency selection changed during this build. Start a new run.")
                     existing_outputs[name] = checked
                 if existing_outputs and len(existing_outputs) == len(config.get("outputs", {})):
                     row = {"status": "reused", "outputs": existing_outputs, "instance": instance}
-                    state["nodes"][key] = {**old, **row, "apt_input": apt_input,
-                                           "environment": environment, "environment_origin": environment_origin,
-                                           "tools": observed}
+                    state["nodes"][key] = {**old, **row, "environment": environment,
+                                           "environment_origin": environment_origin, "tools": observed}
                     write_json(state_path, state)
                     result["nodes"][key] = row
                     built_nodes[key] = row
                     return row
                 row = {"instance": instance, "environment": environment, "tools": observed, "steps": old.get("steps", {}),
-                       "outputs": old.get("outputs", {}), "rebuild": identity.get("rebuild"),
-                       "environment_origin": environment_origin, "apt_input": apt_input}
+                       "outputs": old.get("outputs", {}), "rebuild": renewal, "identity": instance,
+                       "environment_origin": environment_origin}
                 state["nodes"][key] = row
                 write_json(state_path, state)
                 python = observed.get("python", {}).get("path", "python3")
@@ -882,10 +891,8 @@ def execute(home, reference=None, *, parameters=None, environment_name=None, job
                         source_dir = Path(item["path"])
                     else:
                         if item.get("shared"):
-                            if not managed:
-                                raise ForgeError("Shared build sources require a project profile.")
                             from .build_sources import location
-                            target = location(runtime_profile, item)
+                            target = location(scope, item)
                             source_dir = target
                         else:
                             target = named_path(work / "src", name, create=True)
@@ -899,6 +906,7 @@ def execute(home, reference=None, *, parameters=None, environment_name=None, job
                 for name, value in dependencies.items():
                     bindings[f"requires.{name}.prefix"] = value["prefix"]
                 records = {}
+                in_place = any(step["with"].get("in_place") for step in node["ordered"] if step["uses"] == "cmake.project")
                 for index, step in enumerate(node["ordered"], 1):
                     step_id = step["id"]
                     total = len(node["ordered"])
@@ -921,17 +929,23 @@ def execute(home, reference=None, *, parameters=None, environment_name=None, job
                                 show_progress=progress is not None and not verbose and not as_json)
                         if source_spec.get("shared"):
                             from .build_sources import acquire
-                            acquire(runtime_profile, source_spec, download)
+                            acquire(scope, source_spec, download)
                         else:
                             marker = target / ".jforge-extracted"
-                            if not marker.is_file():
+                            if not marker.is_file() or marker.read_text() != source_spec["sha256"]:
                                 archive = download(source_spec)
-                                if target.exists():
-                                    if not (target/".jforge-extracted").is_file():raise ForgeError(f"Unregistered source directory is preserved: {target}")
+                                from .build_workspace import locate as workspace_of, owned, record_output
+                                claimant = work if workspace_of(work) else None
+                                if target.exists() or target.is_symlink():
+                                    known = owned(home, claimant, target) if claimant else (target/".jforge-extracted").is_file()
+                                    if target.is_symlink() or not known:
+                                        raise ForgeError(f"Unregistered source directory is preserved: {target}")
                                     shutil.rmtree(target)
                                 target.parent.mkdir(exist_ok=True)
                                 event(f"Extract source {name}")
                                 unpack(archive, target)
+                                if claimant:
+                                    record_output(claimant, target)
                                 marker.write_text(source_spec["sha256"])
                         if not Path(bindings["sources." + name]).is_dir():
                             raise ForgeError(f"Source subdirectory missing: {bindings['sources.' + name]}")
@@ -942,11 +956,16 @@ def execute(home, reference=None, *, parameters=None, environment_name=None, job
                     try:
                         record = _step(home, step, options, work, step_dir, environment, observed,
                                        context, records, dependencies, jobs, event, row["steps"].get(step_id),
-                                       workspace=workspace if workspace_external else None, verbose=verbose, as_json=as_json, apt_profile=apt_profile,
-                                       toolchain=toolchain, build_id=config["id"],
-                                       output_exclusions=(runtime_profile, excluded_outputs) if excluded_outputs else None, confirm=confirm)
+                                       scope=scope, workspace=workspace if workspace_external else None, verbose=verbose, as_json=as_json,
+                                       toolchain=toolchain, build_id=config["id"], confirm=confirm,
+                                       permitted=permitted.for_step(node["ordered"], records, step_id, dependencies),
+                                       bound=app_dependencies.bound(node["ordered"], records, step_id, contents,
+                                                                    {"tools": observed, "toolchain": toolchain}))
                         records[step_id] = record
                         row["steps"][step_id] = record
+                        row["identity"] = fingerprint({"instance": instance, "native": {
+                            name: [node["hash"] for node in value["native"]["packages"]]
+                            for name, value in records.items() if value.get("native")}})
                         if record.get("prefix"):
                             bindings[f"steps.{step_id}.prefix"] = record["prefix"]
                         ambiguous = set()
@@ -966,38 +985,60 @@ def execute(home, reference=None, *, parameters=None, environment_name=None, job
                         raise
                     active_step = None
                 outputs = {}
+                requested = request_inputs(home, node, managed["python"], sources={
+                    # A build inside a checkout can change what the checkout contains.
+                    name: source_identity(config["sources"][name], parent) if in_place else value
+                    for name, value in sources.items()})
+                app_dependencies.verify_steps(records)
+                for name, required in dependencies.items():
+                    if digest(app_dependencies.receipt_path(home, required["artifact_id"])) != contents[name]:
+                        raise ForgeError(f"The required app {required['build_id']} changed during this build.", code=1,
+                                         hint="Run the same install command again.")
                 for name, spec in config.get("outputs", {}).items():
                     producer = records[spec["step"]]
                     if not producer.get("export"):
                         raise ForgeError("Output has no installation export.")
                     metadata = producer["export"]
                     artifact_id = artifact_key(home, config["id"], instance, name, create=True)
-                    evidence = {**producer.get("evidence", {})}
-                    for dep in records.values():
-                        evidence.update(dep.get("evidence", {}))
+                    used, aliases = app_dependencies.consumed(node["ordered"], records, spec["step"])
+                    native = app_dependencies.native(records, used)
+                    apps = [app_dependencies.upstream(alias, config["requires"][alias], dependencies[alias], contents[alias])
+                            for alias in sorted(aliases)]
+                    record = {
+                        "schema_version": 1, "kind": "app-dependencies",
+                        "owner": {"home": str(home.root), "profile": managed["id"], "profile_root": str(scope.root),
+                                  "backend": managed["backend"], "workspace": str(workspace) if workspace else None,
+                                  "workspace_external": workspace_external, "app": config["id"], "output": name,
+                                  "artifact_id": artifact_id},
+                        "conditions": {**context, "toolchain": app_dependencies.toolchain_identity(toolchain),
+                                       "python": managed["python"]},
+                        "inputs": {"request": requested, "instance": instance, "identity": row["identity"], "recipe": key,
+                                   "scripts": [{k: v for k, v in item.items() if k != "content"} for item in node.get("card_sources", [])],
+                                   "parameters": node["parameters"], "sources": sources,
+                                   "environment": {"origin": environment_origin, "variables": config.get("environment", {}).get("variables", {})},
+                                   "presets": {step["id"]: {k: step["with"][k] for k in ("configure_preset", "build_preset", "binary_dir")
+                                                            if k in step["with"]}
+                                               for step in node["ordered"] if step["id"] in used and step["uses"] == "cmake.project"}},
+                        "native": native, "apps": apps, "checks": app_dependencies.checks(node["ordered"], used),
+                    }
                     installed = {"artifact_id": artifact_id, "build_id": config["id"], "output": name,
                                  "recipe": key, "run_id": run_id, "instance": instance,
                                  "status": "ready", "contract": "cmake-prefix/v1", "context": context,
                                  "prefix": producer["prefix"], "version": metadata["version"],
                                  "features": metadata.get("features", []), "package": metadata["package"],
-                                 "runtime_packages": producer.get("runtime_packages", []),
+                                 "runtime_packages": app_dependencies.runtime(home, native["packages"], apps),
                                  "cmake_dir": metadata.get("cmake_dir"), "activation": producer["activation"],
-                                 "dependencies": [v["artifact_id"] for v in dependencies.values()],
-                                 "evidence": evidence,
+                                 "dependencies": [app["artifact_id"] for app in apps],
+                                 "evidence": producer["evidence"], "profile_instance": managed["id"],
                                  "files": producer["files"] if producer.get("in_place") else cmake.manifest(Path(producer["prefix"]))}
                     if workspace:
                         installed.update(workspace=str(workspace),workspace_external=workspace_external)
-                    if managed:
-                        installed["profile_instance"] = managed["id"]
                     if producer.get("in_place"):
-                        installed.update(in_place=True, cmake_cache=producer["cmake_cache"],
-                                         cmake_cache_sha256=producer["cmake_cache_sha256"])
-                    if node_profile:
-                        last_apt = next(records[step["id"]] for step in reversed(node["ordered"])
-                                        if step["uses"] == "apt.install")
-                        installed.update(apt={"profile": node_profile, "signature": last_apt["apt_signature"]},
-                                         build_identity=build_identity, apt_input=apt_input)
-                    write_json(home.root / "builds/artifacts" / artifact_id / "manifest.json", installed)
+                        installed.update(in_place=True)
+                    receipt = app_dependencies.receipt_path(home, artifact_id)
+                    # The manifest pins the record, so a receipt without its facts never looks ready.
+                    installed["dependency_record"] = app_dependencies.publish(receipt.parent, record)
+                    write_json(receipt, installed)
                     outputs[name] = installed
                 row["outputs"] = outputs
                 write_json(state_path, state)
@@ -1044,22 +1085,17 @@ def execute(home, reference=None, *, parameters=None, environment_name=None, job
 
 
 def _step(home, step, options, work, logs, environment, observed, context, records, dependencies, jobs, progress,
-          previous, *, workspace=None, verbose=False, as_json=False, apt_profile=None, toolchain=None, build_id=None,
-          output_exclusions=None, confirm=None):
+          previous, *, scope, permitted, workspace=None, verbose=False, as_json=False, toolchain=None, build_id=None,
+          confirm=None, bound=None):
     used = []
+    selections = []
     for name in options.get("dependencies", []):
-        used.append(dependencies[name[9:]] if name.startswith("requires.") else records[name])
-    selected_packages = {}
-    for dependency in used:
-        local_packages = {}
-        for package in dependency.get("runtime_packages", dependency.get("packages", [])):
-            name = package["name"]
-            identity = package.get("hash", package.get("install_id", package["prefix"]))
-            local_packages.setdefault(name, set()).add(identity)
-        for name, identities in local_packages.items():
-            if name in selected_packages and selected_packages[name] != identities:
-                raise ForgeError(f"Conflicting dependency instances for {name}; select a compatible dependency environment.")
-            selected_packages[name] = identities
+        app = name.startswith("requires.")
+        used.append(dependencies[name[9:]] if app else records[name])
+        selections.append((used[-1]["build_id"] if app else step["id"],
+                           used[-1].get("runtime_packages" if app else "packages", [])))
+    app_dependencies.conflicts(selections)
+    selected_packages = {package["name"] for _, packages in selections for package in packages}
     scripts = [v["activation"] for v in used if v.get("activation")]
     exported_dependencies = [path for v in used if (path := v.get("runtime_activation", v.get("activation")))]
     paths = {k: list(v) for k, v in options.get("paths", {}).items()}
@@ -1076,13 +1112,13 @@ def _step(home, step, options, work, logs, environment, observed, context, recor
     script = archived_script
     if runtime_scripts != scripts:
         script = cmake.write_environment(logs / "runtime-environment.sh", base=environment, scripts=runtime_scripts, paths=paths)
-    if output_exclusions and (scripts or paths):
-        from .env_entries import require_outputs_off
-
-        profile, names = output_exclusions
-        if packages := sorted(names & {app_name(name) for name in selected_packages}):
-            raise ForgeError(f"Package dependencies would activate excluded output {packages[0]}.")
-        require_outputs_off(home, profile, names, cmake.capture(script, environment=environment))
+    permitted.check(build_environment.search_paths(options), f"{step['id']}.paths")
+    if scripts or paths:
+        # The loaded dependencies prove themselves here; nothing else may come with them.
+        effective = cmake.capture(script, environment=environment)
+        permitted.check({key: value for key, value in effective.items() if key.endswith("PATH")},
+                        f"The environment of {step['id']}",
+                        hint="Check the activation script of the required app.")
     number = 0
 
     def invoke(argv, cwd, title="Command"):
@@ -1110,17 +1146,22 @@ def _step(home, step, options, work, logs, environment, observed, context, recor
     if step["uses"] == "apt.install":
         from . import spack_backend as backend
 
-        from .apt_profiles import active_home
-        _require_spack_profile(ForgeHome(Path(apt_profile["path"])) if apt_profile else active_home(home))
+        _require_spack_profile(scope)
         project_python = observed.get("python", {}).get("path", "python3")
         if previous:
-            for file, sha in previous["evidence"].items():
-                if not Path(file).is_file() or digest(Path(file)) != sha:
-                    raise ForgeError(f"Locked apt dependency changed: {file}")
-            with process_environment(environment):
-                backend.validate_project_python(ForgeHome(Path(previous["profile"])), previous["packages"],
-                                                options["specs"], project_python)
-            return previous
+            try:
+                for node in previous["native"]["packages"]:
+                    app_dependencies.check_package(node)
+                for file, sha in previous["evidence"].items():
+                    if not Path(file).is_file() or digest(Path(file)) != sha:
+                        raise ForgeError(f"The saved package environment changed: {file}")
+            except ForgeError as exc:
+                progress(f"{exc} Resolve the packages of {step['id']} again.", component="APT")
+            else:
+                with process_environment(environment):
+                    backend.validate_project_python(ForgeHome(Path(previous["profile"])), previous["packages"],
+                                                    options["specs"], project_python)
+                return previous
         from .apt_profiles import ensure_active
         from .apt_progress import AptProgress
         from .cli import _console
@@ -1133,28 +1174,32 @@ def _step(home, step, options, work, logs, environment, observed, context, recor
         reporter = _AptInstallProgress(progress, display, logs)
         try:
             with process_environment(environment), progress_context(display):
-                target = ensure_active(home, progress=reporter,
-                                       selected=ForgeHome(Path(apt_profile["path"])) if apt_profile else None)
+                target = ensure_active(home, progress=reporter, selected=scope)
                 _require_spack_profile(target)
-                if apt_profile and binding(target) != toolchain:
+                if binding(target) != toolchain:
                     raise ForgeError("The project's toolchain binding changed since the build started.",
                                      hint="Start a new build run with the selected toolchain.")
                 installed = backend.transact(target, "install", options["specs"], jobs=jobs,
                                              timeout=step.get("timeout_seconds", 86400), progress=reporter,
-                                             project_python=project_python, confirm=confirm)
+                                             project_python=project_python, confirm=confirm, select=True,
+                                             scoped=env_requests.current() is not None)
             display.close(success=True)
         finally:
             display.close()
-        lock = Path(installed["lockfile"])
-        activation = installed["activation"]
-        adapter = Path(activation).parent / "spack-environment.sh"
-        if adapter.is_file():
-            activation = str(adapter)
-        evidence = {str(lock): digest(lock)}
-        evidence.update({str(p): digest(p) for p in Path(activation).parent.iterdir() if p.is_file()})
-        return {"status": "passed", "packages": installed["packages"], "activation": activation,
-                "apt_signature": _apt_signature(installed.get("roots", []), installed["packages"]),
-                "evidence": evidence,
+        from .shell_activation import modification_script
+        from .shell_repair import BUILD_HEADER
+
+        native = app_dependencies.bind(installed["packages"], installed["selection"])
+        chosen = {node["hash"] for node in native["packages"]}
+        activation = work / (step["id"] + "-native-activate.sh")
+        from .build_workspace import check_script, locate as workspace_of, record_output
+        if workspace_of(work):
+            check_script(work, activation)
+        write_text(activation, BUILD_HEADER + modification_script(native["modifications"]))
+        if workspace_of(work):
+            record_output(work, activation)
+        return {"status": "passed", "packages": [row for row in installed["packages"] if row["hash"] in chosen],
+                "native": native, "activation": str(activation), "evidence": {str(activation): digest(activation)},
                 "profile": str(target.root)}
     if step["uses"] == "check":
         from .standard_checks import execute
@@ -1189,19 +1234,23 @@ def _step(home, step, options, work, logs, environment, observed, context, recor
             raise ForgeError("binary_dir preset requires configure_preset.")
         build = cmake.preset_binary_dir(source, preset_name)
     else:
-        owner=ForgeHome(Path(apt_profile['path'])) if apt_profile else None
-        build=(work/'build'/step['id'] if workspace else
-               owner.root/'build'/work.name/step['id'] if owner else work/'build'/step['id'])
+        build = work / "build" / step["id"] if workspace else scope.root / "build" / work.name / step["id"]
     from .build_names import app_name
     exported=options.get('export',{})
     app=app_name(build_id or exported.get('package') or 'app')
     version=str(exported.get('version') or 'dev')
-    prefix=source if options.get('in_place') else (
-        work/'install' if workspace else
-        (ForgeHome(Path(apt_profile['path'])).root if apt_profile else home.root)/'apps'/semantic_name(app,version))
+    prefix = source if options.get("in_place") else (
+        work / "install" if workspace else scope.root / "apps" / semantic_name(app, version))
     lock = file_lock(source_cmake_lock(home, source), blocking=True,
                      message=f"CMake source is busy: {source}") if options.get("lock") == "source" else nullcontext()
+    from .build_workspace import claim_directory, locate as workspace_of, record_output
+    # The workspace records each directory it creates; recovery removes only those.
+    claimant = work if workspace_of(work) else None
     with lock:
+        if claimant and options.get("binary_dir") != "preset":
+            claim_directory(home, claimant, build.parent)
+        if claimant and not options.get("in_place"):
+            claim_directory(home, claimant, prefix, prefix=True)
         if options.get("in_place"):
             profile_instance = context.get("profile_instance")
             owner = build / ".jforge-profile.json"
@@ -1260,27 +1309,22 @@ def _step(home, step, options, work, logs, environment, observed, context, recor
         selected_standard = str(cache.get("CMAKE_CXX_STANDARD", {}).get("value", "unspecified"))
         if context["cxx_standard"] != "unspecified" and context["cxx_standard"] != selected_standard:
             raise ForgeError("CMake C++ standard must match the declared cxx_standard parameter.")
+        permitted.check(build_environment.cache_values(configured), f"The CMake cache of {step['id']}")
         invocation = cmake.commands(configured, source, build, prefix, jobs=min(jobs, 16))
-        marker = build / ".jforge-configure.json"
+        marker = build / CONFIGURE
         for phase in options.get("phases", ["configure", "build", "install"]):
             if phase == "configure":
                 argv = invocation["configure"]
-                requested = _configure_fingerprint(argv, script, source, environment)
-                if marker.exists():
-                    saved = read_json(marker)
-                    same_inputs = saved["fingerprint"] == requested or (saved.get("schema_version") is None
-                            and _matches_legacy_configure(saved["fingerprint"], requested, argv, logs, source, environment))
-                    cache_file = build / "CMakeCache.txt"
-                    same_cache = cache_file.is_file() and saved.get("cache_sha256") == digest(cache_file)
-                    if same_inputs and (same_cache or options.get("binary_dir") != "preset"):
-                        if saved.get("schema_version") != 2:
-                            write_json(marker, {"schema_version": 2, "fingerprint": requested})
-                        progress("Reuse CMake configuration")
-                        continue
-                    # A preset binary directory is shared by the checkout, so a source
-                    # change reconfigures it instead of demanding a private build tree.
-                    if options.get("binary_dir") != "preset":
-                        raise ForgeError("CMake configuration changed; use a new build instance.")
+                requested = _configure_request(argv, script, source, environment, bound)
+                action = _configure_action(build, requested, shared=options.get("binary_dir") == "preset")
+                if action == "reuse":
+                    permitted.check(cmake.cache_values(build), f"{build / 'CMakeCache.txt'}")
+                    progress("Reuse CMake configuration")
+                    continue
+                if action == "clean":
+                    progress("The dependencies of this unfinished build changed; build it from the beginning.", component="CMake")
+                    _clean_attempt(home, build, None if options.get("in_place") else prefix, claimant)
+                write_json(marker, {**requested, "complete": False})
                 query = build / ".cmake/api/v1/query"
                 query.mkdir(parents=True, exist_ok=True)
                 for kind in ("codemodel-v2", "cache-v2", "toolchains-v1"):
@@ -1290,6 +1334,9 @@ def _step(home, step, options, work, logs, environment, observed, context, recor
             invoke(invocation[phase], source, title)
             if phase == "configure":
                 actual = cmake.cache_values(build)
+                permitted.check(actual, f"{build / 'CMakeCache.txt'}", hint=(
+                    "CMake found this path by itself or kept it from an earlier configuration. "
+                    "Remove the CMakeCache.txt file, or turn the optional feature off in the recipe."))
                 for variable, expected in python_cmake.items():
                     if Path(actual.get(variable, "")).resolve() != Path(expected).resolve():
                         raise ForgeError(f"CMake selected a different {variable} than the selected Python module.", code=1)
@@ -1311,8 +1358,7 @@ def _step(home, step, options, work, logs, environment, observed, context, recor
                             raise ForgeError(f"CMake selected {path} for {variable}, expected {python_artifacts[variable]}.", code=1)
                 write_json(logs / "cmake-cache.json", actual)
                 shutil.copyfile(build / "CMakeCache.txt", logs / "CMakeCache.txt")
-                write_json(marker, {"schema_version": 2, "fingerprint": requested,
-                                    "cache_sha256": digest(build / "CMakeCache.txt")})
+                write_json(marker, {**requested, "complete": True, "cache_sha256": digest(build / "CMakeCache.txt")})
         reply = build / ".cmake/api/v1/reply"
         if reply.is_dir():
             shutil.copytree(reply, logs / "cmake-file-api", dirs_exist_ok=True)
@@ -1325,13 +1371,12 @@ def _step(home, step, options, work, logs, environment, observed, context, recor
                 raise ForgeError(f"Installed file missing: {file}", code=1)
             if options.get("in_place"):
                 cache_record.setdefault("files", {})[name] = (
-                    {"link": os.readlink(file)} if file.is_symlink() else {"sha256": digest(file)})
+                    {"link": os.readlink(file)} if file.is_symlink() else file_record(file))
         if options.get("in_place"):
             cache_file = build / "CMakeCache.txt"
             if not cache_file.is_file():
                 raise ForgeError(f"In-place build has no CMake cache: {cache_file}", code=1)
-            cache_record.update(in_place=True, files=cache_record.get("files", {}),
-                                cmake_cache=str(cache_file), cmake_cache_sha256=digest(cache_file))
+            cache_record.update(in_place=True, files=cache_record.get("files", {}))
     metadata = options.get("export")
     if not metadata:
         return {"status": "passed", "prefix": str(prefix), "activation": str(script), **cache_record}
@@ -1362,24 +1407,17 @@ def _step(home, step, options, work, logs, environment, observed, context, recor
     # Consumer environments must not inherit the producer's compiler/Python/PATH.
     # Dependency activation scripts and explicit paths carry the runtime closure.
     activation = work / (step["id"] + "-activate.sh")
+    if claimant:
+        from .build_workspace import check_script
+        check_script(claimant, activation)
     cmake.write_environment(activation, scripts=activation_scripts, paths=exported_paths,
                             profile_instance=context.get("profile_instance"), build_id=build_id)
-    evidence = {str(activation): digest(activation)}
-    for exported in activation_scripts:
-        if exported.is_file():
-            evidence[str(exported)] = digest(exported)
-    for dep in used:
-        evidence.update(dep.get("evidence", {}))
-    runtime_names = set(metadata.get("runtime_packages", []))
-    runtime_packages = [p for dep in used for p in dep.get("packages", []) if p["name"] in runtime_names]
-    runtime_packages += [p for dep in used for p in dep.get("runtime_packages", [])]
-    for package in runtime_packages:
-        for directory in (Path(package["prefix"]) / "lib", Path(package["prefix"]) / "lib64"):
-            if directory.is_dir():
-                for library in directory.glob("lib*"):
-                    if library.is_file() and (".so" in library.name or ".dylib" in library.name):
-                        evidence[str(library)] = digest(library)
-    return {"status": "passed", "prefix": str(prefix), "activation": str(activation), "runtime_packages": runtime_packages,
+    if claimant:
+        record_output(claimant, activation)
+    # Each required app proves its own activation; only files of this build are evidence here.
+    upstream = {str(cmake.runtime_activation(Path(value["activation"]))) for value in dependencies.values()}
+    evidence = {str(file): digest(file) for file in (activation, *activation_scripts) if str(file) not in upstream}
+    return {"status": "passed", "prefix": str(prefix), "activation": str(activation),
             "package": metadata["package"], "cmake_dir": metadata.get("cmake_dir"),
             "version": metadata["version"], "features": metadata.get("features", []),
             "export": metadata, "evidence": evidence, **cache_record}

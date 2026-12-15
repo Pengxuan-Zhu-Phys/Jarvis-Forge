@@ -610,7 +610,7 @@ def test_apt_shell_repair_preserves_snapshot_and_selected_python(managed, monkey
         "        print('export PATH=' + shlex.quote(row['value']) + ':\"$PATH\"')\n"
     )
     monkeypatch.delenv("JFORGE_CONTROLLER_LAUNCHER", raising=False)
-    argv = ["--home", str(home.root), "env", "repair", "apt", "--json"]
+    argv = ["--home", str(home.root), "env", "repair", "default", "--json"]
     assert main([*argv, "--dry-run"]) == 0
     assert json.loads(capsys.readouterr().out)["removed"] == 3 and read_json(state_path) == before
     second_profile = home.root / "profiles/other"

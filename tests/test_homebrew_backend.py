@@ -258,10 +258,10 @@ def test_repair_lost_dependency_and_activation(setup_brew):
     state = brew.current(home)
     adapter = Path(state["activation"]).with_name("homebrew-environment.sh")
     adapter.unlink()
-    cli("profile", "show", "macos", "--path", as_json=False)
-    assert cli("env", "repair", "apt", "--dry-run")["changed"]
+    cli("profile", "show", "macos", "--path", as_json=False, status=2)
+    assert cli("env", "repair", "default", "--dry-run")["changed"]
     assert not adapter.exists()
-    assert cli("env", "repair", "apt")["activation"] == state["activation"]
+    assert cli("env", "repair", "default")["activation"] == state["activation"]
     inventory = prefix / "installed.json"
     rows = read_json(inventory)
     rows["gsl"]["installed"][0]["runtime_dependencies"] = [{"full_name": "stale", "pkg_version": "1.0"}]
@@ -340,13 +340,15 @@ def test_homebrew_registration_requires_darwin(monkeypatch):
 
 
 def test_spack_build_step_reports_homebrew_boundary(setup_brew, tmp_path):
+    from jarvis_forge.build_environment import Dependencies
     from jarvis_forge.builds import _step
 
     _, _, profile, writes = setup_brew
     home = ForgeHome(profile.root.parents[1])
     with pytest.raises(ForgeError, match="This build requires a Spack apt profile"):
-        _step(home, {"uses": "apt.install"}, {"specs": ["eigen"]}, tmp_path, tmp_path / "logs",
-              {}, {}, {}, {}, {}, 1, None, None)
+        _step(home, {"id": "packages", "uses": "apt.install"}, {"specs": ["eigen"]}, tmp_path, tmp_path / "logs",
+              {}, {}, {}, {}, {}, 1, None, None, scope=profile,
+              permitted=Dependencies(home, profile, "app", [], [tmp_path]))
     assert not writes()
 
 
@@ -655,6 +657,21 @@ def test_login_activation_does_not_require_a_working_brew_launcher(setup_brew):
     assert Path(brew.environment_path(home)).is_file()
 
 
+def test_broken_opt_link_stops_every_handoff(setup_brew):
+    cli, prefix, home, _ = setup_brew
+    cli("apt", "install", "eigen")
+    selection = home.root.parent / "selection.json"
+    before = selection.read_bytes()
+    (prefix / "opt/eigen").unlink()
+    row = next(row for row in cli("profile", "check", "macos", status=2)["profiles"] if row["name"] == "macos")
+    assert row["status"] == "blocked" and [item["part"] for item in row["problems"]] == ["packages"]
+    assert "jforge apt install eigen" in row["problems"][0]["hint"]
+    assert cli("profile", "use", "macos", status=2)["error"]["problems"][0]["part"] == "packages"
+    cli("profile", "show", "macos", "--path", as_json=False, status=2)
+    assert cli("env", "current", "--path", as_json=False, status=2) == ""
+    assert selection.read_bytes() == before
+
+
 def test_activation_detects_link_changes_without_receipt_changes(setup_brew):
     cli, prefix, home, _ = setup_brew
     cli("apt", "install", "eigen")
@@ -743,3 +760,239 @@ def test_automatic_repair_reuses_a_newer_dependency_than_cached_formula_metadata
     assert result["native_repairs"][0]["formulae"] == ["app"]
     assert [call["args"][-1] for call in writes()] == ["homebrew/core/app"]
     assert (prefix / "opt/gsl").resolve().name == "3.0"
+
+
+def references(prefix):
+    return read_json(prefix / "var/jarvis-forge/metadata.json")["references"]
+
+
+def test_repair_registers_the_selection_that_another_home_must_respect(setup_brew):
+    cli, prefix, home, writes = setup_brew
+    cli("apt", "install", "gsl")
+    other = cli.in_home("other-forge")
+    other("profile", "create", "macos")
+    other("profile", "use", "macos")
+    other("apt", "install", "gsl")
+    (prefix / "available.json").write_text(json.dumps({"gsl": "2.0"}))
+    other("apt", "upgrade", "gsl", "--yes")
+    assert cli("env", "repair", "default")["changed"]
+    newer = str(prefix / "Cellar/gsl/2.0")
+    assert [row["prefix"] for row in brew.current(home)["packages"]] == [newer]
+    assert references(prefix)[str(home.root)] == [newer]
+    error = other("apt", "install", "--rebuild", "gsl", "--yes", status=2)
+    assert "other profile references" in error["error"]["message"]
+    assert not cli("env", "repair", "default")["changed"]
+    other("apt", "remove", "gsl", "--yes")
+    other("apt", "autoremove", "--yes")
+    assert (prefix / "Cellar/gsl/2.0").is_dir() and not (prefix / "Cellar/gsl/1.0").exists()
+    assert Path(brew.environment_path(home)).is_file()
+
+
+def test_stale_shared_reference_alone_is_repaired(setup_brew):
+    cli, prefix, home, _ = setup_brew
+    cli("apt", "install", "gsl")
+    table = prefix / "var/jarvis-forge/metadata.json"
+    data = read_json(table)
+    data["references"][str(home.root)] = []
+    write_json(table, data)
+    assert cli("env", "repair", "default", "--dry-run")["changed"] and references(prefix)[str(home.root)] == []
+    assert cli("env", "repair", "default")["changed"]
+    assert references(prefix)[str(home.root)] == [str(prefix / "Cellar/gsl/1.0")]
+    assert not cli("env", "repair", "default")["changed"]
+
+
+def failing_definition(monkeypatch, step="sync_definition"):
+    from jarvis_forge import unified_profiles
+    def fail(*args):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(brew if step == "_remember_reference" else unified_profiles, step, fail)
+
+
+@pytest.mark.parametrize("step", ["_remember_reference", "refresh_activation", "sync_definition"])
+def test_native_repair_is_undone_when_the_profile_commit_fails(setup_brew, monkeypatch, step):
+    cli, prefix, home, writes = setup_brew
+    cli("apt", "install", "eigen")
+    rows = read_json(prefix / "installed.json")
+    old = native_keg(prefix, rows, "gsl", "1.0", active=True)
+    target = native_keg(prefix, rows, "gsl", "2.0")
+    (target / "original").write_text("keep")
+    native_keg(prefix, rows, "app", "1.0", [("gsl", "2.0")], active=True)
+    write_json(prefix / "installed.json", rows)
+    write_json(prefix / "available.json", {"gsl": "2.0"})
+    state, shared = (home.root / "packages.json").read_bytes(), references(prefix)
+    entry = (home.root / "activate.sh").read_bytes()
+    failing_definition(monkeypatch, step)
+    cli("apt", "install", "app", status=1)
+    assert [call["args"][0] for call in writes()] == ["reinstall"]
+    assert (target / "original").read_text() == "keep" and (prefix / "opt/gsl").resolve() == old
+    assert (home.root / "packages.json").read_bytes() == state and references(prefix) == shared
+    assert (home.root / "activate.sh").read_bytes() == entry
+    assert not list((prefix / "var/jarvis-forge/rollback").glob("*"))
+    owned = read_json(prefix / "var/jarvis-forge/metadata.json")["owned"]
+    assert str(old) not in owned and str(prefix / "Cellar/app/1.0") not in owned
+
+
+def test_failed_upgrade_commit_restores_links_and_keeps_the_new_keg(setup_brew, monkeypatch):
+    cli, prefix, home, _ = setup_brew
+    cli("apt", "install", "gsl")
+    state, shared = (home.root / "packages.json").read_bytes(), references(prefix)
+    (prefix / "available.json").write_text(json.dumps({"gsl": "2.0"}))
+    failing_definition(monkeypatch)
+    cli("apt", "upgrade", "gsl", "--yes", status=1)
+    assert (prefix / "opt/gsl").resolve() == prefix / "Cellar/gsl/1.0"
+    assert (home.root / "packages.json").read_bytes() == state and references(prefix) == shared
+    assert Path(brew.environment_path(home)).is_file()
+    owned = read_json(prefix / "var/jarvis-forge/metadata.json")["owned"]
+    assert str(prefix / "Cellar/gsl/2.0") in owned  # The new keg stays known for retry or cleanup.
+
+
+def test_restore_keeps_a_copy_when_the_backup_is_on_another_volume(setup_brew, monkeypatch):
+    import errno, os
+    cli, prefix, home, _ = setup_brew
+    cli("apt", "install", "gsl")
+    sentinel = prefix / "Cellar/gsl/1.0/original"
+    sentinel.write_text("keep")
+    rename = os.rename
+    def across(source, target, *args, **kwargs):
+        if "rollback" in str(source) or "rollback" in str(target):
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        return rename(source, target, *args, **kwargs)
+    monkeypatch.setattr(os, "rename", across)
+    monkeypatch.setenv("FAKE_BREW_FAIL", "1")
+    cli("apt", "install", "--rebuild", "gsl", "--yes", status=1)
+    assert sentinel.read_text() == "keep"
+
+
+def test_backup_failure_stops_before_native_changes(setup_brew, monkeypatch):
+    cli, prefix, home, writes = setup_brew
+    cli("apt", "install", "gsl")
+    sentinel = prefix / "Cellar/gsl/1.0/original"
+    sentinel.write_text("keep")
+    def full(*args, **kwargs):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(brew.shutil, "copytree", full)
+    result = cli("apt", "install", "--rebuild", "gsl", "--yes", status=1)
+    assert "back up" in result["error"]["message"]
+    assert [call["args"][0] for call in writes()] == ["install"] and sentinel.read_text() == "keep"
+
+
+def test_cleanup_failure_after_commit_keeps_the_new_state(setup_brew, monkeypatch):
+    cli, prefix, home, _ = setup_brew
+    cli("apt", "install", "gsl")
+    remove = brew.shutil.rmtree
+    def stuck(path, *args, **kwargs):
+        if "rollback" in str(path):
+            raise OSError("Device or resource busy")
+        return remove(path, *args, **kwargs)
+    monkeypatch.setattr(brew.shutil, "rmtree", stuck)
+    result = cli("apt", "install", "--rebuild", "gsl", "--yes")
+    assert result["state_committed"] and "rollback" in result["cleanup_error"]
+
+
+def test_profile_removal_releases_only_its_own_references(setup_brew):
+    cli, prefix, home, _ = setup_brew
+    cli("apt", "install", "gsl")
+    other = cli.in_home("other-forge")
+    other("profile", "create", "macos")
+    other("profile", "use", "macos")
+    other("apt", "install", "gsl")
+    assert len(references(prefix)) == 2
+    other("profile", "remove", "macos", "--yes")
+    assert set(references(prefix)) == {str(home.root)} and (prefix / "Cellar/gsl/1.0").is_dir()
+
+
+def test_failed_repair_restores_the_shared_references(setup_brew, monkeypatch):
+    from jarvis_forge import profile_entry
+    cli, prefix, home, _ = setup_brew
+    cli("apt", "install", "gsl")
+    table = prefix / "var/jarvis-forge/metadata.json"
+    data = read_json(table)
+    data["references"][str(home.root)] = []
+    write_json(table, data)
+    (home.root / "activate.sh").unlink()
+    state = (home.root / "packages.json").read_bytes()
+    def full(*args, **kwargs):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(profile_entry, "write_text", full)
+    cli("env", "repair", "default", status=1)
+    assert references(prefix)[str(home.root)] == [] and (home.root / "packages.json").read_bytes() == state
+    assert not (home.root / "activate.sh").exists()
+
+
+def last_operation(home):
+    return read_json(sorted((home.root / "operations").glob("*/result.json"))[-1])
+
+
+def owned(prefix):
+    return set(read_json(prefix / "var/jarvis-forge/metadata.json")["owned"])
+
+
+def test_registry_failure_after_the_native_uninstall_is_reported_as_committed(setup_brew, monkeypatch):
+    cli, prefix, home, writes = setup_brew
+    cli("apt", "install", "gsl")
+    keg = prefix / "Cellar/gsl/1.0"
+    assert str(keg) in owned(prefix)
+    registry, write, failed = prefix / "var/jarvis-forge/metadata.json", brew.write_json, []
+
+    def once(path, value):
+        if Path(path) == registry and not keg.exists() and not failed:
+            failed.append(path)
+            raise OSError(13, "Permission denied")
+        return write(path, value)
+    monkeypatch.setattr(brew, "write_json", once)
+    result = cli("apt", "remove", "gsl", "--yes")
+    assert failed and result["state_committed"] and "Permission denied" in result["cleanup_error"]
+    assert result["cleanup_pending"] == {"kegs": [], "records": [str(keg)]}
+    assert [row["prefix"] for row in result["physically_removed"]] == [str(keg)]
+    assert "jforge apt autoremove" in result["note"]
+    assert not keg.exists() and brew.current(home)["roots"] == []
+    logged = last_operation(home)
+    assert logged["status"] == "passed" and logged["state_committed"] and logged["cleanup_pending"] == result["cleanup_pending"]
+    assert "gsl" not in (home.root / "profile.yaml").read_text().split("apps:")[0]
+    cli("profile", "show", "macos", "--path", as_json=False)
+    # The user installs the same keg natively; the stale record never claims it.
+    (keg / "lib").mkdir(parents=True)
+    (keg / "INSTALL_RECEIPT.json").write_text("{}")
+    rows = read_json(prefix / "installed.json")
+    rows["gsl"] = {"name": "gsl", "tap": "homebrew/core", "installed": [{"version": "1.0", "runtime_dependencies": []}]}
+    (prefix / "installed.json").write_text(json.dumps(rows))
+    calls = len(writes())
+    retry = cli("apt", "autoremove", "--yes")
+    assert retry["removed"] == [] and len(writes()) == calls
+    assert keg.is_dir() and str(keg) not in owned(prefix)
+
+
+def test_permission_error_before_the_native_uninstall_leaves_a_reclaimable_keg(setup_brew, monkeypatch):
+    cli, prefix, home, writes = setup_brew
+    cli("apt", "install", "gsl")
+    keg = prefix / "Cellar/gsl/1.0"
+    invoke, failed = brew._invoke, []
+
+    def refuse(executable, args, **options):
+        if args[0] == "uninstall" and not failed:
+            failed.append(args)
+            raise PermissionError(13, "Permission denied", str(keg))
+        return invoke(executable, args, **options)
+    monkeypatch.setattr(brew, "_invoke", refuse)
+    result = cli("apt", "remove", "gsl", "--yes")
+    assert result["state_committed"] and result["cleanup_pending"] == {"kegs": [str(keg)], "records": []}
+    assert result["physically_removed"] == []
+    assert keg.is_dir() and str(keg) in owned(prefix) and brew.current(home)["roots"] == []
+    assert last_operation(home)["status"] == "passed"
+    calls = len(writes())
+    retry = cli("apt", "autoremove", "--yes")
+    assert [row["prefix"] for row in retry["removed"]] == [str(keg)] and len(writes()) == calls + 1
+    assert not keg.exists() and str(keg) not in owned(prefix)
+    assert cli("apt", "autoremove", "--yes")["removed"] == [] and len(writes()) == calls + 1
+
+
+def test_a_removal_that_fails_before_its_commit_changes_nothing(setup_brew, monkeypatch):
+    cli, prefix, home, writes = setup_brew
+    cli("apt", "install", "gsl")
+    keg = prefix / "Cellar/gsl/1.0"
+    before = (home.root / "packages.json").read_bytes(), references(prefix), owned(prefix)
+    failing_definition(monkeypatch, "sync_definition")
+    error = cli("apt", "remove", "gsl", "--yes", status=1)["error"]
+    assert "No space left" in error["message"]
+    assert ((home.root / "packages.json").read_bytes(), references(prefix), owned(prefix)) == before
+    assert keg.is_dir() and [call["args"][0] for call in writes()] == ["install"]

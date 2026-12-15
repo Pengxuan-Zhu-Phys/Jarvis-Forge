@@ -1,0 +1,388 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: app-protection
+definitions:
+- id: forge.app-protection.no-package-command-changes-a-library-that-an-enabled-app-loads
+  title: Protected library
+  purpose: The preview and the command are refused with the same consumers, before
+    any detach, move or installation.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_transactions.py::test_no_package_command_changes_a_library_that_an_enabled_app_loads
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a simulated package engine or store
+        and small CMake projects.
+    action: Request another variant, a rebuild, an upgrade, an exact replay and a
+      removal.
+  criteria:
+  - id: behavior
+    expected: The preview and the command are refused with the same consumers, before
+      any detach, move or installation.
+    verification: automated
+  failure_meaning: A package or app command can break an enabled app, or an unrelated
+    change is refused.
+  limitations:
+  - The package engine is simulated. The real Spack database is covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.app-protection.version-an-app-uses-stays-beside-the-new-one-until-the-app-is-gone
+  title: Coexisting versions
+  purpose: The new version installs beside the used one. Cleanup removes only unused
+    versions and reports the kept one.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_transactions.py::test_version_an_app_uses_stays_beside_the_new_one_until_the_app_is_gone
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a simulated package engine or store
+        and small CMake projects.
+    action: Upgrade, clean up, remove the selected version, then disable the apps.
+  criteria:
+  - id: behavior
+    expected: The new version installs beside the used one. Cleanup removes only unused
+      versions and reports the kept one.
+    verification: automated
+  failure_meaning: A package or app command can break an enabled app, or an unrelated
+    change is refused.
+  limitations:
+  - The package engine is simulated. The real Spack database is covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.app-protection.a-same-named-build-that-no-app-loads-can-be-replaced
+  title: Namesake
+  purpose: A build that no app recorded can be replaced.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_transactions.py::test_a_same_named_build_that_no_app_loads_can_be_replaced
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a simulated package engine or store
+        and small CMake projects.
+    action: Change the variant while an app refers to another build of the same name
+      and version.
+  criteria:
+  - id: behavior
+    expected: A build that no app recorded can be replaced.
+    verification: automated
+  failure_meaning: A package or app command can break an enabled app, or an unrelated
+    change is refused.
+  limitations:
+  - The package engine is simulated. The real Spack database is covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.app-protection.missing-dependency-evidence-blocks-only-destructive-package-changes
+  title: Missing evidence
+  purpose: Removal, replacement and cleanup are refused. An addition continues.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_transactions.py::test_missing_dependency_evidence_blocks_only_destructive_package_changes
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a simulated package engine or store
+        and small CMake projects.
+    action: Delete the dependency record of an enabled app.
+  criteria:
+  - id: behavior
+    expected: Removal, replacement and cleanup are refused. An addition continues.
+    verification: automated
+  failure_meaning: A package or app command can break an enabled app, or an unrelated
+    change is refused.
+  limitations:
+  - The package engine is simulated. The real Spack database is covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.app-protection.every-recomputed-plan-is-checked-before-it-replaces-packages
+  title: Recomputed plan
+  purpose: A source plan or retry that touches a protected library stops, and the
+    earlier replacement is restored.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_transactions.py::test_every_recomputed_plan_is_checked_before_it_replaces_packages
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a simulated package engine or store
+        and small CMake projects.
+    action: Let the binary installation fail after a safe first plan.
+  criteria:
+  - id: behavior
+    expected: A source plan or retry that touches a protected library stops, and the
+      earlier replacement is restored.
+    verification: automated
+  failure_meaning: A package or app command can break an enabled app, or an unrelated
+    change is refused.
+  limitations:
+  - The package engine is simulated. The real Spack database is covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.app-protection.a-commit-that-lost-a-package-of-an-app-is-rolled-back
+  title: Final inventory
+  purpose: The transaction is rolled back when the store no longer holds a package
+    of an app.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_transactions.py::test_a_commit_that_lost_a_package_of_an_app_is_rolled_back
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a simulated package engine or store
+        and small CMake projects.
+    action: Let the engine drop the package during the installation.
+  criteria:
+  - id: behavior
+    expected: The transaction is rolled back when the store no longer holds a package
+      of an app.
+    verification: automated
+  failure_meaning: A package or app command can break an enabled app, or an unrelated
+    change is refused.
+  limitations:
+  - The package engine is simulated. The real Spack database is covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.app-protection.transaction-stops-before-it-detaches-or-moves-a-package-of-an-app
+  title: Transaction boundary
+  purpose: No database call or move happens.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_lifecycle.py::test_transaction_stops_before_it_detaches_or_moves_a_package_of_an_app
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a simulated package engine or store
+        and small CMake projects.
+    action: Prepare a plan and a removal that include a protected package.
+  criteria:
+  - id: behavior
+    expected: No database call or move happens.
+    verification: automated
+  failure_meaning: A package or app command can break an enabled app, or an unrelated
+    change is refused.
+  limitations:
+  - The package engine is simulated. The real Spack database is covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.app-protection.a-disabled-app-protects-only-what-an-enabled-app-needs-from-it
+  title: Disabled app
+  purpose: A disabled app alone protects nothing; an enabled consumer protects its
+    packages.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_lifecycle.py::test_a_disabled_app_protects_only_what_an_enabled_app_needs_from_it
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a simulated package engine or store
+        and small CMake projects.
+    action: Remove a package before and after an enabled app uses the disabled one.
+  criteria:
+  - id: behavior
+    expected: A disabled app alone protects nothing; an enabled consumer protects
+      its packages.
+    verification: automated
+  failure_meaning: A package or app command can break an enabled app, or an unrelated
+    change is refused.
+  limitations:
+  - The package engine is simulated. The real Spack database is covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.app-protection.a-real-build-protects-its-runtime-packages-but-not-its-tools
+  title: Recorded build
+  purpose: Runtime packages are protected with every path to them. Build tools are
+    not.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_protection.py::test_a_real_build_protects_its_runtime_packages_but_not_its_tools
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a simulated package engine or store
+        and small CMake projects.
+    action: Build two related apps and check each package.
+  criteria:
+  - id: behavior
+    expected: Runtime packages are protected with every path to them. Build tools
+      are not.
+    verification: automated
+  failure_meaning: A package or app command can break an enabled app, or an unrelated
+    change is refused.
+  limitations:
+  - The package engine is simulated. The real Spack database is covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.app-protection.preview-and-execution-refuse-the-same-app-change
+  title: App change
+  purpose: The preview, the command and the JSON error name the same action and path.
+    No file changes.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_protection.py::test_preview_and_execution_refuse_the_same_app_change
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a simulated package engine or store
+        and small CMake projects.
+    action: Remove, rebuild or switch a required app.
+  criteria:
+  - id: behavior
+    expected: The preview, the command and the JSON error name the same action and
+      path. No file changes.
+    verification: automated
+  failure_meaning: A package or app command can break an enabled app, or an unrelated
+    change is refused.
+  limitations:
+  - The package engine is simulated. The real Spack database is covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.app-protection.remove-names-consumers-behind-other-apps
+  title: Transitive consumer
+  purpose: The whole path is shown. The complete chain can be removed together.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_protection.py::test_remove_names_consumers_behind_other_apps
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a simulated package engine or store
+        and small CMake projects.
+    action: Remove the first of three related apps, then all of them.
+  criteria:
+  - id: behavior
+    expected: The whole path is shown. The complete chain can be removed together.
+    verification: automated
+  failure_meaning: A package or app command can break an enabled app, or an unrelated
+    change is refused.
+  limitations:
+  - The package engine is simulated. The real Spack database is covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.app-protection.autoremove-keeps-a-disabled-version-that-an-enabled-app-was-built-with
+  title: App cleanup
+  purpose: The pinned version stays with its reason, and the enabled version does
+    not change.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_protection.py::test_autoremove_keeps_a_disabled_version_that_an_enabled_app_was_built_with
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a simulated package engine or store
+        and small CMake projects.
+    action: Build against a pinned version and clean up.
+  criteria:
+  - id: behavior
+    expected: The pinned version stays with its reason, and the enabled version does
+      not change.
+    verification: automated
+  failure_meaning: A package or app command can break an enabled app, or an unrelated
+    change is refused.
+  limitations:
+  - The package engine is simulated. The real Spack database is covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.app-protection.unknown-consumers-stop-a-removal-until-they-are-repaired
+  title: Missing receipt
+  purpose: Removing a required app is refused until the app without a receipt is repaired
+    or removed.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_protection.py::test_unknown_consumers_stop_a_removal_until_they_are_repaired
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a simulated package engine or store
+        and small CMake projects.
+    action: Delete the receipt of a consumer.
+  criteria:
+  - id: behavior
+    expected: Removing a required app is refused until the app without a receipt is
+      repaired or removed.
+    verification: automated
+  failure_meaning: A package or app command can break an enabled app, or an unrelated
+    change is refused.
+  limitations:
+  - The package engine is simulated. The real Spack database is covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.app-protection.turning-an-app-off-asks-for-its-consumers-too
+  title: Turn an app off
+  purpose: The app stays on while a consumer is on.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_protection.py::test_turning_an_app_off_asks_for_its_consumers_too
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a simulated package engine or store
+        and small CMake projects.
+    action: Turn off a required app before and after its consumer.
+  criteria:
+  - id: behavior
+    expected: The app stays on while a consumer is on.
+    verification: automated
+  failure_meaning: A package or app command can break an enabled app, or an unrelated
+    change is refused.
+  limitations:
+  - The package engine is simulated. The real Spack database is covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.app-protection.a-disabled-version-that-an-enabled-app-uses-is-not-rebuilt
+  title: A disabled version that an enabled app uses is not rebuilt
+  purpose: Preview and execution refuse the rebuild with the same error.blocked_by
+    row consumer 1.0 → tiny 1.0; files, receipts and selection stay, the consumer
+    still runs, and an unused version can still be rebuilt.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_protection.py::test_a_disabled_version_that_an_enabled_app_uses_is_not_rebuilt
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a simulated package engine or store
+        and small CMake projects.
+    action: Pin consumer to tiny 1.0, enable tiny 1.2, then run build install tiny@1.0
+      --rebuild with --dry-run and --yes.
+  criteria:
+  - id: behavior
+    expected: Preview and execution refuse the rebuild with the same error.blocked_by
+      row consumer 1.0 → tiny 1.0; files, receipts and selection stay, the consumer
+      still runs, and an unused version can still be rebuilt.
+    verification: automated
+  failure_meaning: An enabled app can lose the version it was built with through a
+    rebuild or an implicit switch.
+  limitations:
+  - The package engine is simulated. The real Spack database is covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.app-protection.an-implicit-switch-of-a-required-app-is-refused-before-anything-starts
+  title: An implicit switch of a required app is refused before anything starts
+  purpose: Preview and install report consumer 1.0 → tiny 1.2 in error.blocked_by
+    before a workspace, package transaction or enable starts; after consumer is removed
+    the switch succeeds.
+  binding:
+    adapter: pytest
+    selector: tests/test_app_protection.py::test_an_implicit_switch_of_a_required_app_is_refused_before_anything_starts
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a simulated package engine or store
+        and small CMake projects.
+    action: Keep tiny 1.2 enabled for consumer, then install other, which requires
+      tiny ==1.0 without a pinned artifact.
+  criteria:
+  - id: behavior
+    expected: Preview and install report consumer 1.0 → tiny 1.2 in error.blocked_by
+      before a workspace, package transaction or enable starts; after consumer is
+      removed the switch succeeds.
+    verification: automated
+  failure_meaning: An enabled app can lose the version it was built with through a
+    rebuild or an implicit switch.
+  limitations:
+  - The package engine is simulated. The real Spack database is covered by the separate
+    integration group.
+  review:
+    status: draft

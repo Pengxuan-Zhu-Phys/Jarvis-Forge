@@ -28,11 +28,13 @@ def model(tmp_path,monkeypatch):
         if (path/'metadata.json').is_file():return read_json(path/'metadata.json')
         calls.append(name)
         path.mkdir(parents=True)
-        script=path/'activate.sh';script.write_text(':\n')
+        script=path/'activate.sh'
         record={'schema_version':3,'kind':'tool-suite','id':name,'preset':kwargs.get('preset') or name,
                 'revision':1,'backend':'spack','host':profiles.host(),'target':'x86_64' if profiles.host()['machine']=='x86_64' else 'aarch64',
                 'status':'ready','activation':str(script),'toolchain':{'id':name,'drivers':{'CC':'/usr/bin/cc','CXX':'/usr/bin/c++'},
                     'tools':{},'version':'13.3.0','prefix':str(path/'pkg/gcc-13.3.0'),'target':'x86_64'}}
+        from jarvis_forge.profile_entry import tools_text
+        script.write_text(tools_text(record))
         write_json(path/'metadata.json',record)
         return record
     monkeypatch.setattr(profiles,'_prepare_tools',prepare)

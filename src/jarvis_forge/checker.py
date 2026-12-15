@@ -8,8 +8,7 @@ import sys
 
 import yaml
 
-from . import cmake, builds
-from .environment_registry import show as registered_environment
+from . import cmake, builds, env_runtime
 from .package_operations import run_command
 from .paths import record_path
 from .paths import named_path
@@ -124,20 +123,31 @@ def input_manifest(project, patterns):
     return records
 
 
-def prepare_environment(home, directory, environment_config, card_dir, environment_name=None):
+def prepare_environment(home, directory, environment_config, card_dir, environment_name=None, *,
+                        expected_binding=None, previous_origin=None):
     """Capture the selected environment once per run; return (environment, observed, origin, script, name)."""
     name = environment_name or environment_config.get("name")
-    shell = None
+    profile = shell = None
     origin = {"inherited": True}
     if name:
-        profile = registered_environment(home, name, environment_config.get("revision"), strict=True)
-        shell = Path(profile["activation"])
-        origin = {"name": name, "revision": profile["revision"], "files": profile["files"]}
+        revision = env_runtime.card_revision(environment_config, name)
+        profile = env_runtime.resolve(home, name, revision)
+        origin = env_runtime.binding(name, profile)
     elif environment_config.get("shell"):
         shell = (Path(card_dir) / environment_config["shell"]).resolve()
         origin = {"shell": str(shell), "sha256": digest(shell)}
+    if expected_binding is not None:
+        env_runtime.check(expected_binding, builds.fingerprint(origin))
+    if previous_origin is not None and (previous_origin.get("identity") or origin.get("identity")):
+        env_runtime.check(previous_origin, origin)
+    captured = env_runtime.capture(home, name, profile, revision=revision) if profile else cmake.capture(shell)
     variables = environment_config.get("variables", {})
-    environment = builds.safe_environment({**cmake.capture(shell), **variables}, variables)
+    # Never persist the whole caller environment. Keep explicit exports even
+    # when their values happen to match the caller's.
+    allowed = set(variables)
+    if profile and env_runtime.managed(profile):
+        allowed.update(profile.get("variable_names", ()))
+    environment = builds.safe_environment({**captured, **variables}, allowed)
     observed = cmake.tools(environment)
     script = None
     if directory is not None:

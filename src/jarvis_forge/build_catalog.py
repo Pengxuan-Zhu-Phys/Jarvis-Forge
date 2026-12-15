@@ -4,19 +4,14 @@ from pathlib import Path
 import hashlib
 import json
 import re
-import shutil
 import sys
-from tempfile import NamedTemporaryFile
 
 import yaml
-from packaging.specifiers import SpecifierSet, InvalidSpecifier
-from packaging.version import Version
 
-from . import __version__
 from .build_names import app_name
-from .downloads import fetch
 from .package_operations import operation
 from .paths import object_path, temporary_directory
+from .release_catalog import cache_asset as _cache_asset, download_asset, download_index
 from .storage import ForgeError, digest, identifier, read_json, write_json
 from .suite import UniqueLoader
 
@@ -108,23 +103,6 @@ def libraries(home):
     return _index(home).get("libraries", [])
 
 
-def _cache_asset(source, destination, sha256, kind):
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    if destination.exists():
-        if digest(destination) != sha256:
-            raise ForgeError(f"Modified {kind} cache: {destination}")
-        return
-    with NamedTemporaryFile(dir=destination.parent, delete=False) as stream:
-        staged = Path(stream.name)
-    try:
-        shutil.copyfile(source, staged)
-        if digest(staged) != sha256:
-            raise ForgeError(f"{kind.capitalize()} cache copy SHA-256 mismatch: {destination}")
-        staged.replace(destination)
-    finally:
-        staged.unlink(missing_ok=True)
-
-
 def _platforms(value, name):
     if not isinstance(value, list) or not value or any(item not in ("linux", "darwin") for item in value):
         raise ForgeError(f"Invalid supported platforms for build {name}.")
@@ -142,18 +120,8 @@ def update(home, url=INDEX_URL, *, platform=sys.platform):
 def _refresh(home, url, platform, temporary, logs):
     from .builds import host_requirements, load
 
-    fetch(url, temporary / "index.json", logs / "index")
-    index = read_json(temporary / "index.json")
-    if index.get("schema_version") != 1 or not isinstance(index.get("builds"), list):
-        raise ForgeError("Invalid build Release index.")
-    requirement = index.get("requires_forge", "")
-    try:
-        supported = SpecifierSet(requirement)
-    except (InvalidSpecifier, TypeError) as exc:
-        raise ForgeError("Invalid requires_forge in build Release index.") from exc
-    if Version(__version__) not in supported:
-        raise ForgeError(f"This build catalog requires Jarvis-Forge {requirement}; installed version is {__version__}.",
-                         hint="Upgrade Jarvis-Forge in your selected Python environment and retry jforge build update.")
+    index = download_index(url, temporary / "index.json", logs / "index", rows="builds", kind="build",
+                           command="jforge build update")
     seen = set()
     selected, excluded = [], {}
     library_files = {}
@@ -165,9 +133,7 @@ def _refresh(home, url, platform, temporary, logs):
         if name in library_files or not re.fullmatch("[a-f0-9]{64}", str(row.get("sha256", ""))):
             raise ForgeError("Duplicate library ID or invalid library SHA-256.")
         asset = temporary / ("library-" + name + ".yaml")
-        fetch(row.get("url", ""), asset, logs / ("library-" + name))
-        if digest(asset) != row["sha256"]:
-            raise ForgeError(f"Library SHA-256 mismatch: {name}", code=1)
+        download_asset(row.get("url", ""), asset, logs / ("library-" + name), row["sha256"], ("Library", name))
         template = read_library(asset)["build"]
         template_file = temporary / ("template-" + name + ".yaml")
         template_file.write_text(yaml.safe_dump(template))
@@ -190,9 +156,7 @@ def _refresh(home, url, platform, temporary, logs):
         bundle = temporary / ("bundle-" + name)
         bundle.mkdir()
         asset = bundle / "build.yaml"
-        fetch(row.get("url", ""), asset, logs / ("recipe-" + name))
-        if digest(asset) != row["sha256"]:
-            raise ForgeError(f"Build SHA-256 mismatch: {name}", code=1)
+        download_asset(row.get("url", ""), asset, logs / ("recipe-" + name), row["sha256"], ("Build", name))
         try:
             raw = yaml.load(asset.read_text(), Loader=UniqueLoader)
         except (ValueError, yaml.YAMLError) as exc:
@@ -208,9 +172,8 @@ def _refresh(home, url, platform, temporary, logs):
         for item in companions:
             script = bundle / item["path"]
             script.parent.mkdir(parents=True, exist_ok=True)
-            fetch(item["url"], script, object_path(logs, Path(item["path"]).stem, item, create=True, version=row["revision"]) / "download")
-            if digest(script) != item["sha256"]:
-                raise ForgeError(f"Companion script SHA-256 mismatch: {item['path']}", code=1)
+            log = object_path(logs, Path(item["path"]).stem, item, create=True, version=row["revision"]) / "download"
+            download_asset(item["url"], script, log, item["sha256"], ("Companion script", item["path"]))
         loaded = load(asset, home=home, library_files=library_files)
         if loaded["config"]["id"] != name:
             raise ForgeError(f"Build ID mismatch: {name}")
@@ -278,7 +241,7 @@ def resolve(home, reference, parent=None, *, missing_ok=False, local_workspaces=
             candidate = candidate / "build.yaml"
         elif not named:
             raise ForgeError(f"Not a build workspace: {candidate}")
-    if candidate.is_file():
+    if candidate.is_file() and (not named or local_workspaces):
         return candidate.resolve()
     if parent and named:
         siblings = {path.stem: path for path in sorted(parent.glob("*.yaml"))}

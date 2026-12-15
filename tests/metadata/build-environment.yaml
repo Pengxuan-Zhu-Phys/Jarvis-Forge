@@ -1,0 +1,212 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: build-environment
+definitions:
+- id: forge.build-environment.build-loads-only-its-own-dependencies
+  title: Own dependencies
+  purpose: Commands, the CMake cache, pkg-config, headers and libraries come from
+    the required app. The calling shell and the app switches do not change.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_environment.py::test_build_loads_only_its_own_dependencies
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small apps that provide the same library,
+        header, command and package names.
+    action: Build and resume from a shell that loaded three apps, with and without
+      an exclusion.
+  criteria:
+  - id: behavior
+    expected: Commands, the CMake cache, pkg-config, headers and libraries come from
+      the required app. The calling shell and the app switches do not change.
+    verification: automated
+  failure_meaning: A build uses files of an app it did not ask for, or loses a user
+    setting.
+  limitations:
+  - Spack environment changes are simulated. Real packages are covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.build-environment.build-works-from-a-shell-that-loaded-another-profile
+  title: Other profile loaded
+  purpose: The build uses its own profile and ignores the loaded one.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_environment.py::test_build_works_from_a_shell_that_loaded_another_profile
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small apps that provide the same library,
+        header, command and package names.
+    action: Load a second profile and build in the first.
+  criteria:
+  - id: behavior
+    expected: The build uses its own profile and ignores the loaded one.
+    verification: automated
+  failure_meaning: A build uses files of an app it did not ask for, or loses a user
+    setting.
+  limitations:
+  - Spack environment changes are simulated. Real packages are covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.build-environment.build-environment-drops-an-app-that-was-sourced-alone
+  title: Separate workspace loaded
+  purpose: An app loaded from its own workspace does not reach the build.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_environment.py::test_build_environment_drops_an_app_that_was_sourced_alone
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small apps that provide the same library,
+        header, command and package names.
+    action: Source an external workspace and build another app.
+  criteria:
+  - id: behavior
+    expected: An app loaded from its own workspace does not reach the build.
+    verification: automated
+  failure_meaning: A build uses files of an app it did not ask for, or loses a user
+    setting.
+  limitations:
+  - Spack environment changes are simulated. Real packages are covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.build-environment.explicit-settings-cannot-bring-in-another-app
+  title: Explicit settings
+  purpose: The build stops and names the variable, the path, its owner and the source.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_environment.py::test_explicit_settings_cannot_bring_in_another_app
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small apps that provide the same library,
+        header, command and package names.
+    action: Point a script, variable, cache entry or path list at another app.
+  criteria:
+  - id: behavior
+    expected: The build stops and names the variable, the path, its owner and the
+      source.
+    verification: automated
+  failure_meaning: A build uses files of an app it did not ask for, or loses a user
+    setting.
+  limitations:
+  - Spack environment changes are simulated. Real packages are covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.build-environment.named-profile-environment-does-not-load-every-app
+  title: Named profile environment
+  purpose: The name apt adds the profile tools only.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_environment.py::test_named_profile_environment_does_not_load_every_app
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small apps that provide the same library,
+        header, command and package names.
+    action: Select the apt environment in a recipe.
+  criteria:
+  - id: behavior
+    expected: The name apt adds the profile tools only.
+    verification: automated
+  failure_meaning: A build uses files of an app it did not ask for, or loses a user
+    setting.
+  limitations:
+  - Spack environment changes are simulated. Real packages are covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.build-environment.packages-of-the-profile-are-declared-not-sourced
+  title: Undeclared package
+  purpose: A script that adds a profile package is refused with a hint to declare
+    it.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_environment.py::test_packages_of_the_profile_are_declared_not_sourced
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small apps that provide the same library,
+        header, command and package names.
+    action: Export a package prefix from a script.
+  criteria:
+  - id: behavior
+    expected: A script that adds a profile package is refused with a hint to declare
+      it.
+    verification: automated
+  failure_meaning: A build uses files of an app it did not ask for, or loses a user
+    setting.
+  limitations:
+  - Spack environment changes are simulated. Real packages are covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.build-environment.a-path-that-cmake-found-in-another-app-stops-the-build
+  title: CMake result
+  purpose: A cache entry that points into another app stops the build after configure.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_environment.py::test_a_path_that_cmake_found_in_another_app_stops_the_build
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small apps that provide the same library,
+        header, command and package names.
+    action: Let the project look into the directory of another app.
+  criteria:
+  - id: behavior
+    expected: A cache entry that points into another app stops the build after configure.
+    verification: automated
+  failure_meaning: A build uses files of an app it did not ask for, or loses a user
+    setting.
+  limitations:
+  - Spack environment changes are simulated. Real packages are covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.build-environment.caller-tools-do-not-decide-whether-a-dependency-fits
+  title: Helper tools
+  purpose: Another pkg-config version does not rebuild an installed dependency.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_environment.py::test_caller_tools_do_not_decide_whether_a_dependency_fits
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small apps that provide the same library,
+        header, command and package names.
+    action: Put a different pkg-config first in PATH.
+  criteria:
+  - id: behavior
+    expected: Another pkg-config version does not rebuild an installed dependency.
+    verification: automated
+  failure_meaning: A build uses files of an app it did not ask for, or loses a user
+    setting.
+  limitations:
+  - Spack environment changes are simulated. Real packages are covered by the separate
+    integration group.
+  review:
+    status: draft
+- id: forge.build-environment.user-python-and-cache-settings-survive
+  title: User settings
+  purpose: The selected Python and the user's cache directory are kept. Other user
+    variables reach explicit scripts only.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_environment.py::test_user_python_and_cache_settings_survive
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small apps that provide the same library,
+        header, command and package names.
+    action: Build from a loaded shell with extra user settings.
+  criteria:
+  - id: behavior
+    expected: The selected Python and the user's cache directory are kept. Other user
+      variables reach explicit scripts only.
+    verification: automated
+  failure_meaning: A build uses files of an app it did not ask for, or loses a user
+    setting.
+  limitations:
+  - Spack environment changes are simulated. Real packages are covered by the separate
+    integration group.
+  review:
+    status: draft

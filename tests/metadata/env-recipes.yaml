@@ -1,0 +1,274 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: environment-recipes
+  preconditions: Disposable Forge homes, local recipe files and stand-in native
+    packages. No network, NAS or host package installation.
+definitions:
+- id: forge.env.recipe-identity-ignores-comments
+  title: Comments do not change an environment request
+  purpose: The same requested software keeps one identity when only prose changes.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_recipes.py::test_comments_and_description_do_not_change_the_request
+  scenario:
+    inputs:
+      environment: Two recipe texts that differ only by comments and description.
+    action: Parse both with the environment recipe reader.
+  criteria:
+  - id: same-request
+    expected: The normalized requests and identities match, and parsing writes nothing.
+    verification: automated
+  failure_meaning: Environment identity depends on prose instead of the requested software.
+  limitations:
+  - Does not install the requested software.
+  review:
+    status: draft
+- id: forge.env.catalog-update-keeps-the-previous-index
+  title: A failed catalog update keeps the previous index
+  purpose: An interrupted recipe download must not replace a usable catalog.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_catalog.py::test_a_failed_update_keeps_the_previous_catalog
+  scenario:
+    inputs:
+      environment: A local catalog fixture and a download that fails after a good index.
+    action: Update the environment catalog.
+  criteria:
+  - id: previous-index
+    expected: The previous index and cached recipes remain readable.
+    verification: automated
+  failure_meaning: A failed update hides recipes that were already accepted.
+  limitations:
+  - Uses a local index, not a published GitHub release.
+  review:
+    status: draft
+- id: forge.env.shared-software-stays-isolated
+  title: Shared software stays out of the other environment
+  purpose: Two environments may share one build on disk and still load different closures.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_transactions.py::test_named_environments_and_default_stay_apart
+  scenario:
+    inputs:
+      environment: One profile, two recipes and one directly installed app.
+    action: Install both environments and source each entry.
+  criteria:
+  - id: isolation
+    expected: Each entry exports only its own packages and apps. The profile entry is unchanged.
+    verification: automated
+  failure_meaning: Selecting one environment leaks another environment or a direct install.
+  limitations:
+  - The package backend is a local stand-in.
+  review:
+    status: draft
+- id: forge.env.environment-roots-are-not-direct-requests
+  title: Environment packages are not recorded as direct requests
+  purpose: Installing an environment must not switch the default environment or mark its packages as manual roots.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_transactions.py::test_environment_software_is_not_a_direct_request
+  scenario:
+    inputs:
+      environment: A ready profile and one recipe that installs packages and an app.
+    action: Install the recipe and read the package state and profile projection.
+  criteria:
+  - id: projection
+    expected: Environment roots match the installed roots, no app is enabled for default, and profile.yaml names only that environment.
+    verification: automated
+  failure_meaning: An environment install is recorded as a direct apt or build request.
+  limitations:
+  - Does not change the user's login selection.
+  review:
+    status: draft
+- id: forge.env.bench-uses-the-named-closure
+  title: Bench software comes from the named environment
+  purpose: A package or app outside the named environment cannot satisfy a bench request.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_transactions.py::test_bench_requests_use_only_the_named_environment
+  scenario:
+    inputs:
+      environment: One installed recipe plus a direct package and a direct app.
+    action: Resolve bench software against the recipe closure.
+  criteria:
+  - id: closure
+    expected: The recipe package resolves. The direct package is refused and the direct app is outside the closure.
+    verification: automated
+  failure_meaning: Bench accepts software that the named environment does not load.
+  limitations:
+  - Does not launch a Slurm bench run.
+  review:
+    status: draft
+- id: forge.env.bench-step-isolation
+  title: Bench steps load the selected environment once
+  purpose: Prevent the default package list and the caller’s active recipe from leaking into a step.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_consumers.py::test_bench_step_keeps_only_bound_packages
+  scenario:
+    inputs:
+      environment: An active second recipe and an unrelated direct package.
+    action: Run a bench step in the first recipe and inspect the child and parent environments.
+  criteria:
+  - id: bench-step-isolation
+    expected: The child sees the bound library and thread count only. The parent keeps its original recipe.
+    verification: automated
+  failure_meaning: The step can use a package absent from its declared inputs.
+  limitations:
+  - Runs a local command without a scheduler.
+  review:
+    status: draft
+- id: forge.env.checker-exports
+  title: Test workers receive declared exports
+  purpose: Preserve recipe variables even when they match the caller and protect unrelated caller values.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_consumers.py::test_recipe_exports_reach_test_process_without_caller_secrets
+  scenario:
+    inputs:
+      environment: A package, a declared thread count and a private caller variable.
+    action: Run a checker command, inspect both saved environment files and compare interpreter paths.
+  criteria:
+  - id: checker-exports
+    expected: The checker sees package and recipe exports. The private value stays out of the process and evidence. Python identity stays unchanged.
+    verification: automated
+  failure_meaning: Checks can lose a required variable or expose an unrelated caller value.
+  limitations:
+  - Uses the local interpreter and package stand-ins.
+  review:
+    status: draft
+- id: forge.env.queue-changed
+  title: Queued jobs reject a changed environment
+  purpose: Keep the selected runtime stable between submission and execution.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_consumers.py::test_queued_environment_cannot_be_rebound
+  scenario:
+    inputs:
+      environment: A command or test task and a replacement recipe under the same name.
+    action: Submit the task, change its thread count and start the worker.
+  criteria:
+  - id: queue-changed
+    expected: The worker reports a changed environment before invoking the task.
+    verification: automated
+  failure_meaning: The worker can silently run a different experiment.
+  limitations:
+  - Worker startup is deferred locally.
+  review:
+    status: draft
+- id: forge.env.queue-unrelated
+  title: Harmless updates leave pending jobs usable
+  purpose: Avoid invalidating jobs when only documentation or unrelated inventory changes.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_consumers.py::test_queued_environment_accepts_unrelated_updates
+  scenario:
+    inputs:
+      environment: A queued command or test task and an unchanged effective recipe.
+    action: Add an unrelated direct package, edit the description and start the worker.
+  criteria:
+  - id: queue-unrelated
+    expected: The saved binding remains usable and the worker completes the requested case.
+    verification: automated
+  failure_meaning: Unrelated changes interrupt valid queued work.
+  limitations:
+  - Uses local workers without a dashboard browser.
+  review:
+    status: draft
+- id: forge.env.bench-saved-binding
+  title: Bench reuse and verification check the saved runtime
+  purpose: Keep reuse, worker preparation and verification consistent for a card with an implicit default plan.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_consumers.py::test_bench_reuse_and_remote_worker_check_the_effective_binding
+  scenario:
+    inputs:
+      environment: A reusable step with verification and a named environment.
+    action: Change the description, then change an effective variable and prepare the saved job again.
+  criteria:
+  - id: bench-saved-binding
+    expected: Description edits allow reuse and verification. A changed variable blocks the old job and evidence.
+    verification: automated
+  failure_meaning: A bench can verify or reuse a result under the wrong environment.
+  limitations:
+  - Exercises worker preparation without submitting to Slurm.
+  review:
+    status: draft
+- id: forge.env.default-binding
+  title: Default identity follows its own package set
+  purpose: Invalidate default checks only when the default runtime changes.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_consumers.py::test_default_binding_ignores_named_only_installs
+  scenario:
+    inputs:
+      environment: A default environment and a package requested through a named recipe.
+    action: Compare default identities before and after named and direct installations.
+  criteria:
+  - id: default-binding
+    expected: Only the direct installation changes the default identity.
+    verification: automated
+  failure_meaning: A named installation invalidates unrelated default evidence or a direct installation is missed.
+  limitations:
+  - Uses a disposable package store.
+  review:
+    status: draft
+- id: forge.env.bench-bound-build
+  title: Bench auto rebuild respects the selected recipe
+  purpose: Prevent a missing recipe app from being installed into the default environment.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_consumers.py::test_bound_bench_never_auto_builds_outside_the_recipe
+  scenario:
+    inputs:
+      environment: A recipe with a bound app and a second app available in a local catalog.
+    action: Request both apps using automatic rebuild policy during planning and execution.
+  criteria:
+  - id: bench-bound-build
+    expected: The bound app is reused and the unbound app is rejected before a default build can start.
+    verification: automated
+  failure_meaning: The selected environment can be bypassed through automatic rebuilds.
+  limitations:
+  - The local CMake project installs a small file.
+  review:
+    status: draft
+- id: forge.env.checker-recheck
+  title: Test workers recheck before activation
+  purpose: Detect environment replacement between job scheduling and checker startup.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_consumers.py::test_worker_rechecks_before_activating_a_replaced_recipe
+  scenario:
+    inputs:
+      environment: A recorded test binding and a replacement recipe.
+    action: Prepare the checker with the original expected identity after changing the recipe.
+  criteria:
+  - id: checker-recheck
+    expected: Preparation stops before sourcing the replacement entry.
+    verification: automated
+  failure_meaning: A test process can activate the wrong recipe after the parent check.
+  limitations:
+  - Simulates the scheduling interval without concurrent writers.
+  review:
+    status: draft
+- id: forge.env.rerun-binding
+  title: A failed check keeps its original environment on retry
+  purpose: Reject a changed recipe before any replacement activation can run.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_consumers.py::test_rerun_rejects_changed_binding_before_activation
+  scenario:
+    inputs:
+      environment: A failed command check and an updated named recipe.
+    action: Change a declared variable and retry the original run.
+  criteria:
+  - id: reject-before-activation
+    expected: The retry reports the changed environment without loading its entry or starting a step.
+    verification: automated
+  failure_meaning: A retry can load different software from the run whose results it reuses.
+  limitations:
+  - Exercises a local command check with a disposable profile.
+  review:
+    status: draft

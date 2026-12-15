@@ -1,0 +1,292 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: profile-activation
+definitions:
+- id: forge.profile-activation.repair-reaches-the-stable-entry-and-survives-refresh
+  title: Repair reaches the entry
+  purpose: After repair, Bash and Zsh load the profile entry without the dead directories,
+    also after a later refresh. A second repair changes no file. pyenv Python and
+    user paths stay.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_activation.py::test_repair_reaches_the_stable_entry_and_survives_refresh
+  scenario:
+    inputs:
+      environment: A disposable Forge home with two built-in profile records, a stand-in
+        package engine that renders the runtime settings, and real Bash and Zsh.
+    action: Put dead directories in the package settings, repair, refresh and repair
+      again.
+  criteria:
+  - id: behavior
+    expected: After repair, Bash and Zsh load the profile entry without the dead directories,
+      also after a later refresh. A second repair changes no file. pyenv Python and
+      user paths stay.
+    verification: automated
+  failure_meaning: A shell loads a profile that cannot work, a repair does not reach
+    the entry that shells load, or a failed step leaves a changed selection or entry.
+  limitations:
+  - The package engine and the Homebrew launcher are simulated. Real Spack, Linux
+    HPC and macOS hosts are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.profile-activation.repair-preview-writes-nothing
+  title: Repair preview
+  purpose: The preview reports the dead directories and writes no file.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_activation.py::test_repair_preview_writes_nothing
+  scenario:
+    inputs:
+      environment: A disposable Forge home with two built-in profile records, a stand-in
+        package engine that renders the runtime settings, and real Bash and Zsh.
+    action: Preview the managed and the apt repair.
+  criteria:
+  - id: behavior
+    expected: The preview reports the dead directories and writes no file.
+    verification: automated
+  failure_meaning: A shell loads a profile that cannot work, a repair does not reach
+    the entry that shells load, or a failed step leaves a changed selection or entry.
+  limitations:
+  - The package engine and the Homebrew launcher are simulated. Real Spack, Linux
+    HPC and macOS hosts are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.profile-activation.every-handoff-refuses-an-entry-that-cannot-load
+  title: Handoff
+  purpose: env current --path, profile show --path, profile use and profile check
+    give the same answer and change no selection. env repair rebuilds the entry; then
+    the profile loads.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_activation.py::test_every_handoff_refuses_an_entry_that_cannot_load
+  scenario:
+    inputs:
+      environment: A disposable Forge home with two built-in profile records, a stand-in
+        package engine that renders the runtime settings, and real Bash and Zsh.
+    action: Move the profile entry or the tool entry, or change the repair copy.
+  criteria:
+  - id: behavior
+    expected: env current --path, profile show --path, profile use and profile check
+      give the same answer and change no selection. env repair rebuilds the entry;
+      then the profile loads.
+    verification: automated
+  failure_meaning: A shell loads a profile that cannot work, a repair does not reach
+    the entry that shells load, or a failed step leaves a changed selection or entry.
+  limitations:
+  - The package engine and the Homebrew launcher are simulated. Real Spack, Linux
+    HPC and macOS hosts are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.profile-activation.profile-entry-loads-each-app-once
+  title: Each app once
+  purpose: An app that another app also loads appears once in PATH. Duplicates of
+    the user stay.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_activation.py::test_profile_entry_loads_each_app_once
+  scenario:
+    inputs:
+      environment: A disposable Forge home with two built-in profile records, a stand-in
+        package engine that renders the runtime settings, and real Bash and Zsh.
+    action: Enable two apps where one loads the other.
+  criteria:
+  - id: behavior
+    expected: An app that another app also loads appears once in PATH. Duplicates
+      of the user stay.
+    verification: automated
+  failure_meaning: A shell loads a profile that cannot work, a repair does not reach
+    the entry that shells load, or a failed step leaves a changed selection or entry.
+  limitations:
+  - The package engine and the Homebrew launcher are simulated. Real Spack, Linux
+    HPC and macOS hosts are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.profile-activation.missing-app-file-is-reported-and-its-entry-is-kept
+  title: Missing app file
+  purpose: Handoff and repair report the app with a rebuild hint. The entry still
+    loads the app; the dead directories are repaired.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_activation.py::test_missing_app_file_is_reported_and_its_entry_is_kept
+  scenario:
+    inputs:
+      environment: A disposable Forge home with two built-in profile records, a stand-in
+        package engine that renders the runtime settings, and real Bash and Zsh.
+    action: Delete a library of an enabled app.
+  criteria:
+  - id: behavior
+    expected: Handoff and repair report the app with a rebuild hint. The entry still
+      loads the app; the dead directories are repaired.
+    verification: automated
+  failure_meaning: A shell loads a profile that cannot work, a repair does not reach
+    the entry that shells load, or a failed step leaves a changed selection or entry.
+  limitations:
+  - The package engine and the Homebrew launcher are simulated. Real Spack, Linux
+    HPC and macOS hosts are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.profile-activation.workspace-entry-follows-the-repaired-packages
+  title: Workspace entry
+  purpose: The workspace entry of an app loads the repaired package settings.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_activation.py::test_workspace_entry_follows_the_repaired_packages
+  scenario:
+    inputs:
+      environment: A disposable Forge home with two built-in profile records, a stand-in
+        package engine that renders the runtime settings, and real Bash and Zsh.
+    action: Build an app, then repair the package settings.
+  criteria:
+  - id: behavior
+    expected: The workspace entry of an app loads the repaired package settings.
+    verification: automated
+  failure_meaning: A shell loads a profile that cannot work, a repair does not reach
+    the entry that shells load, or a failed step leaves a changed selection or entry.
+  limitations:
+  - The package engine and the Homebrew launcher are simulated. Real Spack, Linux
+    HPC and macOS hosts are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.profile-activation.failed-repair-keeps-the-previous-record-and-entries
+  title: Failed repair
+  purpose: The package record and the profile entry stay as before.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_activation.py::test_failed_repair_keeps_the_previous_record_and_entries
+  scenario:
+    inputs:
+      environment: A disposable Forge home with two built-in profile records, a stand-in
+        package engine that renders the runtime settings, and real Bash and Zsh.
+    action: Let writing the entry fail during repair.
+  criteria:
+  - id: behavior
+    expected: The package record and the profile entry stay as before.
+    verification: automated
+  failure_meaning: A shell loads a profile that cannot work, a repair does not reach
+    the entry that shells load, or a failed step leaves a changed selection or entry.
+  limitations:
+  - The package engine and the Homebrew launcher are simulated. Real Spack, Linux
+    HPC and macOS hosts are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.profile-activation.repair-of-earlier-package-settings-is-not-used
+  title: Earlier repair
+  purpose: A repair copy made from other package settings is refused; a new repair
+    replaces it.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_activation.py::test_repair_of_earlier_package_settings_is_not_used
+  scenario:
+    inputs:
+      environment: A disposable Forge home with two built-in profile records, a stand-in
+        package engine that renders the runtime settings, and real Bash and Zsh.
+    action: Change the package settings after a repair.
+  criteria:
+  - id: behavior
+    expected: A repair copy made from other package settings is refused; a new repair
+      replaces it.
+    verification: automated
+  failure_meaning: A shell loads a profile that cannot work, a repair does not reach
+    the entry that shells load, or a failed step leaves a changed selection or entry.
+  limitations:
+  - The package engine and the Homebrew launcher are simulated. Real Spack, Linux
+    HPC and macOS hosts are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.profile-activation.broken-opt-link-stops-every-handoff
+  title: Homebrew opt
+  purpose: profile check, profile use, profile show --path and env current --path
+    refuse the profile without running brew. The selection stays.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_broken_opt_link_stops_every_handoff
+  scenario:
+    inputs:
+      environment: A disposable Forge home with two built-in profile records, a stand-in
+        package engine that renders the runtime settings, and real Bash and Zsh.
+    action: Remove the opt link of an installed formula.
+  criteria:
+  - id: behavior
+    expected: profile check, profile use, profile show --path and env current --path
+      refuse the profile without running brew. The selection stays.
+    verification: automated
+  failure_meaning: A shell loads a profile that cannot work, a repair does not reach
+    the entry that shells load, or a failed step leaves a changed selection or entry.
+  limitations:
+  - The package engine and the Homebrew launcher are simulated. Real Spack, Linux
+    HPC and macOS hosts are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.profile-activation.a-missing-spack-adapter-stops-every-handoff-and-repair-rebuilds-it
+  title: A missing Spack adapter stops every handoff and repair rebuilds it
+  purpose: profile use, profile show --path, env current --path and profile check
+    report the broken packages entry; env repair writes a copy that loads again in
+    a new shell.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_activation.py::test_a_missing_spack_adapter_stops_every_handoff_and_repair_rebuilds_it
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a Spack profile whose entry sources
+        an adapter, a stand-in engine, and real Bash and Zsh.
+    action: Delete the adapter script that the selected entry sources, check every
+      handoff, then repair.
+  criteria:
+  - id: behavior
+    expected: profile use, profile show --path, env current --path and profile check
+      report the broken packages entry; env repair writes a copy that loads again
+      in a new shell.
+    verification: automated
+  failure_meaning: A shell loads a profile whose activation chain is broken, or a
+    repair hides missing inputs.
+  limitations:
+  - The package engine is simulated. Real Spack is covered by host acceptance.
+  review:
+    status: draft
+- id: forge.profile-activation.a-missing-spack-input-is-reported-with-its-recovery-command
+  title: A missing Spack input is reported with its recovery command
+  purpose: The check and env repair name the recreate command, write no copy and keep
+    the previous records.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_activation.py::test_a_missing_spack_input_is_reported_with_its_recovery_command
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a Spack profile whose entry sources
+        an adapter, a stand-in engine, and real Bash and Zsh.
+    action: Delete spack_bridge.py or modifications.json, then check and repair.
+  criteria:
+  - id: behavior
+    expected: The check and env repair name the recreate command, write no copy and
+      keep the previous records.
+    verification: automated
+  failure_meaning: A shell loads a profile whose activation chain is broken, or a
+    repair hides missing inputs.
+  limitations:
+  - The package engine is simulated. Real Spack is covered by host acceptance.
+  review:
+    status: draft
+- id: forge.profile-activation.a-failed-repair-write-keeps-the-previous-records
+  title: A failed repair write keeps the previous records
+  purpose: The unfinished copy is removed and packages.json and the entries are unchanged.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_activation.py::test_a_failed_repair_write_keeps_the_previous_records
+  scenario:
+    inputs:
+      environment: A disposable Forge home with a Spack profile whose entry sources
+        an adapter, a stand-in engine, and real Bash and Zsh.
+    action: Fail the repair while it writes the copy.
+  criteria:
+  - id: behavior
+    expected: The unfinished copy is removed and packages.json and the entries are
+      unchanged.
+    verification: automated
+  failure_meaning: A shell loads a profile whose activation chain is broken, or a
+    repair hides missing inputs.
+  limitations:
+  - The package engine is simulated. Real Spack is covered by host acceptance.
+  review:
+    status: draft

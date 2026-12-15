@@ -358,7 +358,7 @@ def _globals(argv: list[str]) -> list[str]:
     cursor=0
     while cursor<len(argv) and argv[cursor].startswith('-'):
         cursor+=2 if argv[cursor] in {'--home','--profile'} else 1
-    native=cursor<len(argv) and argv[cursor] in {'apt','build','profile'}
+    native=cursor<len(argv) and argv[cursor] in {'apt','build','profile','env'}
     index=0
     while index<len(argv):
         arg=argv[index]
@@ -381,7 +381,8 @@ _REPLACED={
     ('apt','switch'):'profile use NAME',('apt','profile'):'profile',('apt','toolchain'):'profile show NAME',
     ('apt','compilers'):'profile show NAME',('apt','shell-init'):'shell-init',('build','plan'):'build install --dry-run',
     ('build','validate'):'build install --dry-run',('build','run'):'build install',('build','resume'):'build install APP',
-    ('build','artifacts'):'build list',('build','env'):'build show APP --path'}
+    ('build','artifacts'):'build list',('build','env'):'build show APP --path',
+    ('env','switch'):'env use NAME'}
 
 
 def _reject_replaced(args):
@@ -398,6 +399,8 @@ def _reject_replaced(args):
             elif action=='build' or '--create' in args:replacement='profile create ubuntu24'
             elif action=='apps':replacement='build list / jforge build install APP / jforge build remove APP'
             elif action=='global' or not action.startswith('-'):replacement='profile use NAME'
+        if pair==('env','switch') and index+2<len(args) and not args[index+2].startswith('-'):
+            replacement='env use '+('default' if args[index+2]=='apt' else args[index+2])
         raise ForgeError('Command replaced: jforge '+' '.join(pair)+'.',hint='Use jforge '+replacement)
     if pair in {('apt','list'),('build','list')} and '--upgradable' in args:
         raise ForgeError('--upgradable has been replaced.',hint='jforge '+pair[0]+' upgrade --dry-run')
@@ -435,7 +438,7 @@ def main(argv: Optional[list[str]] = None, prog: str = "jforge") -> int:
         exc = ForgeError(f"Unexpected error: {error}", code=1)
     if as_json:
         print(json.dumps({"ok": False, "command": "error", "error": {
-            "type": type(exc).__name__, "message": str(exc), "hint": exc.hint}}, indent=2))
+            "type": type(exc).__name__, "message": str(exc), "hint": exc.hint, **exc.details}}, indent=2))
     else:
         render_error(_console(stderr=True), prog, str(exc), exc.hint)
     return exc.code

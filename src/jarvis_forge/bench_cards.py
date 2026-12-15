@@ -96,7 +96,8 @@ def load(path):
 def profile_of(card, name):
     if name is None:
         name = card.get("default_profile")
-    if name is None:
+    # Saved tasks spell out the implicit profile even when the card has none.
+    if name is None or (name == "default" and not card.get("default_profile") and name not in card["profiles"]):
         return {"name": "default", "cases": None, "tags": None, "settings": {}, "data": None, "require": None}
     if name not in card["profiles"]:
         raise ForgeError(f"Unknown profile: {name}")

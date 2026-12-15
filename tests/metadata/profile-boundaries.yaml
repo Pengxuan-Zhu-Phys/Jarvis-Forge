@@ -1,0 +1,375 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: profile-boundaries
+definitions:
+- id: forge.profile-boundaries.old-receipt-cannot-claim-replaced-directory
+  title: Directory replacement
+  purpose: Both commands name the unrecognized directory and preserve the user's note.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_boundaries.py::test_old_receipt_cannot_claim_replaced_directory
+  scenario:
+    inputs:
+      environment: A temporary Forge home, local build fixtures and a simulated native package
+        store.
+    action: Replace a populated build or install directory after a successful external install,
+      then preview and rebuild.
+  criteria:
+  - id: behavior
+    expected: Both commands name the unrecognized directory and preserve the user's note.
+    verification: automated
+  failure_meaning: A prior installation could authorize deletion of a directory that the user
+    replaced.
+  limitations:
+  - No remote filesystems or live package managers are used.
+  review:
+    status: draft
+- id: forge.profile-boundaries.recovery-cannot-overwrite-user-script
+  title: Unrelated activation script
+  purpose: Recovery leaves the new text untouched and completes.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_boundaries.py::test_recovery_cannot_overwrite_user_script
+  scenario:
+    inputs:
+      environment: A temporary Forge home, local build fixtures and a simulated native package
+        store.
+    action: Edit a similarly named user script after interrupting a rebuild.
+  criteria:
+  - id: behavior
+    expected: Recovery leaves the new text untouched and completes.
+    verification: automated
+  failure_meaning: Recovery might overwrite an unrelated user script based on its name.
+  limitations:
+  - No remote filesystems or live package managers are used.
+  review:
+    status: draft
+- id: forge.profile-boundaries.repair-preserves-foreign-workspace-entry
+  title: Foreign workspace entry
+  purpose: Each attempt reports the file and preserves the replacement.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_boundaries.py::test_repair_preserves_foreign_workspace_entry
+  scenario:
+    inputs:
+      environment: A temporary Forge home, local build fixtures and a simulated native package
+        store.
+    action: Replace the workspace entry and run preview and repeated automatic repair.
+  criteria:
+  - id: behavior
+    expected: Each attempt reports the file and preserves the replacement.
+    verification: automated
+  failure_meaning: A foreign file could be mistaken for a generated activation entry.
+  limitations:
+  - No remote filesystems or live package managers are used.
+  review:
+    status: draft
+- id: forge.profile-boundaries.repair-recreates-missing-managed-workspace-entry
+  title: Missing workspace entry
+  purpose: Preview writes nothing, repair restores the correct bytes and ownership, and the next
+    repair leaves the file unchanged.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_boundaries.py::test_repair_recreates_missing_managed_workspace_entry
+  scenario:
+    inputs:
+      environment: A temporary Forge home, local build fixtures and a simulated native package
+        store.
+    action: Move the published workspace entry aside, preview repair and apply twice.
+  criteria:
+  - id: behavior
+    expected: Preview writes nothing, repair restores the correct bytes and ownership, and the
+      next repair leaves the file unchanged.
+    verification: automated
+  failure_meaning: Repair may miss a registered installation, load the wrong output or rewrite
+    an unchanged entry.
+  limitations:
+  - No remote filesystems or live package managers are used.
+  review:
+    status: draft
+- id: forge.profile-boundaries.invalid-tool-entry-must-not-pass-handoff-and-repair
+  title: Tool entry content
+  purpose: Checks reject the profile without executing the entry. Repair restores a loadable script.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_boundaries.py::test_invalid_tool_entry_must_not_pass_handoff_and_repair
+  scenario:
+    inputs:
+      environment: A temporary Forge home, local build fixtures and a simulated native package
+        store.
+    action: Damage the generated tool entry in place, check shell handoff and repair.
+  criteria:
+  - id: behavior
+    expected: Checks reject the profile without executing the entry. Repair restores a loadable
+      script.
+    verification: automated
+  failure_meaning: A shell could receive a broken tool environment after profile selection.
+  limitations:
+  - No remote filesystems or live package managers are used.
+  review:
+    status: draft
+- id: forge.profile-boundaries.undeclared-native-prefix-cannot-escape-dependency-checks
+  title: Undeclared CMake prefix
+  purpose: Preview and installation refuse the prefix before publishing an app.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_boundaries.py::test_undeclared_native_prefix_cannot_escape_dependency_checks
+  scenario:
+    inputs:
+      environment: A temporary Forge home, local build fixtures and a simulated native package
+        store.
+    action: Point a recipe cache variable at an installed package outside the dependency graph.
+  criteria:
+  - id: behavior
+    expected: Preview and installation refuse the prefix before publishing an app.
+    verification: automated
+  failure_meaning: A program could use a package that is absent from its recorded dependencies.
+  limitations:
+  - No remote filesystems or live package managers are used.
+  review:
+    status: draft
+- id: forge.profile-boundaries.loader-link-under-symlinked-lib-stops-reuse
+  title: Loader links under directory aliases
+  purpose: The app loses readiness and reuse on either change and regains both after restoration.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_boundaries.py::test_loader_link_under_symlinked_lib_stops_reuse
+  scenario:
+    inputs:
+      environment: A temporary Forge home, local build fixtures and a simulated native package
+        store.
+    action: Change a loader link inside an aliased lib directory and then change the directory
+      link itself.
+  criteria:
+  - id: behavior
+    expected: The app loses readiness and reuse on either change and regains both after restoration.
+    verification: automated
+  failure_meaning: Forge might mark a program reusable after its loader can no longer find a shared
+    library.
+  limitations:
+  - No remote filesystems or live package managers are used.
+  review:
+    status: draft
+- id: forge.profile-boundaries.bench-plan-can-check-local-build-recipe
+  title: Local bench recipe
+  purpose: Only a current installation is reused. Missing and stale inputs require a build under
+    auto and fail under never.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_boundaries.py::test_bench_plan_can_check_local_build_recipe
+  scenario:
+    inputs:
+      environment: A temporary Forge home, local build fixtures and a simulated native package
+        store.
+    action: Plan both rebuild policies with a missing, current and stale local build.
+  criteria:
+  - id: behavior
+    expected: Only a current installation is reused. Missing and stale inputs require a build
+      under auto and fail under never.
+    verification: automated
+  failure_meaning: The plan could choose a different installation than a build would reuse or
+    fail to honor the rebuild policy.
+  limitations:
+  - No remote filesystems or live package managers are used.
+  review:
+    status: draft
+- id: forge.profile-boundaries.pre-identity-keg-record-does-not-authorize-uninstalling-new-user-copy
+  title: Unverified Homebrew receipt
+  purpose: Replacement and upgrade stop. Removing the reference and collecting unused packages
+    leave the user copy intact.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_boundaries.py::test_pre_identity_keg_record_does_not_authorize_uninstalling_new_user_copy
+  scenario:
+    inputs:
+      environment: A temporary Forge home, local build fixtures and a simulated native package
+        store.
+    action: Replace an installation with the same version and leave a missing, empty or mismatched
+      ownership identity.
+  criteria:
+  - id: behavior
+    expected: Replacement and upgrade stop. Removing the reference and collecting unused packages
+      leave the user copy intact.
+    verification: automated
+  failure_meaning: An old registration could authorize replacing or removing a later Homebrew
+    installation.
+  limitations:
+  - No remote filesystems or live package managers are used.
+  review:
+    status: draft
+- id: forge.profile-boundaries.recovery-respects-a-later-explicit-drop
+  title: Explicit drop after interruption
+  purpose: Both versions stay disabled.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_boundaries.py::test_recovery_respects_a_later_explicit_drop
+  scenario:
+    inputs:
+      environment: A temporary Forge home, local build fixtures and a simulated native package
+        store.
+    action: Interrupt a rebuild, install another version and drop the selection before recovery.
+  criteria:
+  - id: behavior
+    expected: Both versions stay disabled.
+    verification: automated
+  failure_meaning: Recovery could turn an app back on after the user explicitly disabled it.
+  limitations:
+  - No remote filesystems or live package managers are used.
+  review:
+    status: draft
+- id: forge.profile-boundaries.missing-proof-and-replaced-internal-paths-stop-remove
+  title: Internal removal proof
+  purpose: An absent record or mismatched identity stops removal before any user files are lost.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_boundaries.py::test_missing_proof_and_replaced_internal_paths_stop_remove
+  scenario:
+    inputs:
+      environment: A temporary Forge home, local build fixtures and a simulated native package
+        store.
+    action: Hide output records and then replace the managed prefix before removal.
+  criteria:
+  - id: behavior
+    expected: An absent record or mismatched identity stops removal before any user files are
+      lost.
+    verification: automated
+  failure_meaning: Removal could delete an unverified internal directory.
+  limitations:
+  - No remote filesystems or live package managers are used.
+  review:
+    status: draft
+- id: forge.profile-boundaries.edited-generated-script-survives-recovery-and-retry
+  title: Edited generated script
+  purpose: The edits survive both attempts. Moving the file aside allows recovery and a new rebuild
+    with valid ownership.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_boundaries.py::test_edited_generated_script_survives_recovery_and_retry
+  scenario:
+    inputs:
+      environment: A temporary Forge home, local build fixtures and a simulated native package
+        store.
+    action: Change the generated script after interruption and retry via install and remove.
+  criteria:
+  - id: behavior
+    expected: The edits survive both attempts. Moving the file aside allows recovery and a new
+      rebuild with valid ownership.
+    verification: automated
+  failure_meaning: Recovery could overwrite an edit or leave a correctly restored installation
+    unusable.
+  limitations:
+  - No remote filesystems or live package managers are used.
+  review:
+    status: draft
+- id: forge.profile-boundaries.repair-preserves-replacement-tool-scripts
+  title: Replacement tool entry
+  purpose: Preview and execution preserve the foreign entry and report its location.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_boundaries.py::test_repair_preserves_replacement_tool_scripts
+  scenario:
+    inputs:
+      environment: A temporary Forge home, local build fixtures and a simulated native package
+        store.
+    action: Replace the tools entry with a file or a symlink and request repair.
+  criteria:
+  - id: behavior
+    expected: Preview and execution preserve the foreign entry and report its location.
+    verification: automated
+  failure_meaning: Repair could replace an unrelated script or write through a link.
+  limitations:
+  - No remote filesystems or live package managers are used.
+  review:
+    status: draft
+- id: forge.profile-boundaries.library-directory-cannot-escape-prefix
+  title: Library directory confinement
+  purpose: The package cannot publish unverifiable loader evidence.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_boundaries.py::test_library_directory_cannot_escape_prefix
+  scenario:
+    inputs:
+      environment: A temporary Forge home, local build fixtures and a simulated native package
+        store.
+    action: Point lib64 outside the package or into a cycle.
+  criteria:
+  - id: behavior
+    expected: The package cannot publish unverifiable loader evidence.
+    verification: automated
+  failure_meaning: Publishing the app could scan unrelated files or accept a library directory
+    that cannot be verified.
+  limitations:
+  - No remote filesystems or live package managers are used.
+  review:
+    status: draft
+- id: forge.profile-boundaries.package-paths-are-scoped-to-the-consuming-step
+  title: Step package scope
+  purpose: The unrelated prefix is refused. The linked library is usable and its consumer is recorded.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_boundaries.py::test_package_paths_are_scoped_to_the_consuming_step
+  scenario:
+    inputs:
+      environment: A temporary Forge home, local build fixtures and a simulated native package
+        store.
+    action: Add a foreign prefix and then a linked runtime prefix to one step's search paths.
+  criteria:
+  - id: behavior
+    expected: The unrelated prefix is refused. The linked library is usable and its consumer is
+      recorded.
+    verification: automated
+  failure_meaning: An unrelated package could leak into the build, or a genuine runtime dependency
+    could be omitted.
+  limitations:
+  - No remote filesystems or live package managers are used.
+  review:
+    status: draft
+- id: forge.profile-boundaries.cmake-discovery-and-saved-cache-reject-undeclared-packages
+  title: CMake cache provenance
+  purpose: The command refuses the path and reports the CMake variable and dependency declaration
+    to fix.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_boundaries.py::test_cmake_discovery_and_saved_cache_reject_undeclared_packages
+  scenario:
+    inputs:
+      environment: A temporary Forge home, local build fixtures and a simulated native package
+        store.
+    action: Discover an undeclared package while configuring or inject it into a saved configuration
+      before resume.
+  criteria:
+  - id: behavior
+    expected: The command refuses the path and reports the CMake variable and dependency declaration
+      to fix.
+    verification: automated
+  failure_meaning: A new or resumed configuration could silently compile against an untracked
+    package.
+  limitations:
+  - No remote filesystems or live package managers are used.
+  review:
+    status: draft
+- id: forge.profile-boundaries.failed-brew-reinstall-restores-ownership-for-retry
+  title: Homebrew rollback identity
+  purpose: The original receipt and its ownership agree after rollback and the next reinstall
+    succeeds.
+  binding:
+    adapter: pytest
+    selector: tests/test_profile_boundaries.py::test_failed_brew_reinstall_restores_ownership_for_retry
+  scenario:
+    inputs:
+      environment: A temporary Forge home, local build fixtures and a simulated native package
+        store.
+    action: Fail a simulated same-version reinstallation, then retry it.
+  criteria:
+  - id: behavior
+    expected: The original receipt and its ownership agree after rollback and the next reinstall
+      succeeds.
+    verification: automated
+  failure_meaning: After rollback, a genuine Forge-owned installation could become impossible
+    to reinstall safely.
+  limitations:
+  - No remote filesystems or live package managers are used.
+  review:
+    status: draft

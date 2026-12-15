@@ -22,40 +22,54 @@ def reverse_dependents(packages, names):
     return selected
 
 
-def protect_apps(home, packages):
-    marker = home.root / "metadata.json"
-    data = read_json(marker) if marker.is_file() else {}
-    hashes = {row["hash"] for row in packages}
-    names = {row["name"] for row in packages}
-    blocked = []
-    for app in data.get("apps", []):
-        if not app.get("enabled", True):
-            continue
-        file = Path(app.get("metadata", Path(app.get("prefix", "")) / "metadata.json"))
-        record = read_json(file) if file.is_file() else app
-        dependencies = record.get(
-            "runtime_packages", record.get("packages", record.get("dependencies", []))
+def protect_apps(home, changes):
+    """Stop before a package that an enabled app or an environment loads is rebuilt or removed.
+
+    `changes` holds the packages on disk now, not their planned replacements. Both
+    the preview and the transaction call this with the complete set they would touch.
+    """
+    from . import app_dependencies
+
+    affected = [
+        (action, row)
+        for action in ("rebuild", "remove")
+        for row in changes.get(action, [])
+        if not row.get("external")
+    ]
+    if not affected:
+        return
+    usage = app_dependencies.usage(home)
+    blocked = [
+        record
+        for action, row in affected
+        for record in app_dependencies.blocking(
+            usage.of(row), action=action, package=_identity(row)
         )
-        if isinstance(dependencies, dict):
-            dependencies = list(dependencies.values())
-        if any(
-            (isinstance(dep, str) and dep in names)
-            or (
-                isinstance(dep, dict)
-                and (
-                    dep.get("hash") in hashes
-                    if dep.get("hash")
-                    else dep.get("name") in names
-                )
-            )
-            for dep in dependencies
-        ):
-            blocked.append(app["name"])
+    ]
     if blocked:
-        raise ForgeError(
-            "Packages are required by enabled apps: " + ", ".join(sorted(set(blocked))),
-            hint="Remove or rebuild these apps before removing their packages.",
+        raise app_dependencies.blocked(
+            home, blocked, "Enabled apps load packages that this command would change."
         )
+    if usage.unknown_packages:
+        raise app_dependencies.unverified(home, usage.unknown_packages, "packages")
+
+
+def _identity(row):
+    return {key: row.get(key) for key in ("name", "version", "hash", "prefix")}
+
+
+def split_unused(home, packages):
+    """Keep what enabled apps and environments still load; everything else may go."""
+    from . import app_dependencies
+
+    usage = app_dependencies.usage(home)
+    kept, free = [], []
+    for row in packages:
+        users = usage.of(row)
+        kept += app_dependencies.blocking(users, package=_identity(row))
+        if not users:
+            free.append(row)
+    return free, kept
 
 
 def history(home, action, candidate, result):
@@ -92,15 +106,56 @@ def historical(home, number):
     return folder, record
 
 
+def _validate(home, row):
+    if row["external"]:
+        return
+    from .package_operations import _inside
+
+    prefix = _inside(home, Path(row["prefix"]))
+    if prefix.parent != home.root / "pkg" or prefix.name != semantic_name(
+        row["name"], row["version"]
+    ):
+        raise ForgeError(f"Unexpected package prefix: {prefix}")
+
+
+def _by_prefix(home, inventory):
+    for row in inventory:
+        _validate(home, row)
+    return {row["prefix"]: row for row in inventory if not row["external"]}
+
+
+def replaced(home, inventory, plan, overwrite=(), *, partial=lambda prefix: False):
+    """List the installed packages whose directories a plan would write again."""
+    result = []
+    for row in plan["packages"]:
+        _validate(home, row)
+        if row["external"]:
+            continue
+        prefix = Path(row["prefix"])
+        previous = inventory.get(str(prefix))
+        if previous and (previous["hash"] != row["hash"] or row["name"] in overwrite):
+            result.append(previous)
+        elif prefix.exists() and previous is None and not partial(prefix):
+            raise ForgeError(
+                f"Unregistered package directory occupies {prefix}; its files are preserved."
+            )
+    return result
+
+
+def planned(home, inventory, plan, overwrite=()):
+    """The same answer for a preview, which opens no transaction."""
+    return replaced(home, _by_prefix(home, plan.get("inventory", inventory)), plan, overwrite)
+
+
 class Transaction:
     def __init__(self, home, op, inventory, bridge, checkpoint):
         self.home, self.op, self.inventory, self.bridge = home, op, inventory, bridge
         self.checkpoint = checkpoint
-        self.current_inventory = {
-            row["prefix"]: row for row in inventory if not row["external"]
-        }
-        for row in inventory:
-            self._validate(row)
+        self.current_inventory = _by_prefix(home, inventory)
+        from . import app_dependencies
+
+        usage = app_dependencies.usage(home)
+        self.guarded = [(row, users) for row in inventory if (users := usage.of(row))]
         self.moved = {}
         self.detached = set()
         self.started = False
@@ -110,7 +165,10 @@ class Transaction:
                 for file in folder.rglob("*"):
                     if file.is_file():
                         self.original[file] = file.read_bytes()
+        from .env_instances import DEFAULT_FILES
+
         for name in (
+            *DEFAULT_FILES,
             "spack/spack.yaml",
             "spack/spack.lock",
             "spack/build-tool-reuse.json",
@@ -147,48 +205,26 @@ class Transaction:
             },
         )
 
-    def _validate(self, row):
-        if row["external"]:
-            return
-        from .package_operations import _inside
-
-        prefix = _inside(self.home, Path(row["prefix"]))
-        if prefix.parent != self.home.root / "pkg" or prefix.name != semantic_name(
-            row["name"], row["version"]
-        ):
-            raise ForgeError(f"Unexpected package prefix: {prefix}")
+    def _partial(self, prefix):
+        """A failed attempt of this transaction left these files, not somebody else."""
+        return str(prefix) in self.moved or str(prefix) in self.new_prefixes
 
     def changes(self, plan, overwrite=()):
         if "inventory" in plan:
-            observed = {}
-            for row in plan["inventory"]:
-                self._validate(row)
-                if not row["external"]:
-                    observed[row["prefix"]] = row
-            self.current_inventory = observed
-        replacements = []
-        for row in plan["packages"]:
-            self._validate(row)
-            if row["external"]:
-                continue
-            prefix = Path(row["prefix"])
-            previous = self.current_inventory.get(str(prefix))
-            if previous and (
-                previous["hash"] != row["hash"] or row["name"] in overwrite
-            ):
-                replacements.append(previous)
-            elif prefix.exists() and previous is None:
-                raise ForgeError(
-                    f"Unregistered package directory occupies {prefix}; its files are preserved."
-                )
-        return replacements
+            self.current_inventory = _by_prefix(self.home, plan["inventory"])
+        return replaced(
+            self.home, self.current_inventory, plan, overwrite, partial=self._partial
+        )
 
-    def move(self, rows):
+    def move(self, rows, action="remove"):
         rows = [row for row in rows if not row["external"]]
         for row in rows:
-            self._validate(row)
+            _validate(self.home, row)
         if not rows:
             return
+        # Every plan of a transaction passes here, including those resolved again
+        # after a failed binary install. Nothing is detached before this check.
+        protect_apps(self.home, {action: rows})
         self.started = True
         hashes = list(dict.fromkeys(row["hash"] for row in rows))
         # A retry can register the same hash again; detach each observed native
@@ -198,7 +234,7 @@ class Transaction:
         for row in rows:
             prefix = Path(row["prefix"])
             if prefix.exists():
-                if str(prefix) in self.moved or str(prefix) in self.new_prefixes:
+                if self._partial(prefix):
                     shutil.rmtree(prefix)
                 else:
                     destination = self.backup / prefix.name
@@ -219,13 +255,56 @@ class Transaction:
 
     def prepare(self, plan, overwrite=()):
         replacements = self.changes(plan, overwrite)
+        self.move(replacements, "rebuild")
         self.started = True
-        self.move(replacements)
+        for row in plan["packages"]:
+            prefix = Path(row["prefix"])
+            if (
+                not row["external"]
+                and self._partial(prefix)
+                and str(prefix) not in self.current_inventory
+                and prefix.exists()
+            ):
+                shutil.rmtree(prefix)
         self.new_prefixes.update(
             row["prefix"]
             for row in plan["packages"]
             if not row["external"] and row["prefix"] not in self.before_prefixes
         )
+
+    def replan(self, plan, overwrite, confirm):
+        """Check and confirm what a plan resolved again replaces beyond the first one."""
+        extra = [
+            row
+            for row in self.changes(plan, overwrite)
+            if row["prefix"] in self.before_prefixes and row["prefix"] not in self.moved
+        ]
+        protect_apps(self.home, {"rebuild": extra})
+        if extra:
+            if confirm is None:
+                raise ForgeError(
+                    "Building from source also replaces "
+                    + ", ".join(f"{row['name']} {row['version']}" for row in extra)
+                    + ". Confirm the new plan."
+                )
+            confirm({"install": [], "rebuild": extra, "remove": []})
+        self.prepare(plan, overwrite)
+
+    def verify(self, inventory):
+        """Check the final store once more; an app must not lose what it was built with."""
+        from . import app_dependencies
+
+        present = {(row["hash"], row["prefix"]) for row in inventory}
+        lost = [
+            record
+            for row, users in self.guarded
+            if (row["hash"], row["prefix"]) not in present or not Path(row["prefix"]).is_dir()
+            for record in app_dependencies.blocking(users, action="remove", package=_identity(row))
+        ]
+        if lost:
+            raise app_dependencies.blocked(
+                self.home, lost, "The package installation dropped packages that enabled apps load."
+            )
 
     def finish(self):
         shutil.rmtree(self.backup)

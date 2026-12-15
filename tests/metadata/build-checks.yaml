@@ -1,0 +1,404 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: build-checks
+definitions:
+- id: forge.build-checks.unsupported-consumer-is-refused-before-its-dependency-is-built
+  title: Unsupported consumer
+  purpose: The preview and the command refuse the request with the same reason. No
+    workspace, run, app or activation changes.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_unsupported_consumer_is_refused_before_its_dependency_is_built
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Request an app for another profile that needs a buildable app.
+  criteria:
+  - id: behavior
+    expected: The preview and the command refuse the request with the same reason.
+      No workspace, run, app or activation changes.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.every-problem-of-a-batch-is-reported-at-once
+  title: Batch
+  purpose: One error lists every problem with its path, also from the last app of
+    the batch.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_every_problem_of_a_batch_is_reported_at_once
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Request one valid app, one with a wrong version range and one with an
+      unsupported dependency.
+  criteria:
+  - id: behavior
+    expected: One error lists every problem with its path, also from the last app
+      of the batch.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.fitting-batch-still-installs-in-order
+  title: Valid batch
+  purpose: Both apps are installed in the requested order.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_fitting_batch_still_installs_in_order
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Request two compatible apps.
+  criteria:
+  - id: behavior
+    expected: Both apps are installed in the requested order.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.request-names-the-apps-that-it-already-installed
+  title: Late failure
+  purpose: The error lists the apps that this command already installed.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_request_names_the_apps_that_it_already_installed
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Let the second app fail before its build.
+  criteria:
+  - id: behavior
+    expected: The error lists the apps that this command already installed.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.output-contract-is-compared-before-the-dependency-is-built
+  title: Output contract
+  purpose: A missing output or feature is reported before the dependency is built.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_output_contract_is_compared_before_the_dependency_is_built
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Require an output or feature that the recipe does not provide.
+  criteria:
+  - id: behavior
+    expected: A missing output or feature is reported before the dependency is built.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.standard-that-the-dependency-cannot-follow-is-refused
+  title: C++ standard
+  purpose: A dependency without the needed standard is refused first.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_standard_that_the_dependency_cannot_follow_is_refused
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Require C++20 from a recipe without a standard.
+  criteria:
+  - id: behavior
+    expected: A dependency without the needed standard is refused first.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.dependency-is-built-with-the-standard-of-its-consumer
+  title: Shared standard
+  purpose: The dependency is built and reused with the standard of its consumer.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_dependency_is_built_with_the_standard_of_its_consumer
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Install a C++20 consumer twice.
+  criteria:
+  - id: behavior
+    expected: The dependency is built and reused with the standard of its consumer.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.exclusion-names-the-whole-way-to-the-excluded-app
+  title: Excluded app
+  purpose: The error shows the whole path, from recipes and from installed apps.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_exclusion_names_the_whole_way_to_the_excluded_app
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Exclude an app that a required app needs.
+  criteria:
+  - id: behavior
+    expected: The error shows the whole path, from recipes and from installed apps.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.exclusion-finds-a-native-package-behind-an-installed-app
+  title: Excluded package
+  purpose: A native package behind an installed app is found.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_exclusion_finds_a_native_package_behind_an_installed_app
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Exclude a package that a required app loads.
+  criteria:
+  - id: behavior
+    expected: A native package behind an installed app is found.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.exclusion-concerns-only-the-app-that-declares-it
+  title: Scope of an exclusion
+  purpose: A consumer can use an app that one of its dependencies excludes.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_exclusion_concerns_only_the_app_that_declares_it
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Build such a pair together.
+  criteria:
+  - id: behavior
+    expected: A consumer can use an app that one of its dependencies excludes.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.pinned-artifact-is-checked-with-the-request
+  title: Pinned app
+  purpose: A pinned app with another version or profile is refused with the request.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_pinned_artifact_is_checked_with_the_request
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Pin an installed app and change the range or the profile.
+  criteria:
+  - id: behavior
+    expected: A pinned app with another version or profile is refused with the request.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.cycle-and-occupied-directory-stop-the-whole-batch
+  title: Cycle and directory
+  purpose: A dependency cycle and an unregistered directory stop the batch before
+    the first app.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_cycle_and_occupied_directory_stop_the_whole_batch
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Request a valid app, a cycle and an app whose directory exists.
+  criteria:
+  - id: behavior
+    expected: A dependency cycle and an unregistered directory stop the batch before
+      the first app.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.protected-consumer-at-the-end-of-a-batch-keeps-the-first-app-out
+  title: Protected consumer
+  purpose: The batch stops before the first app when a later one would break an enabled
+    app.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_protected_consumer_at_the_end_of_a_batch_keeps_the_first_app_out
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Request an unrelated app and a new version of a required app.
+  criteria:
+  - id: behavior
+    expected: The batch stops before the first app when a later one would break an
+      enabled app.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.upgrade-checks-all-new-recipes-first
+  title: Upgrade
+  purpose: No app is upgraded when one new recipe does not support the profile.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_upgrade_checks_all_new_recipes_first
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Upgrade two apps; the second one changed its profiles.
+  criteria:
+  - id: behavior
+    expected: No app is upgraded when one new recipe does not support the profile.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.project-checks-of-the-whole-request-run-before-the-first-build
+  title: Host checks
+  purpose: A failing host check of the last app stops the request before the first
+    build.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_project_checks_of_the_whole_request_run_before_the_first_build
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Add a failing check script to the last card.
+  criteria:
+  - id: behavior
+    expected: A failing host check of the last app stops the request before the first
+      build.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.preview-does-not-run-project-checks
+  title: Preview
+  purpose: The preview lists the actions and runs no project script.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_preview_does_not_run_project_checks
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Preview a card whose check writes a file.
+  criteria:
+  - id: behavior
+    expected: The preview lists the actions and runs no project script.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.execution-checks-the-same-graph
+  title: Direct build
+  purpose: A direct build reports the same problems and creates no run.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_execution_checks_the_same_graph
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Build an unsupported recipe without the app layer.
+  criteria:
+  - id: behavior
+    expected: A direct build reports the same problems and creates no run.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.nested-failures-name-every-installed-app-once
+  title: Installed apps of nested failures
+  purpose: The error lists each committed app once, earlier requests first, and the
+    hint has one sentence that names them.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_nested_failures_name_every_installed_app_once
+  scenario:
+    inputs:
+      environment: Disposable Forge homes with recipe files and a deterministic package
+        stand-in; no network.
+    action: Report a failure first from a required app, then from the whole request.
+  criteria:
+  - id: behavior
+    expected: The error lists each committed app once, earlier requests first, and
+      the hint has one sentence that names them.
+    verification: automated
+  failure_meaning: A request starts work that its checks should have stopped, or misreports
+    what is already committed.
+  limitations:
+  - Checks use recorded metadata and simulated hosts; real hosts are covered by host
+    acceptance.
+  review:
+    status: draft
+- id: forge.build-checks.a-batch-with-an-implicit-conflict-installs-none-of-its-apps
+  title: A batch with an implicit conflict installs none of its apps
+  purpose: An installable app placed before the conflicting one is not installed,
+    and no package transaction starts.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_checks.py::test_a_batch_with_an_implicit_conflict_installs_none_of_its_apps
+  scenario:
+    inputs:
+      environment: A disposable Forge home with small CMake projects and recipes.
+    action: Request an independent app and then other, whose required version would
+      disable a version that consumer uses.
+  criteria:
+  - id: behavior
+    expected: An installable app placed before the conflicting one is not installed,
+      and no package transaction starts.
+    verification: automated
+  failure_meaning: A request that cannot succeed starts work, or a possible request
+    is refused.
+  limitations:
+  - Host limits of real recipes are covered by host acceptance.
+  review:
+    status: draft
