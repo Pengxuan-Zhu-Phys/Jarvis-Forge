@@ -7,7 +7,7 @@ import shlex
 from typing import Optional
 import typer
 
-from . import homebrew_backend, spack_backend as backend
+from . import homebrew_backend, install_log, spack_backend as backend
 from .apt_profiles import active_home, backend_name, ensure_active, validate_active
 from .storage import ForgeError
 
@@ -28,12 +28,14 @@ def _confirm(ctx, yes, message):
 
 
 def _changes_confirmation(ctx, yes, changes):
+    from .presentation import package_change_plan
+
+    install_log.plan(package_change_plan, changes)
     # This callback is a plan observer, not the end of an installation.
     # Printing through the live console preserves its cursor and refresh area.
     if not ctx.obj.as_json:
         from .cli import _console
         from .apt_progress import current_progress
-        from .presentation import package_change_plan
 
         progress = current_progress() or getattr(ctx.obj, "apt_progress", None)
         console = progress.console if progress is not None else _console(stderr=True)
@@ -93,33 +95,36 @@ def _transact(
     from .unified_profiles import record
 
     dry_run = dry_run or getattr(ctx.obj, "dry_run", False)
-    if dry_run:
-        if not record(ctx.obj.home):
-            raise ForgeError(
-                "Select a profile before computing an installation plan.",
-                hint="jforge profile create ubuntu24",
-            )
-        validate_active(ctx.obj.home)
-    else:
-        _ready(ctx, yes=yes)
-    driver = _driver(ctx.obj.home)
-    if from_history is not None and driver is homebrew_backend:
-        raise ForgeError("--from lock replay requires a Spack profile.")
-    options = {
-        "timeout": timeout,
-        "cache": cache,
-        "dry_run": dry_run,
-        "progress": _progress(ctx),
-        "confirm": lambda plan: _changes_confirmation(ctx, yes, plan),
-    }
-    if driver is backend:
-        options["from_history"] = from_history
-    result = driver.transact(ctx.obj.home, action, packages, **options)
-    _emit(
-        ctx,
-        "install" if action == "reinstall" else action,
-        **_transaction_activation(ctx, result),
-    )
+    backend.validate_cache(cache)
+    command = "apt upgrade" if action == "upgrade" else "apt install"
+    with install_log.recording(ctx, command, dry_run=dry_run or action == "remove"):
+        if dry_run:
+            if not record(ctx.obj.home):
+                raise ForgeError(
+                    "Select a profile before computing an installation plan.",
+                    hint="jforge profile create ubuntu24",
+                )
+            validate_active(ctx.obj.home)
+        else:
+            _ready(ctx, yes=yes)
+        driver = _driver(ctx.obj.home)
+        if from_history is not None and driver is homebrew_backend:
+            raise ForgeError("--from lock replay requires a Spack profile.")
+        options = {
+            "timeout": timeout,
+            "cache": cache,
+            "dry_run": dry_run,
+            "progress": _progress(ctx),
+            "confirm": lambda plan: _changes_confirmation(ctx, yes, plan),
+        }
+        if driver is backend:
+            options["from_history"] = from_history
+        result = driver.transact(ctx.obj.home, action, packages, **options)
+        _emit(
+            ctx,
+            "install" if action == "reinstall" else action,
+            **_transaction_activation(ctx, result),
+        )
 
 
 @app.callback()

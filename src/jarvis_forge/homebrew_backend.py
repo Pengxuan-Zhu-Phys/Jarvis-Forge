@@ -13,8 +13,8 @@ import time
 
 from packaging.version import InvalidVersion, Version
 
-from . import cmake
-from .package_operations import _inside, locked, operation
+from . import cmake, install_log
+from .package_operations import _inside, locked, operation, stream_output
 from .shell_activation import activation
 from .paths import object_path
 from .storage import ForgeError, digest, new_id, read_json, write_json, write_text
@@ -128,19 +128,29 @@ def _invoke(brew, args, *, timeout=60, logs=None, jobs=None, forbidden=(), clean
             f"Cannot run the {label} launcher {brew}: {exc}", code=1
         ) from exc
     with process:
+        chunks = {"stdout": bytearray(), "stderr": bytearray()}
         try:
-            out, err = process.communicate(timeout=timeout)
+            if logs and install_log.path():
+                install_log.note(f"{label} {command}")
+                for stream, data in stream_output(process, time.monotonic(), timeout):
+                    chunks[stream].extend(data)
+                out, err = chunks["stdout"], chunks["stderr"]
+            else:
+                out, err = process.communicate(timeout=timeout)
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
             _stop(process)
             out, err = process.communicate()
             if logs:
-                (logs / "brew.stdout.log").write_bytes(out)
-                (logs / "brew.stderr.log").write_bytes(err)
+                (logs / "brew.stdout.log").write_bytes(chunks["stdout"] + out)
+                (logs / "brew.stderr.log").write_bytes(chunks["stderr"] + err)
             if isinstance(exc, KeyboardInterrupt):
                 raise
             raise ForgeError(
                 f"{label} {command} timed out after {timeout:g} seconds.", code=1
             ) from exc
+        except BaseException:
+            _stop(process)
+            raise
     if logs:
         (logs / "brew.stdout.log").write_bytes(out)
         (logs / "brew.stderr.log").write_bytes(err)

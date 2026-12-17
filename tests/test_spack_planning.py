@@ -50,9 +50,12 @@ def test_combined_plan_rejects_malformed_engine_output(candidate):
 def test_normal_install_has_three_engine_launches_and_preserves_command_logs(candidate, monkeypatch):
     op, env, request, result = candidate
     launches = []
+    live = []
+    monkeypatch.setattr("jarvis_forge.install_log.output", live.append)
     monkeypatch.setattr(b, "command", lambda home, args, envdir: args)
     def engine(args, cwd, context, logs, label, *unused, **kwargs):
         launches.append(args)
+        assert kwargs["log_stdout"] == (label == "install-cache")
         value = result if label == "concretize" else {"packages": []}
         (logs / f"command-{label}.stdout.log").write_text(json.dumps(value))
         (logs / f"command-{label}.stderr.log").write_text("")
@@ -68,6 +71,7 @@ def test_normal_install_has_three_engine_launches_and_preserves_command_logs(can
     assert launches[0][2] == "resolve-plan" and launches[-1][-1] == "installed"
     assert dag == result["dag"] and plan == result["plan"]
     assert (op / "command-dependency-tree.stdout.log").read_text() == result["tree"]
+    assert live == [(result["tree"] + "\n").encode()]
     assert read_json(op / "command-plan.json")["executed"] is False
     assert len((op / "spack-calls.jsonl").read_text().splitlines()) == 3
 

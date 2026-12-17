@@ -6,6 +6,102 @@ scope:
   preconditions: Local development Python; isolated fake package backend; no downloads
     or remote nodes.
 definitions:
+- id: forge.progress.package-columns
+  title: Installation plans list every package in columns
+  purpose: Show the complete plan while keeping long lists easy to scan.
+  binding:
+    adapter: pytest
+    selector: tests/test_install_progress.py::test_long_dependency_plans_show_every_package
+  scenario:
+    inputs: {plan: long environment, commands: [env, apt, build]}
+    action: Render normal and verbose installation plans at different terminal widths.
+  criteria:
+  - id: detail
+    expected: The plan keeps all names and versions in order, uses columns that fit the terminal and lists removals.
+    verification: automated
+  failure_meaning: A long plan hides a package or wraps a row that should fit.
+  limitations: [Uses local plan records.]
+  review: {status: draft}
+- id: forge.progress.package-column-width
+  title: Long specs and wide characters keep their full text
+  purpose: Fit the grid to the terminal using display cells.
+  binding:
+    adapter: pytest
+    selector: tests/test_install_progress.py::test_package_grid_preserves_long_specs_and_display_width
+  scenario:
+    inputs: {plan: mixed width names and an oversized version}
+    action: Render a list on a regular terminal and a narrow terminal.
+  criteria:
+  - id: alignment
+    expected: Columns align and each oversized spec has a line of its own. The narrow view keeps every name.
+    verification: automated
+  failure_meaning: A long spec disrupts the other columns or loses part of its name.
+  limitations: [Uses an in-memory terminal.]
+  review: {status: draft}
+- id: forge.progress.package-palette
+  title: Package markers and version colors match across layouts
+  purpose: Distinguish package names and versions in short requests and long plans.
+  binding:
+    adapter: pytest
+    selector: tests/test_install_progress.py::test_package_palette_and_plain_text
+  scenario:
+    inputs: {formats: [inline, grid], terminal: truecolor}
+    action: Compare the same requests with and without terminal colors.
+  criteria:
+  - id: palette
+    expected: Each package has a middle dot, a Jarvis blue name and a bold Jarvis yellow version when present. Plain text keeps the same spacing.
+    verification: automated
+  failure_meaning: Package boundaries, version emphasis or the plain text fallback have changed.
+  limitations: [Uses an in-memory terminal.]
+  review: {status: draft}
+- id: forge.progress.live-install-log
+  title: A running installer can read its own output from the announced log
+  purpose: Ensure the follow command works throughout an installation.
+  binding:
+    adapter: pytest
+    selector: tests/test_install_progress.py::test_live_log_is_visible_to_running_child
+  scenario:
+    inputs: {backend: [command, brew]}
+    action: Run a local child that waits to see both streams on disk before exiting.
+  criteria:
+  - id: timing
+    expected: The quoted path exists before launch and includes both streams before exit.
+    verification: automated
+  failure_meaning: A user following the log cannot observe the running child.
+  limitations: [Uses local Python processes.]
+  review: {status: draft}
+- id: forge.progress.cmake-counters
+  title: CMake progress follows generator counters
+  purpose: Recognize Make percentages and Ninja counts in fragmented streams.
+  binding:
+    adapter: pytest
+    selector: tests/test_install_progress.py::test_cmake_counters_follow_generator_output
+  scenario:
+    inputs: {streams: [stdout, stderr]}
+    action: Feed fragmented and out-of-order generator messages to the parser.
+  criteria:
+  - id: counters
+    expected: Progress advances only on valid counters and waits for process success before reaching completion.
+    verification: automated
+  failure_meaning: The displayed percentage may give the wrong impression of build progress.
+  limitations: [Covers the standard Make and Ninja formats.]
+  review: {status: draft}
+- id: forge.progress.cmake-terminal
+  title: A failed CMake build stops the terminal bar
+  purpose: Show a completed bar only after success on an interactive terminal.
+  binding:
+    adapter: pytest
+    selector: tests/test_install_progress.py::test_cmake_bar_requires_a_terminal_and_success
+  scenario:
+    inputs: {modes: [plain, interactive]}
+    action: Simulate success without counters and a failure at the linking stage.
+  criteria:
+  - id: display
+    expected: Plain output has no bar. The terminal distinguishes stopped builds from successful completion.
+    verification: automated
+  failure_meaning: Animation can leak into a pipe or make a failure look successful.
+  limitations: [Uses an in-memory terminal.]
+  review: {status: draft}
 - id: forge.progress.install-entrypoints-keep-live-progress
   title: Installation plans preserve live package progress
   purpose: Profile and apt entry points keep active tasks during initial and fallback

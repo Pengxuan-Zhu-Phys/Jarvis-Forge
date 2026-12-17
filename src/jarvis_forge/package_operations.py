@@ -17,7 +17,7 @@ import socket
 import subprocess
 import sys
 import time
-from . import __version__
+from . import __version__, install_log
 from .downloads import fetch
 from .paths import object_path
 from .storage import ForgeError, ForgeHome, digest, new_id, now, read_json, write_json
@@ -141,8 +141,28 @@ def operation(home, action, request):
         write_json(directory / "result.json", {**result, "finished_at": now()})
 
 
+def stream_output(process, started, timeout, *, log_stdout=True):
+    """Drain both pipes concurrently, teeing each read before the child exits."""
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stdout, selectors.EVENT_READ, "stdout")
+        selector.register(process.stderr, selectors.EVENT_READ, "stderr")
+        while selector.get_map():
+            remaining = timeout - (time.monotonic() - started)
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(process.args, timeout)
+            for key, _ in selector.select(min(remaining, 1.0)):
+                data = os.read(key.fileobj.fileno(), 65536)
+                if not data:
+                    selector.unregister(key.fileobj)
+                    continue
+                if log_stdout or key.data == "stderr":
+                    install_log.output(data)
+                yield key.data, data
+        process.wait(timeout=max(0, timeout - (time.monotonic() - started)))
+
+
 def run_command(argv, cwd, environment_script, logs, number, timeout, progress=None, *, process_env=None,
-                combined_logs=None):
+                combined_logs=None, log_stdout=True):
     from .runner import _stop
 
     script = logs / f"command-{number}.sh"
@@ -193,38 +213,24 @@ def run_command(argv, cwd, environment_script, logs, number, timeout, progress=N
                 env=process_env,
             )
             try:
-                with selectors.DefaultSelector() as selector:
-                    selector.register(process.stdout, selectors.EVENT_READ, out)
-                    selector.register(process.stderr, selectors.EVENT_READ, err)
-                    while selector.get_map():
-                        remaining = timeout - (time.monotonic() - started)
-                        if remaining <= 0:
-                            raise subprocess.TimeoutExpired(argv, timeout)
-                        for key, _ in selector.select(min(remaining, 1.0)):
-                            data = os.read(key.fileobj.fileno(), 65536)
-                            if not data:
-                                selector.unregister(key.fileobj)
-                                key.fileobj.close()
-                                continue
-                            key.data.write(data)
-                            key.data.flush()
-                            if combined:
-                                combined[key.data].write(data)
-                                combined[key.data].flush()
-                            if progress is not None:
-                                output = getattr(progress, "output", None)
-                                if output is not None:
-                                    output("stdout" if key.data is out else "stderr", data)
-                                elif hasattr(sys.stderr, "buffer"):
-                                    sys.stderr.buffer.write(data)
-                                    sys.stderr.buffer.flush()
-                                else:
-                                    sys.stderr.write(
-                                        data.decode("utf-8", errors="replace")
-                                    )
-                                    sys.stderr.flush()
-                    remaining = timeout - (time.monotonic() - started)
-                    code = process.wait(timeout=max(0, remaining))
+                for stream, data in stream_output(process, started, timeout, log_stdout=log_stdout):
+                    target = out if stream == "stdout" else err
+                    target.write(data)
+                    target.flush()
+                    if combined:
+                        combined[target].write(data)
+                        combined[target].flush()
+                    if progress is not None:
+                        output = getattr(progress, "output", None)
+                        if output is not None:
+                            output(stream, data)
+                        elif hasattr(sys.stderr, "buffer"):
+                            sys.stderr.buffer.write(data)
+                            sys.stderr.buffer.flush()
+                        else:
+                            sys.stderr.write(data.decode("utf-8", errors="replace"))
+                            sys.stderr.flush()
+                code = process.returncode
                 record.update(
                     exit_code=code, status="passed" if code == 0 else "failed"
                 )

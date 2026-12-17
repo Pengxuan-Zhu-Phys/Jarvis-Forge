@@ -19,7 +19,8 @@ from jsonschema import Draft202012Validator
 from packaging.specifiers import SpecifierSet, InvalidSpecifier
 from packaging.version import Version
 
-from . import app_dependencies, build_checks, build_environment, cmake, env_requests
+from . import app_dependencies, build_checks, build_environment, cmake, env_requests, install_log
+from .cmake_progress import build_bar
 from .app_dependencies import Unusable
 from .downloads import unpack
 from .environment_registry import show as registered_environment
@@ -733,11 +734,14 @@ def execute(home, reference=None, *, parameters=None, environment_name=None, job
             link_run(Path(request["workspace"]), directory)
         from .build_logging import ProcessLog
         process_log = ProcessLog(attempts / "build.log", "Jarvis-Forge.Build", progress if verbose else None)
+        install_log.note(f"Build log: {attempts / 'build.log'}")
         active_step = None
         built_nodes = {}
         bindings_by_parent = state.setdefault("dependency_bindings", {})
 
         def event(message, component="Build", *, echo=True, display=None):
+            if (component != "APT" or echo) and not message.startswith("Command: "):
+                install_log.note(display or message)
             with (attempts / "events.jsonl").open("a") as out:
                 out.write(json.dumps({"at": now(), "message": message}) + "\n")
             if echo:
@@ -957,6 +961,7 @@ def execute(home, reference=None, *, parameters=None, environment_name=None, job
                         record = _step(home, step, options, work, step_dir, environment, observed,
                                        context, records, dependencies, jobs, event, row["steps"].get(step_id),
                                        scope=scope, workspace=workspace if workspace_external else None, verbose=verbose, as_json=as_json,
+                                       show_progress=progress is not None,
                                        toolchain=toolchain, build_id=config["id"], confirm=confirm,
                                        permitted=permitted.for_step(node["ordered"], records, step_id, dependencies),
                                        bound=app_dependencies.bound(node["ordered"], records, step_id, contents,
@@ -1086,7 +1091,7 @@ def execute(home, reference=None, *, parameters=None, environment_name=None, job
 
 def _step(home, step, options, work, logs, environment, observed, context, records, dependencies, jobs, progress,
           previous, *, scope, permitted, workspace=None, verbose=False, as_json=False, toolchain=None, build_id=None,
-          confirm=None, bound=None):
+          confirm=None, bound=None, show_progress=False):
     used = []
     selections = []
     for name in options.get("dependencies", []):
@@ -1121,14 +1126,14 @@ def _step(home, step, options, work, logs, environment, observed, context, recor
                         hint="Check the activation script of the required app.")
     number = 0
 
-    def invoke(argv, cwd, title="Command"):
+    def invoke(argv, cwd, title="Command", *, observer=None):
         nonlocal number
         number += 1
         progress("Command: " + shlex.join(argv), echo=verbose,
                  component="CMake" if step["uses"] == "cmake.project" else "Checker" if step["uses"] == "check" else "Calculator")
         try:
             run_command(argv, cwd, script, logs, str(number), step.get("timeout_seconds", 86400),
-                        progress=progress if verbose else None, process_env=environment, combined_logs=logs)
+                        progress=progress if verbose else observer, process_env=environment, combined_logs=logs)
         except ForgeError as exc:
             command_record = logs / f"command-{number}.json"
             if not command_record.is_file():
@@ -1330,8 +1335,9 @@ def _step(home, step, options, work, logs, environment, observed, context, recor
                 for kind in ("codemodel-v2", "cache-v2", "toolchains-v1"):
                     (query / kind).touch()
             title = f"CMake {phase}"
-            progress("  " + title, component="CMake", echo=not verbose)
-            invoke(invocation[phase], source, title)
+            with build_bar(phase == "build" and show_progress and not verbose and not as_json) as observer:
+                progress("  " + title, component="CMake", echo=not verbose and observer is None)
+                invoke(invocation[phase], source, title, observer=observer)
             if phase == "configure":
                 actual = cmake.cache_values(build)
                 permitted.check(actual, f"{build / 'CMakeCache.txt'}", hint=(

@@ -15,7 +15,7 @@ import re
 
 import yaml
 
-from . import checker
+from . import checker, env_runtime
 from .storage import ForgeError, identifier
 from .suite import UniqueLoader
 
@@ -566,7 +566,7 @@ def load_catalog(path, root=None):
                              hint="Pass --root <dir> if the repositories live elsewhere.")
         env = raw.get("env")
         if env is not None:
-            identifier(env)
+            env_runtime.validate_reference(env)
         try:
             card = load_card(card_path)
         except ForgeError as exc:

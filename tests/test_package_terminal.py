@@ -121,4 +121,4 @@ raise SystemExit(main(['--home',str(work/'forge'),*args]))
         os.close(master)
     text=re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]','',output.decode(errors='replace'))
     assert '1 running' in text and 'alpha@1.0' in text and 'Activity' in text
-    assert 'Install: alpha@1.0' in text and '━' in text and 'Traceback' not in text
+    assert 'Install: · alpha@1.0' in text and '━' in text and 'Traceback' not in text

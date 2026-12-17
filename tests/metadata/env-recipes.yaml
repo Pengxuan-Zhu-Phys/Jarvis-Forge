@@ -272,3 +272,330 @@ definitions:
   - Exercises a local command check with a disposable profile.
   review:
     status: draft
+- id: forge.env.project-preparation
+  title: A project prepares and uses only what it declares
+  purpose: Verification projects reuse the installer of env without changing the shell of the user.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_service.py::test_a_project_prepares_and_uses_what_it_declares
+  scenario:
+    inputs:
+      environment: An inline declaration with one package, one app and one variable.
+    action: Inspect, plan, prepare, bind and use the declaration.
+  criteria:
+  - id: project-preparation
+    expected: Inspecting and planning write nothing. The run sees the declared software, and the saved shell
+      choice stays.
+    verification: automated
+  failure_meaning: A project needs its own installer or changes the environment of the user.
+  limitations:
+  - Uses a stand-in package store and small local builds.
+  review:
+    status: draft
+- id: forge.env.no-install-mode
+  title: A run without permission to install stops with the reasons
+  purpose: Compute nodes must not start an installation.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_service.py::test_a_ready_environment_is_used_without_any_installation
+  scenario:
+    inputs:
+      environment: A declaration before and after it was prepared.
+    action: Prepare it with installation turned off.
+  criteria:
+  - id: no-install-mode
+    expected: Missing or different software is reported. A ready environment returns the same binding and
+      calls no package manager.
+    verification: automated
+  failure_meaning: A batch job installs software or runs with the wrong environment.
+  limitations:
+  - Does not use a real batch system.
+  review:
+    status: draft
+- id: forge.env.running-work-keeps-software
+  title: A run keeps its software until it ends
+  purpose: Removing an environment must not let another command delete files that a process uses.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_service.py::test_a_run_keeps_its_software_after_the_environment_is_gone
+  scenario:
+    inputs:
+      environment: A prepared environment in use by one run.
+    action: Remove the environment, then try to remove its package and app.
+  criteria:
+  - id: running-work-keeps-software
+    expected: Both removals stop and name the run. They are allowed after the run ends.
+    verification: automated
+  failure_meaning: Software disappears during a running verification.
+  limitations:
+  - Protects one Forge profile. Other package managers do not read these records.
+  review:
+    status: draft
+- id: forge.env.killed-run-releases
+  title: A killed run blocks nothing
+  purpose: A record of a process that ended must not protect software forever.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_service.py::test_a_killed_run_blocks_nothing
+  scenario:
+    inputs:
+      environment: A child process that uses an environment.
+    action: Kill the process and inspect the runs in progress.
+  criteria:
+  - id: killed-run-releases
+    expected: The run is no longer active, and the next change deletes its record.
+    verification: automated
+  failure_meaning: A crash blocks later removals until someone deletes files by hand.
+  limitations:
+  - Relies on file locks of the local file system.
+  review:
+    status: draft
+- id: forge.env.command-lifecycle
+  title: The env commands agree in text, JSON and exit codes
+  purpose: People and programs get the same result from one official environment.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_commands.py::test_official_environment_from_the_catalog_to_removal
+  scenario:
+    inputs:
+      environment: A local catalog with one official recipe.
+    action: Update, search, preview, install, show, select and remove the environment.
+  criteria:
+  - id: command-lifecycle
+    expected: Each command returns its documented fields. Only env use selects, and removal returns to
+      default.
+    verification: automated
+  failure_meaning: Documented commands fail or report another state than they produced.
+  limitations:
+  - Uses a local catalog and a stand-in package store.
+  review:
+    status: draft
+- id: forge.env.shell-changes
+  title: Only changes of the selected environment reach the shell
+  purpose: Work on other environments must not reload the current shell.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_commands.py::test_only_changes_of_the_selected_environment_reach_the_shell
+  scenario:
+    inputs:
+      environment: One selected and one other environment with the shell hook loaded.
+    action: Install, change and remove both, and install an app directly.
+  criteria:
+  - id: shell-changes
+    expected: The shell gets an action only for the selected environment.
+    verification: automated
+  failure_meaning: A shell keeps old settings or loads software that the user did not select.
+  limitations:
+  - Records the hand-off instead of running an interactive shell.
+  review:
+    status: draft
+- id: forge.env.homebrew-release
+  title: Homebrew formulae stay until no environment uses them
+  purpose: Shared kegs follow their users, not the environment that installed them first.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_backend.py::test_environment_formulae_stay_until_nobody_uses_them
+  scenario:
+    inputs:
+      environment: Two environments that ask for one formula in a stand-in Homebrew prefix.
+    action: Remove the environments one after the other and run autoremove.
+  criteria:
+  - id: homebrew-release
+    expected: The formula is installed once, protected while used, and collected after the last environment is
+      gone.
+    verification: automated
+  failure_meaning: Autoremove deletes a formula in use or never collects it.
+  limitations:
+  - Uses a stand-in brew program, not a real Homebrew prefix.
+  review:
+    status: draft
+- id: forge.env.login-files
+  title: Tests never reach the login files of the developer
+  purpose: A repair command under test edits startup files below HOME.
+  binding:
+    adapter: pytest
+    selector: tests/test_login_isolation.py::test_login_files_belong_to_the_test
+  scenario:
+    inputs:
+      environment: The default test fixture with Bash or Zsh selected.
+    action: List the startup files that a repair would edit.
+  criteria:
+  - id: login-files
+    expected: Every file is below the temporary directory of the test.
+    verification: automated
+  failure_meaning: Running the tests changes the shell configuration of the developer.
+  limitations:
+  - Covers the files that the shell hook edits.
+  review:
+    status: draft
+- id: forge.env.discovery-kinds
+  title: Test discovery works in every kind of environment
+  purpose: Collecting tests resolves the named environment like a test run does.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_discovery.py::test_discovery_follows_each_kind_of_environment
+  scenario:
+    inputs:
+      environment: A recipe environment, the default environment and a registered script.
+    action: Collect one test, then change the environment.
+  criteria:
+  - id: discovery-kinds
+    expected: Collection succeeds and the saved result holds until the environment changes.
+    verification: automated
+  failure_meaning: Tests of a named environment cannot be listed, or an old list looks current.
+  limitations:
+  - Uses a stand-in package store.
+  review:
+    status: draft
+- id: forge.env.discovery-queue
+  title: A queued discovery rejects a replaced environment
+  purpose: The worker checks the environment that was named at submission.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_discovery.py::test_a_queued_discovery_rejects_a_replaced_environment
+  scenario:
+    inputs:
+      environment: A recorded binding and an updated recipe.
+    action: Collect tests with the original binding after the update.
+  criteria:
+  - id: discovery-queue
+    expected: Collection stops before it loads the replacement.
+    verification: automated
+  failure_meaning: A list of tests describes other software than the user selected.
+  limitations:
+  - Does not start the detached worker process.
+  review:
+    status: draft
+- id: forge.env.discovery-unchanged
+  title: Unrelated changes keep the test inventory current
+  purpose: The inventory follows effective recipe inputs.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_discovery.py::test_prose_and_unrelated_packages_keep_a_discovery
+  scenario:
+    inputs:
+      environment: An installed recipe and an unrelated package.
+    action: Edit the recipe description and install an unrelated package.
+  criteria:
+  - id: discovery-unchanged
+    expected: The original binding still matches.
+    verification: automated
+  failure_meaning: A harmless edit can force needless collection.
+  limitations:
+  - Uses a local fixture with a stand-in package store.
+  review:
+    status: draft
+- id: forge.env.discovery-card
+  title: Queued discovery checks the submitted test card
+  purpose: A later edit must not change what a worker executes.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_discovery.py::test_queued_discovery_rejects_card_edits
+  scenario:
+    inputs:
+      environment: An inherited environment and a card edited after submission.
+    action: Change a comment or add a shell, then start the queued worker.
+  criteria:
+  - id: discovery-card
+    expected: Discovery rejects both edits before sourcing a script.
+    verification: automated
+  failure_meaning: The worker can load an unreviewed environment.
+  limitations:
+  - Uses a local fixture with a stand-in package store.
+  review:
+    status: draft
+- id: forge.env.discovery-inherited
+  title: An inherited environment stays inherited until collection
+  purpose: Check the last binding comparison before loading a script.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_discovery.py::test_discovery_rechecks_inherited_environment
+  scenario:
+    inputs:
+      environment: A queued discovery without an explicit environment.
+    action: Collect once unchanged, then substitute a named recipe at the loader.
+  criteria:
+  - id: discovery-inherited
+    expected: The first collection succeeds and the second stops before activation.
+    verification: automated
+  failure_meaning: An unbound task can silently switch to another environment.
+  limitations:
+  - Uses a local fixture with a stand-in package store.
+  review:
+    status: draft
+- id: forge.env.discovery-revision
+  title: Pinned discovery follows a retained script revision
+  purpose: A later registration must not change which files a pinned card checks.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_discovery.py::test_discovery_respects_retained_script_revision
+  scenario:
+    inputs:
+      environment: A card naming a registered script and a specific revision.
+    action: Replace the current script, then remove the retained activation file.
+  criteria:
+  - id: discovery-revision
+    expected: Only the change to the retained file invalidates the inventory.
+    verification: automated
+  failure_meaning: An inventory can follow the wrong revision.
+  limitations:
+  - Uses a local fixture with a stand-in package store.
+  review:
+    status: draft
+- id: forge.env.discovery-read-only
+  title: Reading discovery status leaves the environment alone
+  purpose: The dashboard must not repair entries or probe Python when polling.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_discovery.py::test_discovery_status_is_read_only
+  scenario:
+    inputs:
+      environment: A recipe, the default environment or a script whose entry was removed.
+    action: Read saved discovery status with interpreter probing forbidden.
+  criteria:
+  - id: discovery-read-only
+    expected: Intact environments remain fresh and the missing entry stays missing and stale.
+    verification: automated
+  failure_meaning: Reading status can change the environment or launch the selected interpreter.
+  limitations:
+  - Uses a local fixture with a stand-in package store.
+  review:
+    status: draft
+- id: forge.env.discovery-script
+  title: Explicit script names work across discovery and playlists
+  purpose: Each selection layer must preserve the explicit script namespace.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_discovery.py::test_script_reference_across_playlist_and_catalog
+  scenario:
+    inputs:
+      environment: A registered script and a local library with a saved playlist.
+    action: Discover tests through the API, run the playlist unit and load a catalog using the same reference.
+  criteria:
+  - id: discovery-script
+    expected: The API lists the test and the job and catalog preserve the script reference.
+    verification: automated
+  failure_meaning: Users cannot select a registered script consistently.
+  limitations:
+  - Uses a local fixture with a stand-in package store.
+  review:
+    status: draft
+- id: forge.env.discovery-names
+  title: Script prefixes apply only to environment references
+  purpose: Allow explicit scripts without admitting paths or relaxing ordinary IDs.
+  binding:
+    adapter: pytest
+    selector: tests/test_env_discovery.py::test_script_reference_keeps_identifier_boundaries
+  scenario:
+    inputs:
+      environment: Invalid references and a prefixed bench profile.
+    action: Validate the discovery request, checker environment and library source.
+  criteria:
+  - id: discovery-names
+    expected: All malformed references and the invalid profile are rejected.
+    verification: automated
+  failure_meaning: Invalid references can bypass selection rules.
+  limitations:
+  - Uses a local fixture with a stand-in package store.
+  review:
+    status: draft

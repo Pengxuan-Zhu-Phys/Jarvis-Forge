@@ -218,7 +218,7 @@ def test_failed_install_resumes_after_an_unrelated_package_commit(home, scope, s
     tool.open()
     result = install(home, "tool")
     assert result["runs"][0]["run_id"] == failed["runs"][0]["run_id"]
-    assert store.calls[calls:] == [("install", ["liba"])] or len(store.calls) == calls
+    assert [call for call in store.calls[calls:] if call[0] != "plan"] in ([], [("install", ["liba"])])
     built = [item for item in Path(result["runs"][0]["attempt"]).rglob("command-*.json")
              if "-S" in read_json(item)["requested_argv"]]
     assert not built, "An intact configuration is not repeated."

@@ -529,8 +529,8 @@ class Usage:
 
 
 def usage(scope):
-    """Look up the recorded dependencies in reverse, from every enabled app and installed environment."""
-    from . import env_instances
+    """Look up the recorded dependencies in reverse, from every enabled app, installed environment and run."""
+    from . import env_instances, env_pins
     from .unified_profiles import base_home
 
     marker = scope.root / "metadata.json"
@@ -586,6 +586,7 @@ def usage(scope):
             "artifact_id": app["artifact_id"],
         }
         apps(consumer, [(app["artifact_id"], [f"{app['name']} {app.get('version')}"])])
+    records = []
     for name in env_instances.names(scope):
         consumer = {"app": None, "version": None, "artifact_id": None, "environment": name}
         try:
@@ -595,11 +596,15 @@ def usage(scope):
             result.unknown_apps.append(lost)
             result.unknown_packages.append(lost)
             continue
+        records.append((consumer, record))
+    records += [({"app": None, "version": None, "artifact_id": None, "environment": row["environment"], "run": row["name"]}, row)
+                for row in env_pins.active(scope)]
+    for consumer, record in records:
         packages(consumer, env_instances.package_paths(record))
         roots = []
         for row in record["resolved"]["apps"]:
             if row["root"]:
-                path = [name, f"{row['name']} {row['version']}"]
+                path = [record["name"], f"{row['name']} {row['version']}"]
                 result.apps.setdefault(row["artifact_id"], []).append({**consumer, "dependency_path": path})
                 roots.append((row["artifact_id"], path))
         apps(consumer, roots)
@@ -619,7 +624,7 @@ def chains(rows):
 def blocking(users, **subject):
     """Describe the users of one object as plain records for the JSON error."""
     return [
-        {**subject, **{key: user[key] for key in ("app", "version", "environment", "dependency_path") if key in user}}
+        {**subject, **{key: user[key] for key in ("app", "version", "environment", "run", "dependency_path") if key in user}}
         for user in users
     ]
 
@@ -644,13 +649,16 @@ def blocked(scope, rows, message):
         for chain in chains(found)
     ]
     names = list(dict.fromkeys(row["app"] for row in rows if row["app"]))
-    environments = list(dict.fromkeys(row["environment"] for row in rows if row.get("environment")))
+    environments = list(dict.fromkeys(row["environment"] for row in rows if row.get("environment") and not row.get("run")))
+    runs = list(dict.fromkeys(row["run"] for row in rows if row.get("run")))
     option = f" --profile {scope.root.name}"
     hints = [f"jforge build show {name}{option}" for name in names]
     hints += [f"jforge env show {name}{option}" for name in environments]
     if names:
         hints.append("Remove these apps first if you no longer need them: "
                      f"jforge build remove {' '.join(names)}{option}")
+    if runs:
+        hints.append("Wait until this run ends: " + ", ".join(runs))
     if environments:
         hints.append("Remove these environments first if you no longer need them: "
                      f"jforge env remove {' '.join(environments)}{option}")

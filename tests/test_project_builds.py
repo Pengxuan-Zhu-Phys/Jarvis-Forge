@@ -1568,6 +1568,7 @@ def test_build_dependency_plan_uses_its_active_package_console(home,tmp_path,mon
     import io
     from profile_fixtures import NativeStore
     from rich.console import Console
+    from rich.text import Text
     from jarvis_forge import cli, apt_cli, spack_backend
     from jarvis_forge.apt_progress import current_progress
     monkeypatch.delenv('NO_COLOR',raising=False);monkeypatch.setenv('TERM','xterm-256color')
@@ -1594,4 +1595,4 @@ def test_build_dependency_plan_uses_its_active_package_console(home,tmp_path,mon
     result=builds.execute(home,card,confirm=lambda plan:apt_cli._changes_confirmation(context,False,plan))
     assert result['status']=='passed',result
     assert current_progress() is None and len(seen)==1 and seen[0].closed
-    assert 'Install: gsl@2.8' in console.file.getvalue()
+    assert 'Install: · gsl@2.8' in Text.from_ansi(console.file.getvalue()).plain

@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.2.10
+
+### Added
+
+- `profile create` and the `install` and `upgrade` commands for `apt`, `build` and `env` print a `tail -f` command before work starts. One log covers the entire operation, including nested builds. JSON results include its path in `install_log`. Dry runs skip this log.
+- Installation plans and previews show every package by default. Long lists use columns that fit the terminal and preserve the original order. Each entry starts with a middle dot. Color terminals show names in Jarvis blue and versions in bold Jarvis yellow.
+- Interactive CMake builds display elapsed time and progress reported by Make or Ninja. When no counter is available, the bar shows activity. It reaches 100% only after a successful build.
+- `jforge profile check` reports problems with the selected environment separately from the profile's own status. `jforge profile remove NAME` and its preview list affected environments and saved profile selections.
+- Projects can use `jarvis_forge.env_service` to declare, inspect, plan, install and use an environment without changing the shell selection.
+- Active runs protect the packages and apps they use. Conflicting rebuilds and removals identify the run holding the files. Protection ends when the process exits, even if it was killed.
+- Test catalogs, playlists and discovery requests accept `script:NAME` to select a registered script explicitly.
+
+### Fixed
+
+- Fixed a 1.2.9 regression that stopped test discovery from playlists and step lists before collection started.
+- Test discovery now tracks the selected recipe environment, default environment or registered script. Changes invalidate saved results and stop queued discovery before it loads a replacement.
+- Playlist runs and test discovery reject cards edited after submission, including changes from an inherited environment to a shell script.
+- Reading discovery status no longer recreates missing activation entries or starts Python to check a profile. Cards pinned to a script revision keep tracking that revision.
+- `jforge env list --available` shows `available` for environments that are not installed.
+
 ## 1.2.9
 
 ### Upgrade notes

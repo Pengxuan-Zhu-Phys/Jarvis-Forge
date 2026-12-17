@@ -867,6 +867,27 @@ def catalog(base):
     return {"instances": rows, "default": selected}
 
 
+def _chosen_environment(base, scope):
+    """The state of the recipe environment that this host selected in a profile, or None for any other choice.
+
+    The packages of the profile can be fine while this environment is not, so it never blocks the profile.
+    """
+    from . import env_instances as instances
+
+    try:
+        choice = instances.choice(base)
+        if choice["type"] != "recipe" or choice["profile"] != scope.root.name:
+            return None
+        if not instances.exists(scope, choice["name"]):
+            problem = instances._problem("record", "broken", f"The selected environment {choice['name']} is not installed.",
+                                         "jforge env use default")
+            return {"name": choice["name"], "status": "broken", "reason": problem["message"], "problems": [problem]}
+        row = instances.describe(base, scope, choice["name"])
+    except ForgeError:
+        return None  # An unreadable selection is reported by the commands that need it.
+    return {key: row[key] for key in ("name", "status", "reason", "problems")}
+
+
 def check(base, name=None):
     choices = presets()
     if name and name not in choices:
@@ -887,7 +908,8 @@ def check(base, name=None):
             except ForgeError as exc:
                 found = [{"part": "profile", "message": str(exc), "hint": exc.hint, "repairable": False}]
             rows.append({"name": key, "backend": preset["backend"], "status": "blocked" if found else "ready",
-                         "reason": found[0]["message"] if found else None, "problems": found})
+                         "reason": found[0]["message"] if found else None, "problems": found,
+                         "environment": _chosen_environment(base, scope)})
             continue
         try:
             _prerequisites(base, preset, host())
@@ -1034,13 +1056,23 @@ def remove(base, name, *, dry_run=False, confirm=None):
             return scope
         raise ForgeError(f"No profile named {name}.")
 
+    def affected(target):
+        """What goes away with the profile: its recipe environments and the saved choices that name it."""
+        from .env_instances import summaries
+
+        hosts = (_selection_index(base) or {}).get("hosts", {})
+        return {"environments": summaries(target) if target.root.is_dir() else [],
+                "selected_by": [key for key, row in hosts.items() if isinstance(row, dict) and row.get("id") == name]}
+
     if dry_run:
         target = inspect()
+        effects = affected(target)
     else:
         with directory_lock(base.root / "profiles", ".profiles.lock"):
             target = inspect()
+            effects = affected(target)
             if confirm:
-                confirm()
+                confirm(effects)
             file = selection_path(base)
             _selection_index(base)  # An index that cannot be read stops the removal before it starts.
             from .scope_locks import lease
@@ -1067,7 +1099,7 @@ def remove(base, name, *, dry_run=False, confirm=None):
                         key: row for key, row in index["hosts"].items() if row["id"] != name
                     }
                     write_json(file, index)
-    return {"name": name, "path": str(target.root), "dry_run": dry_run}
+    return {"name": name, "path": str(target.root), "dry_run": dry_run, **effects}
 
 
 def package_inventory(profile):

@@ -16,6 +16,7 @@ from rich.progress_bar import ProgressBar
 from rich.table import Table
 from rich.text import Text
 
+from . import install_log
 from .presentation import line, package_setup_message
 
 _ACTIVE_PROGRESS = ContextVar("forge_active_package_progress", default=None)
@@ -135,6 +136,7 @@ class AptProgress:
             )
 
     def __call__(self, message):
+        install_log.note(message)
         stage = re.match(r"\[(\d+)/(\d+)\]\s+(.+)", message)
         if stage:
             self.stage = int(stage[1])
@@ -167,6 +169,7 @@ class AptProgress:
             yield None
             return
 
+        install_log.note(description)
         started_here = not self.live.live.is_started
         task = self.live.add_task(description, total=None, download=download)
         if started_here:

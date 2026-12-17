@@ -5,7 +5,7 @@ from __future__ import annotations
 from rich.text import Text
 
 from .build_names import app_name
-from .presentation import _columns, field, line, scalar
+from .presentation import _columns, field, line, package_list, scalar
 
 HOOK = 'eval "$(command jforge shell-init)"'
 DONE = {"install": "installed", "refresh": "updated", "upgrade": "upgraded", "remove": "removed", "reuse": "up to date"}
@@ -97,12 +97,16 @@ def available(console, values):
     where = f" · {values['profile']}" if values.get("profile") else ""
     line(console, f"Official environments{where}", style="bold")
     _table(console, ["Name", "Revision", "Profiles", "State"],
-           [[row["name"], row["revision"], ", ".join(row["profiles"]), "installed" if row["installed"] else ""] for row in rows])
+           [[row["name"], row["revision"], ", ".join(row["profiles"]), "installed" if row["installed"] else "available"] for row in rows])
     for row in rows:
         if row["description"]:
             line(console, f"  {row['name']}: {row['description']}", style="dim")
     line(console)
     line(console, "Install one with jforge env install NAME.", style="dim")
+
+
+def _count(rows, noun):
+    return f"{len(rows)} {noun}" + ("" if len(rows) == 1 else "s")
 
 
 def _app(row):
@@ -124,14 +128,14 @@ def _loads(console, resolved):
     """Name what was requested; the rest of the graph is a count until --expanded."""
     nodes = resolved["packages"]["nodes"]
     names = {row["artifact_id"]: f"{row['name']} {row['version']}" for row in resolved["apps"]}
-    line(console, f"  Loads: {len(nodes)} packages, {len(names)} apps" + (
-        f", {len(resolved['bundles'])} package sets" if resolved["bundles"] else ""))
+    line(console, f"  Loads: {_count(nodes, 'package')}, {_count(names, 'app')}" + (
+        f", {_count(resolved['bundles'], 'package set')}" if resolved["bundles"] else ""))
     for row in resolved["apps"]:
         if row["root"]:
             through = [names[key] for key in row["requires"] if key in names]
             line(console, f"    {names[row['artifact_id']]}" + (" → " + ", ".join(through) if through else ""))
     for row in resolved["bundles"]:
-        line(console, f"    {row['name']}: {len(row['nodes'])} packages")
+        line(console, f"    {row['name']}: {_count(row['nodes'], 'package')}")
 
 
 def details(console, values):
@@ -213,7 +217,7 @@ def _names(console, title, rows, *, label=_label):
         _row(console, title, text)
 
 
-def plan(console, values):
+def plan(console, values, *, verbose=False):
     """The same view for a preview and for the plan that is about to run."""
     for row in values["plans"]:
         line(console, f"Environment  {row['name']} · {values['profile']}", style="bold")
@@ -233,7 +237,10 @@ def plan(console, values):
             _row(console, "Build" if item["action"] == "install" else item["action"].capitalize(),
                  text + (f" · {item['reason']}" if item.get("reason") else ""))
         if row["action"] != "reuse":
-            _names(console, "Packages", row["packages"], label=lambda item: item["request"])
+            packages = row["packages"]
+            title = "Reuse" if all(item.get("action") == "reuse" for item in packages) else "Requires"
+            package_list(console, f"  {title:<10}", dict.fromkeys(item["request"] for item in packages),
+                         verbose=verbose)
         if row["released"]:
             _names(console, "Releases", row["released"])
         if row.get("note"):
@@ -243,7 +250,8 @@ def plan(console, values):
     if any(changes.values()):
         line(console, "Packages to change", style="bold")
         for action in ("install", "rebuild", "remove"):
-            _names(console, action.capitalize(), changes.get(action, []))
+            package_list(console, f"  {action.capitalize():<10}", map(_label, changes.get(action, [])),
+                         verbose=verbose)
     for row in values["skipped"]:
         line(console, f"Skipped  {row['name']} · {row['reason']}")
         _hint(console, row.get("hint"), indent="         ")
@@ -272,10 +280,10 @@ def _shell(console, values):
         line(console, f"Load the hook with: {HOOK}", style="dim")
 
 
-def result(console, command, values):
+def result(console, command, values, *, verbose=False):
     if values["dry_run"]:
         line(console, f"jforge {command}: preview", style="bold")
-        plan(console, values)
+        plan(console, values, verbose=verbose)
         if not values["plans"]:
             line(console, "  Nothing to do.")
         line(console, "Preview only. Nothing was installed or selected.", style="dim")
@@ -411,7 +419,7 @@ def metadata(console, values):
             line(console, "  " + app_name(item))
 
 
-def render(console, command, values):
+def render(console, command, values, *, verbose=False):
     """Print one result; return False for a command that the general view shows well enough."""
     if command == "env list" and values.get("view") == "installed":
         installed(console, values)
@@ -420,7 +428,7 @@ def render(console, command, values):
     elif command == "env show" and "resolved" in values.get("environment", {}):
         details(console, values)
     elif command in {"env install", "env upgrade", "env remove"} and "plans" in values:
-        result(console, command, values)
+        result(console, command, values, verbose=verbose)
     elif command in {"env fetch", "env update"}:
         catalog(console, command, values)
     elif command in {"env use", "env detach", "env drop"}:

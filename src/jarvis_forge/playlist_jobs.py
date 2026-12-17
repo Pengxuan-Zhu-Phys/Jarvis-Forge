@@ -59,7 +59,7 @@ def _submit(home, selected, *, name=None, cases=(), jobs=1, environment=None, fr
     if type(jobs) is not int or not 1 <= jobs <= 8 or type(fresh) is not bool:
         raise ForgeError("Jobs must be an integer from 1 to 8 and fresh must be a boolean.")
     if environment is not None:
-        identifier(library._text(environment, "Job environment"))
+        env_runtime.validate_reference(library._text(environment, "Job environment"))
     inventory = library.inventory(home, selected)
     by_id = {case["id"]: case for case in inventory["cases"]}
     item = None
@@ -135,6 +135,19 @@ def _units(home, inventory, by_id, members, environment):
         unit["environment_binding"] = env_runtime.queued_binding(home, unit["environment"], config, card_dir)
         units.append(unit)
     return units
+
+
+def check_test_unit(home, unit):
+    """Check the submission before discovery or execution can load a shell."""
+    card = Path(unit["card"])
+    if not card.is_file() or digest(card) != unit.get("sha256"):
+        raise ForgeError(f"Test card changed after submission: {card}",
+                         hint="Review the card and submit the task again.", code=1)
+    config = testing.load_card(card)["environment"]
+    expected = unit.get("environment_binding")
+    env_runtime.check(expected, env_runtime.queued_binding(home, unit["environment"], config, card.parent))
+    # A queued task with no environment must still inherit at the point of capture.
+    return fingerprint(expected if expected is not None else {"inherited": True})
 
 
 def cancel(home, selected, job, *, only_if_queued=False):
@@ -338,18 +351,8 @@ def _steps(home, directory, unit, fresh, jobs):
     test = source["kind"] == "test"
     env = {**os.environ, "JFORGE_PLAYLIST_JOB": directory.parent.name} if test else None
     ids = [case.rsplit("/", 1)[1] for case in unit["cases"]]
-    expected = unit.get("environment_binding")
     if test:
-        if digest(Path(unit["card"])) != unit["sha256"]:
-            raise ForgeError(f"Test card changed after submission: {unit['card']}")
-        card = Path(unit["card"])
-        config = testing.load_card(card)["environment"]
-        env_runtime.check(expected, env_runtime.queued_binding(home, unit["environment"], config, card.parent))
-        # The test CLI resolves the name in a new process. Check again there,
-        # before sourcing its script, even if the worker already verified it.
-        env.pop("_JFORGE_PLAYLIST_BINDING", None)
-        if expected is not None:
-            env["_JFORGE_PLAYLIST_BINDING"] = fingerprint(expected)
+        env["_JFORGE_PLAYLIST_BINDING"] = check_test_unit(home, unit)
         argv = [sys.executable, "-m", "jarvis_forge", "--home", str(home.root), "--json", "test", "run", unit["card"]]
         if unit.get("profile"):
             argv.extend(("--profile", unit["profile"]))
@@ -370,7 +373,7 @@ def _steps(home, directory, unit, fresh, jobs):
         if unit["environment"]:
             name = unit["environment"]
             record = env_runtime.resolve(home, name)
-            env_runtime.check(expected, env_runtime.binding(name, record))
+            env_runtime.check(unit.get("environment_binding"), env_runtime.binding(name, record))
             env = env_runtime.capture(home, name, record)
     code = _invoke(argv, directory, unit["root"], env, test=test,
                    observe=(lambda: _observe_test(home, directory, unit, acceptance_id)) if test else None)

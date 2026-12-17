@@ -172,3 +172,16 @@ def test_public_list_json_and_show_keep_full_metadata(tmp_path, monkeypatch, cap
     assert main([*common,"show","eigen","--json"])==0
     assert json.loads(capsys.readouterr().out)["installed_instances"][0]["install_id"]==package["install_id"]
     assert not list((scope.root / "operations").iterdir())
+
+
+def test_profile_commands_name_the_environments_they_affect():
+    removed = {"name": "ubuntu24", "dry_run": True, "environments": [{"name": "study"}], "selected_by": ["workstation"]}
+    text = displayed("profile remove", removed)
+    assert "Environments: study" in text and "Selected by: workstation" in text and "would remove" in text
+    broken = {"name": "study", "status": "broken", "reason": "The entry is missing.",
+              "problems": [{"message": "The entry is missing.", "hint": "jforge env repair study"}]}
+    profile = {"name": "ubuntu24", "status": "ready", "reason": None, "problems": [], "environment": broken}
+    host = {"system": "ubuntu", "version": "24.04", "machine": "x86_64"}
+    text = displayed("profile check", {"host": host, "profiles": [profile], "default": "ubuntu24"})
+    assert "ubuntu24 · ready" in text and "Selected environment study · broken" in text
+    assert "Try: jforge env repair study" in text

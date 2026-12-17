@@ -9,7 +9,7 @@ from typing import Optional
 
 import typer
 
-from . import env_catalog as catalog, env_instances as instances, env_recipes
+from . import env_catalog as catalog, env_instances as instances, env_recipes, install_log
 from .cli import emit
 from .environment_registry import add, repair, scripts, show
 from .storage import ForgeError, ForgeHome
@@ -300,8 +300,13 @@ def _options(ctx, dry_run):
     from .presentation import line, package_change_plan
 
     def confirm(plan):
+        render = show_plan if "plans" in plan else package_change_plan
+        install_log.plan(render, plan)
         if not ctx.obj.as_json:
-            (show_plan if "plans" in plan else package_change_plan)(_console(stderr=True), plan)
+            from .apt_progress import current_progress
+
+            active = current_progress()
+            render(active.console if active else _console(stderr=True), plan, verbose=ctx.obj.verbose)
 
     return {"dry_run": dry_run, "confirm": confirm, "verbose": ctx.obj.verbose, "as_json": ctx.obj.as_json,
             "progress": lambda text: line(_console(stderr=True), text)}
@@ -315,7 +320,9 @@ def install(ctx: typer.Context,
     """Install what recipes declare. Repeat the same command to continue or to check."""
     from .env_transactions import install as run
 
-    _finish(ctx, "env install", run(ctx.obj.home, _needed(ctx), references, **_options(ctx, _dry(ctx, dry_run))))
+    profile = _needed(ctx)
+    with install_log.recording(ctx, "env install", dry_run=dry_run):
+        _finish(ctx, "env install", run(ctx.obj.home, profile, references, **_options(ctx, _dry(ctx, dry_run))))
 
 
 @app.command("upgrade")
@@ -326,7 +333,9 @@ def upgrade(ctx: typer.Context,
     """Move official environments to the refreshed recipes."""
     from .env_transactions import upgrade as run
 
-    _finish(ctx, "env upgrade", run(ctx.obj.home, _needed(ctx), names or [], **_options(ctx, _dry(ctx, dry_run))))
+    profile = _needed(ctx)
+    with install_log.recording(ctx, "env upgrade", dry_run=dry_run):
+        _finish(ctx, "env upgrade", run(ctx.obj.home, profile, names or [], **_options(ctx, _dry(ctx, dry_run))))
 
 
 @app.command("remove")

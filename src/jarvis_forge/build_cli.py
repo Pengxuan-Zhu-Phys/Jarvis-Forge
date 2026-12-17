@@ -7,7 +7,7 @@ import typer
 import yaml
 import math
 
-from . import build_apps as apps, build_catalog as catalog, builds
+from . import build_apps as apps, build_catalog as catalog, builds, install_log
 from .build_names import app_name
 from .storage import ForgeError
 
@@ -295,45 +295,47 @@ def install(
         else:
             raise ForgeError("Supply an app name or workspace directory.")
     dry_run = dry_run or ctx.obj.dry_run
-    results = apps.install_all(
-        ctx.obj.home,
-        names,
-        parameters=parameters(setting),
-        rebuild=rebuild,
-        dry_run=dry_run,
-        confirm=lambda plan: _changes_confirmation(ctx, yes, plan),
-        progress=lambda text: line(_console(stderr=True), text),
-        verbose=ctx.obj.verbose,
-        as_json=ctx.obj.as_json,
-    )
-    if results[-1]["status"] in {"failed", "interrupted"}:
-        # The apps before the failed one are committed and stay.
-        _emit(
-            ctx,
-            "install",
-            {
-                **results[-1],
-                "apps": [row for item in results for row in item["apps"]],
-                "runs": [row for item in results for row in item["runs"]],
-            },
+    options = parameters(setting)
+    with install_log.recording(ctx, "build install", dry_run=dry_run):
+        results = apps.install_all(
+            ctx.obj.home,
+            names,
+            parameters=options,
+            rebuild=rebuild,
+            dry_run=dry_run,
+            confirm=lambda plan: _changes_confirmation(ctx, yes, plan),
+            progress=lambda text: line(_console(stderr=True), text),
+            verbose=ctx.obj.verbose,
+            as_json=ctx.obj.as_json,
         )
-    result = {
-        "status": "planned" if dry_run else "passed",
-        "dry_run": dry_run,
-        "apps": [row for item in results for row in item.get("apps", [])],
-        "runs": [row for item in results for row in item.get("runs", [])],
-        "cleanup_pending": [
-            row for item in results for row in item.get("cleanup_pending", [])
-        ],
-        "actions": [item.get("action", "planned") for item in results],
-        "needs_rebuild": [
-            row for item in results for row in item.get("needs_rebuild", [])
-        ],
-        "activation": results[-1].get("activation"),
-        "no_activate": no_activate,
-        "plans": [item for item in results if item.get("dry_run")],
-    }
-    _emit(ctx, "install", result)
+        if results[-1]["status"] in {"failed", "interrupted"}:
+            # The apps before the failed one are committed and stay.
+            _emit(
+                ctx,
+                "install",
+                {
+                    **results[-1],
+                    "apps": [row for item in results for row in item["apps"]],
+                    "runs": [row for item in results for row in item["runs"]],
+                },
+            )
+        result = {
+            "status": "planned" if dry_run else "passed",
+            "dry_run": dry_run,
+            "apps": [row for item in results for row in item.get("apps", [])],
+            "runs": [row for item in results for row in item.get("runs", [])],
+            "cleanup_pending": [
+                row for item in results for row in item.get("cleanup_pending", [])
+            ],
+            "actions": [item.get("action", "planned") for item in results],
+            "needs_rebuild": [
+                row for item in results for row in item.get("needs_rebuild", [])
+            ],
+            "activation": results[-1].get("activation"),
+            "no_activate": no_activate,
+            "plans": [item for item in results if item.get("dry_run")],
+        }
+        _emit(ctx, "install", result)
 
 
 @app.command("remove")
@@ -413,11 +415,14 @@ def upgrade(
     from .presentation import line
     from .apt_cli import _changes_confirmation
 
-    result = apps.upgrade(
-        ctx.obj.home,
-        names or [],
-        dry_run=dry_run or ctx.obj.dry_run,
-        confirm=lambda plan: _changes_confirmation(ctx, yes, plan),
-        progress=lambda text: line(_console(stderr=True), text),
-    )
-    _emit(ctx, "upgrade", result)
+    with install_log.recording(ctx, "build upgrade", dry_run=dry_run):
+        result = apps.upgrade(
+            ctx.obj.home,
+            names or [],
+            dry_run=dry_run or ctx.obj.dry_run,
+            confirm=lambda plan: _changes_confirmation(ctx, yes, plan),
+            progress=lambda text: line(_console(stderr=True), text),
+            verbose=ctx.obj.verbose,
+            as_json=ctx.obj.as_json,
+        )
+        _emit(ctx, "upgrade", result)

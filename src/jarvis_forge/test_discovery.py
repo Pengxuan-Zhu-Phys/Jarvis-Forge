@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from . import checker, testing, testing_run, test_metadata, test_reports
+from . import checker, environment_registry, env_runtime, testing, testing_run, test_metadata, test_reports
 from .test_report_runtime import atomic, key, read, snapshot, utc
 from .paths import named_path
 from .storage import ForgeError, ForgeHome, new_id, read_json, write_json, digest
@@ -38,26 +38,17 @@ def package_stamp(location):
 
 
 def environment_watch(home,card,origin,observed,packages):
-    files={};tools={};complete=True
+    files={};tools={};complete=True;named=None
     if origin.get('shell'):files[origin['shell']]=digest(Path(origin['shell']))
     if origin.get('name'):
-        # Existing registry lookups may publish apt shell entries. A GET checks
-        # only saved files and the selection pointer, never reactivates anything.
-        path=None
-        from .environment_registry import _base
-        if origin['name']!='apt':
-            base=_base(home,origin['name'])
-            path=base/'revisions'/origin['revision']/'activate.sh'
-            pointer=base/'current.json'
-            if not card['environment'].get('revision') and pointer.exists():files[str(pointer)]=digest(pointer)
-        else:
+        if origin['kind']=='default' and not origin.get('identity'):
+            # Without a profile, a lookup can publish the apt shell entry. A GET checks
+            # only the saved package state and never reactivates anything.
             pointer=home.root/'packages.json'
             if pointer.exists():files[str(pointer)]=digest(pointer)
-            complete=False  # No read-only registry capability for all apt transitive shells.
-        if path:
-            for relative in origin.get('files',{}):
-                file=path.parent/relative
-                files[str(file)]=digest(file)
+            complete=False
+        else:
+            named={'home':str(home.root),'revision':env_runtime.card_revision(card['environment'],origin['name']),'binding':origin}
     for value in observed.values():
         if isinstance(value,dict) and value.get('path'):
             tools[value['path']]=file_stamp(value['path'])
@@ -65,18 +56,30 @@ def environment_watch(home,card,origin,observed,packages):
     from .testing_evidence import _editable_sources
     editable=_editable_sources(packages,lambda path:testing_run.Source(path).identity())
     complete &= all(item['source_key'] is not None for values in editable.values() for item in values)
-    return {'files':files,'tools':tools,'packages':{root:package_stamp(root) for root in roots},'editable':editable,'complete':complete}
+    return {'files':files,'tools':tools,'packages':{root:package_stamp(root) for root in roots},'editable':editable,
+            'complete':complete,**({'named':named} if named else {})}
+
+
+def _binding_holds(named):
+    """Compare a saved binding with what the name means now. This reads records and loads nothing."""
+    try:
+        name = named["binding"]["name"]
+        record = environment_registry.observe(ForgeHome(Path(named["home"])), name, named["revision"])
+        return record["status"] == "ready" and env_runtime.binding(name, record) == named["binding"]
+    except (ForgeError, OSError, ValueError, KeyError):
+        return False
 
 
 def watch_matches(watch):
-    return (all(digest(Path(path))==expected for path,expected in watch['files'].items())
+    return ((not watch.get('named') or _binding_holds(watch['named']))
+            and all(digest(Path(path))==expected for path,expected in watch['files'].items())
             and all(file_stamp(path)==expected for path,expected in watch['tools'].items())
             and all(package_stamp(path)==expected for path,expected in watch['packages'].items())
             and all((testing_run.Source(item['path']).identity() or {}).get('source_key')==item['source_key']
                     for values in watch.get('editable',{}).values() for item in values))
 
 
-def discover_card(home,target,*,profile=None,groups=(),environment_name=None,work=None,features=(),feature_set=None):
+def discover_card(home,target,*,profile=None,groups=(),environment_name=None,work=None,features=(),feature_set=None,expected_binding=None):
     prepared=testing_run.preflight(home,target,profile=profile,groups=groups,environment_name=environment_name,
                                    features=features,feature_set=feature_set)
     if len(prepared['plans'])!=1:raise ForgeError('Discover one project card at a time; select the project in its library.')
@@ -84,7 +87,8 @@ def discover_card(home,target,*,profile=None,groups=(),environment_name=None,wor
     if work is None:work=home.root/'test-discoveries'/new_id('discovery',root=home.root/'test-discoveries')
     work=Path(work);work.mkdir(parents=True,exist_ok=True)
     before=testing_run.Source(project).identity()
-    environment,observed,origin,script,name=checker.prepare_environment(home,work,card['environment'],Path(card['path']).parent,plan['environment_name'])
+    environment,observed,origin,script,name=checker.prepare_environment(home,work,card['environment'],Path(card['path']).parent,plan['environment_name'],
+                                                                            expected_binding=expected_binding)
     python=observed.get('python',{}).get('path')
     if not python:raise ForgeError('The selected discovery environment has no Python.',code=1)
     inputs_before=selection_identity(card,plan['selection'])
@@ -160,8 +164,7 @@ def submit(home,selected,body):
     library._fields(body,'Test discovery',(),('playlist','steps','env'))
     if ('playlist' in body)==('steps' in body):raise ForgeError('Choose one playlist or step IDs.')
     if body.get('env') is not None:
-        from .storage import identifier
-        identifier(library._text(body['env'],'Discovery environment'))
+        env_runtime.validate_reference(library._text(body['env'],'Discovery environment'))
     if body.get('playlist') is not None:library._text(body['playlist'],'Playlist ID')
     inventory=library.inventory(home,selected);by_id={row['id']:row for row in inventory['cases']}
     name=body.get('playlist');album=None
@@ -172,7 +175,7 @@ def submit(home,selected,body):
         members=album['members']
     else:members=library._strings(body.get('steps'),'Discovery step IDs',nonempty=True)
     members=collections._closure(members,by_id)
-    units=jobs._units(inventory,by_id,members,body.get('env') or (album or {}).get('environment'))
+    units=jobs._units(home,inventory,by_id,members,body.get('env') or (album or {}).get('environment'))
     base=home.root/'test-discoveries';ident=new_id('discovery',root=base);work=base/ident
     request={'id':ident,'library':selected['id'],'library_path':selected['path'],'library_sha256':digest(Path(selected['path'])),
              'playlist':name,'units':units,'submitted_at':utc()}
@@ -221,13 +224,17 @@ def get(home,selected,ident):
 
 
 def execute(home,ident):
+    from . import playlist_jobs as jobs
+
     work=home.root/'test-discoveries'/ident;request=read_json(work/'request.json');state=read_json(work/'state.json')
     state.update(status='running',started_at=utc());write_json(work/'state.json',state)
     rows=[];errors=[];identities={};digests={};steps=[];input_checks={};diagnostics=[]
     try:
         for index,unit in enumerate(request['units']):
             if unit['source']['kind']=='test':
-                result=discover_card(home,unit['card'],groups=[case.rsplit('/',1)[1] for case in unit['cases']],environment_name=unit['environment'],work=work/f'unit-{index}')
+                expected=jobs.check_test_unit(home,unit)
+                result=discover_card(home,unit['card'],groups=[case.rsplit('/',1)[1] for case in unit['cases']],environment_name=unit['environment'],
+                                     work=work/f'unit-{index}',expected_binding=expected)
                 identities[unit['project']]=result['source'];digests[unit['project']]=result['metadata_digest']
                 input_checks[str(index)]={'selection':result['selection'],'identity':result['selection_identity'],'environment':result['environment_watch']}
                 diagnostics.extend(f"{unit['project']}: {message}" for message in result['metadata_diagnostics'])

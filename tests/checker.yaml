@@ -39,6 +39,7 @@ coverage:
 groups:
 - id: build-engine
   match:
+  - tests/test_install_progress.py
   - tests/test_project_builds.py
   - tests/test_app_dependencies.py
   - tests/test_app_reuse.py
@@ -52,6 +53,13 @@ groups:
   - tests/test_build_cards.py
   inputs:
   - src/jarvis_forge/app_dependencies.py
+  - src/jarvis_forge/install_log.py
+  - src/jarvis_forge/cmake_progress.py
+  - src/jarvis_forge/cli.py
+  - src/jarvis_forge/env_presentation.py
+  - tests/test_install_progress.py
+  - tests/metadata/package-progress.yaml
+  - src/jarvis_forge/env_pins.py
   - src/jarvis_forge/build_apps.py
   - src/jarvis_forge/build_cli.py
   - src/jarvis_forge/package_lifecycle.py
@@ -152,6 +160,8 @@ groups:
   - tests/test_parallelism.py
   inputs:
   - src/jarvis_forge/build_tool_reuse.py
+  - src/jarvis_forge/install_log.py
+  - src/jarvis_forge/cli.py
   - src/jarvis_forge/toolchains.py
   - tests/test_build_tool_reuse.py
   - src/jarvis_forge/unified_profiles.py
@@ -210,12 +220,21 @@ groups:
   - tests/test_env_consumers.py
   - tests/test_env_plans.py
   - tests/test_env_transactions.py
+  - tests/test_env_service.py
+  - tests/test_env_commands.py
+  - tests/test_env_discovery.py
+  - tests/test_login_isolation.py
   - tests/test_profile_activation.py
   - tests/test_shell_repair.py
   - tests/test_pyenv_setup.py
   - tests/test_shell_handoff.py
   inputs:
   - src/jarvis_forge/environment*.py
+  - src/jarvis_forge/install_log.py
+  - src/jarvis_forge/cmake_progress.py
+  - src/jarvis_forge/apt_progress.py
+  - src/jarvis_forge/presentation.py
+  - src/jarvis_forge/builds.py
   - src/jarvis_forge/shell_activation.py
   - src/jarvis_forge/shell_repair.py
   - src/jarvis_forge/profile_entry.py
@@ -248,12 +267,25 @@ groups:
   - src/jarvis_forge/testing*.py
   - src/jarvis_forge/playlist_jobs.py
   - src/jarvis_forge/playlist_library.py
+  - src/jarvis_forge/playlist_collections.py
+  - src/jarvis_forge/test_report_api.py
   - src/jarvis_forge/cmake.py
   - src/jarvis_forge/env_plans.py
   - src/jarvis_forge/env_requests.py
   - src/jarvis_forge/env_references.py
   - src/jarvis_forge/env_transactions.py
+  - src/jarvis_forge/env_presentation.py
+  - src/jarvis_forge/env_service.py
+  - src/jarvis_forge/test_discovery.py
+  - tests/test_test_reports.py
+  - src/jarvis_forge/env_pins.py
+  - src/jarvis_forge/app_dependencies.py
+  - src/jarvis_forge/build_apps.py
+  - src/jarvis_forge/package_lifecycle.py
+  - src/jarvis_forge/shell_hook.py
   - src/jarvis_forge/release_catalog.py
+  - tests/conftest.py
+  - tests/test_login_isolation.py
   - tests/env_fixtures.py
   - tests/metadata/env-recipes.yaml
   - tests/test_env_recipes.py
@@ -317,7 +349,10 @@ groups:
   - tests/test_presentation.py
   inputs:
   - src/jarvis_forge/*cli.py
+  - src/jarvis_forge/install_log.py
+  - src/jarvis_forge/cmake_progress.py
   - src/jarvis_forge/presentation.py
+  - src/jarvis_forge/env_presentation.py
   - src/jarvis_forge/__init__.py
   - tests/test_cli.py
   - src/jarvis_forge/paths.py
@@ -390,11 +425,14 @@ groups:
   - tests/test_build_apps.py
   inputs:
   - src/jarvis_forge/app_dependencies.py
+  - src/jarvis_forge/env_pins.py
   - src/jarvis_forge/build_apps.py
   - tests/profile_fixtures.py
   - tests/test_build_apps.py
   - src/jarvis_forge/profile_cli.py
   - src/jarvis_forge/apt_cli.py
+  - src/jarvis_forge/install_log.py
+  - src/jarvis_forge/cmake_progress.py
   - src/jarvis_forge/apt_progress.py
   - src/jarvis_forge/presentation.py
   - src/jarvis_forge/cmake.py

@@ -6,7 +6,17 @@ import os
 from pathlib import Path
 
 from . import build_environment, cmake, environment_registry
-from .storage import ForgeError, digest, fingerprint
+from .storage import ForgeError, digest, fingerprint, identifier
+
+
+def validate_reference(value):
+    """Only environment references accept the explicit script:NAME form."""
+    from .env_instances import SCRIPT
+
+    if not isinstance(value, str):
+        raise ForgeError("An environment reference must be a name or script:NAME.")
+    identifier(value.removeprefix(SCRIPT))
+    return value
 
 
 def managed(record):

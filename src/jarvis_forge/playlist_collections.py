@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from pathlib import Path
 
-from . import playlist_library as library, testing
+from . import env_runtime, playlist_library as library, testing
 from .builds import file_lock
 from .storage import ForgeError, digest, identifier, now, read_json
 
@@ -60,7 +60,7 @@ def _validate(spec, name, selected):
         if key in spec:
             library._text(spec[key], f"Playlist {key}")
     if "environment" in spec:
-        identifier(spec["environment"])
+        env_runtime.validate_reference(spec["environment"])
     if "shelf" in spec and spec["shelf"] not in {shelf["id"] for shelf in selected["shelves"]}:
         raise ForgeError(f"Unknown playlist shelf {spec['shelf']!r}.")
     if spec["frozen"] is not None and not isinstance(spec["frozen"], dict):

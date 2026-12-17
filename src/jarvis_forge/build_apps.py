@@ -82,7 +82,7 @@ def _reading(scope):
             fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise ForgeError(
-                "Another operation is changing this profile; retry the export when it finishes."
+                "Another operation is changing this profile; try again when it finishes."
             ) from exc
         try:
             yield
@@ -2073,7 +2073,7 @@ def _newer(base, scope, active, reference):
     return source, workspace, copies, changed
 
 
-def upgrade(base, references=(), *, dry_run=False, confirm=None, progress=None):
+def upgrade(base, references=(), *, dry_run=False, confirm=None, progress=None, verbose=False, as_json=False):
     """Upgrade from the refreshed catalog, preserving edited workspace inputs."""
     from .apt_profiles import using_profile
 
@@ -2140,6 +2140,8 @@ def upgrade(base, references=(), *, dry_run=False, confirm=None, progress=None):
                     scope=scope,
                     progress=progress,
                     confirm=confirm,
+                    verbose=verbose,
+                    as_json=as_json,
                 )
                 if result["status"] != "passed":
                     for file, content in original.items():

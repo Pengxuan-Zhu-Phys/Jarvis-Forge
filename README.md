@@ -107,7 +107,11 @@ Compilation defaults to node-local `SLURM_TMPDIR`, `TMPDIR` or the system tempor
 
 Old commands and old layouts are unsupported. They report errors; there are no compatibility aliases or automatic migrations. Use a fresh Forge home for this development layout.
 
-Native apt/build/profile commands choose parallelism automatically; no `--jobs` option is available. Signed-cache trust failures stop immediately; missing binary archives can fall back to validated source builds. Full raw output stays in operation logs; `--verbose` also streams it to the terminal.
+Native apt/build/profile commands choose parallelism automatically and have no `--jobs` option. Signed-cache trust failures stop immediately. Missing binary archives can fall back to validated source builds.
+
+When you create a profile, install software or upgrade it, copy the printed `tail -f` command into a second terminal. The same file follows the plan, package installation and nested builds. Its path is also available as `install_log` in JSON results. A dry run skips this combined log.
+
+Installation plans and previews show every dependency by default. Long lists use columns that fit your terminal. Add `--verbose` to see commands and raw output. Interactive CMake builds show elapsed time and use the progress reported by Make or Ninja. The original per-command logs stay available.
 
 ## Try the acceptance workflow
 

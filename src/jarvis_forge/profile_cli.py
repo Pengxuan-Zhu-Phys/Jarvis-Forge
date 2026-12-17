@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Optional
 import typer
-from . import unified_profiles as profiles
+from . import install_log, unified_profiles as profiles
 from .storage import ForgeError, read_json
 
 app = typer.Typer(
@@ -84,13 +84,15 @@ def create(
         "progress": progress,
         "confirm": lambda plan: _changes_confirmation(ctx, yes, plan),
     }
-    success = False
-    try:
-        result = profiles.create(ctx.obj.home, name, **options)
-        success = result.get("status") == "ready"
-    finally:
-        progress.close(success=success)
-    emit(ctx, "profile create", **result)
+    _name(name)
+    with install_log.recording(ctx, "profile create"):
+        success = False
+        try:
+            result = profiles.create(ctx.obj.home, name, **options)
+            success = result.get("status") == "ready"
+        finally:
+            progress.close(success=success)
+        emit(ctx, "profile create", **result)
 
 
 @app.command("use")
@@ -177,8 +179,12 @@ def remove(
 ):
     """Remove this complete environment."""
     _name(name)
-    from .cli import emit
-    from .apt_cli import _confirm
+    from .cli import _console, emit
+    from .presentation import profile_effects
+
+    def confirm(effects):
+        if not ctx.obj.as_json:
+            profile_effects(_console(stderr=True), {"name": name, **effects})
 
     removing = not (dry_run or ctx.obj.dry_run)
     if removing and not (yes or ctx.obj.yes):
@@ -193,6 +199,6 @@ def remove(
             ctx.obj.home,
             name,
             dry_run=dry_run or ctx.obj.dry_run,
-            confirm=lambda: _confirm(ctx, yes, f"Remove {name}?"),
+            confirm=confirm,
         ),
     )

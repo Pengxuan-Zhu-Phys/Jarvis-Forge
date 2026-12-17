@@ -71,15 +71,21 @@ def _console(stderr=False) -> Console:
 
 
 def emit(ctx: typer.Context, command: str, *, ok=True, **values):
+    from . import install_log
+
     result = {"ok": ok, "command": command, **values}
     if not ok and not isinstance(result.get("error"), dict):
         result["error"] = {"type": "VerificationFailed", "hint": None,
                            "message": str(result.get("error") or
                                           f"{command} completed with status {result.get('status', 'failed')}.")}
+    if log := install_log.path():
+        result["install_log"] = log
+        if not ok:
+            install_log.note(result["error"]["message"])
     if ctx.obj.as_json:
         print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))
     else:
-        render(_console(), command, values)
+        render(_console(), command, values, verbose=ctx.obj.verbose)
     if ok:
         from .shell_handoff import for_result
         for_result(ctx, command, values)
@@ -94,7 +100,7 @@ def root(ctx: typer.Context,
          yes: bool = typer.Option(False,"--yes","-y",help="Confirm the displayed changes."),
          dry_run: bool = typer.Option(False,"--dry-run",help="Compute the plan without changing installed software."),
          version: bool = typer.Option(False, "--version", "-v", help="Show the version and exit.", is_eager=True),
-         verbose: bool = typer.Option(False, "--verbose", help="Show commands and raw output for apt and build operations."),
+         verbose: bool = typer.Option(False, "--verbose", help="Show commands and raw installation output alongside the package plan."),
          debug: bool = typer.Option(False, "--debug", "-d", help="Show diagnostic tracebacks.")):
     ctx.obj = Settings(home, as_json, verbose=verbose or debug,profile_name=profile,yes=yes,dry_run=dry_run)
     if version:

@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import app_dependencies, build_apps, build_checks, builds
-from . import env_catalog as catalog, env_instances as instances, env_plans, env_recipes, env_requests
+from . import env_catalog as catalog, env_instances as instances, env_pins, env_plans, env_recipes, env_requests
 from . import unified_profiles as profiles
 from .package_operations import _inside, operation
 from .paths import directory_lock
@@ -57,6 +57,10 @@ def _waiting(profile, name):
 
 
 def _install_target(base, profile, reference):
+    from .env_service import Declaration
+
+    if isinstance(reference, Declaration):
+        return _named_target(base, profile, reference.recipe, reference.source)
     reference = str(reference)
     if reference in interrupted(profile):
         return _waiting(profile, reference)
@@ -66,7 +70,11 @@ def _install_target(base, profile, reference):
     if not env_recipes.is_path(reference) and instances.script_exists(base, reference):
         raise ForgeError(f"{reference} is a registered shell script. There is nothing to install.",
                          hint=f"jforge env use {reference}")
-    recipe, source = catalog.source(base, profile, reference)
+    return _named_target(base, profile, *catalog.source(base, profile, reference))
+
+
+def _named_target(base, profile, recipe, source):
+    """Join one recipe and its source with the environment that is installed under its name."""
     _supported(profile, recipe)
     if recipe.name in interrupted(profile):
         return _waiting(profile, recipe.name)
@@ -91,7 +99,7 @@ def _collect(references, find):
         try:
             target = find(reference)
         except ForgeError as exc:
-            problems.append(build_checks.failure((str(reference),), exc))
+            problems.append(build_checks.failure((getattr(reference, "name", None) or str(reference),), exc))
             continue
         name = target.recipe.name if isinstance(target, env_plans.Target) else target["name"]
         if name in found:
@@ -120,6 +128,11 @@ def _upgrade_target(base, profile, name, *, named):
     _known(profile, name)
     record = instances.load(base, profile, name)
     source = record["source"]
+    if source["kind"] == "project":
+        if named:
+            raise ForgeError(f"{name} belongs to a verification project: {source['path']}.",
+                             hint="Change the project file and run the project again.")
+        return {"name": name, "reason": "Its verification project updates it.", "hint": None}
     if source["kind"] != "official":
         own = f"jforge env install {source.get('path')}{instances.option(profile)}"
         if named:
@@ -560,6 +573,7 @@ def interrupted(profile):
 
 def recover(base, profile):
     """Finish or undo interrupted changes. The caller holds the app lock of the profile."""
+    env_pins.clean(profile)
     recovered = []
     for name in interrupted(profile):
         marker = instances.directory(profile, name) / instances.PUBLISHING
@@ -613,8 +627,8 @@ def _released(profile, removed):
     enabled = {row["artifact_id"] for row in build_apps.registered(profile) if row.get("enabled")}
 
     def users(rows):
-        return list(dict.fromkeys(row.get("environment") or f"{row['app']} {row['version']}" for row in rows
-                                  if row.get("environment") not in names))
+        return list(dict.fromkeys(row.get("run") or row.get("environment") or f"{row['app']} {row['version']}" for row in rows
+                                  if row.get("run") or row.get("environment") not in names))
 
     plans = []
     for row in removed:

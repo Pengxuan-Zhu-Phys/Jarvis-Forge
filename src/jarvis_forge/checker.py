@@ -71,6 +71,8 @@ def validate_environment(environment):
         raise ForgeError("Invalid checker environment.")
     if environment.get("name") and environment.get("shell"):
         raise ForgeError("Select an environment name or shell, not both.")
+    if "name" in environment:
+        env_runtime.validate_reference(environment["name"])
     return environment
 
 

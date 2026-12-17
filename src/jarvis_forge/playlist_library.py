@@ -9,7 +9,7 @@ import re
 
 import yaml
 
-from . import playlist_commands, testing
+from . import env_runtime, playlist_commands, testing
 from .builds import file_lock
 from .paths import named_path
 from .storage import ForgeError, digest, identifier, read_json, write_text
@@ -83,7 +83,9 @@ def _validate_source(source, project, projects):
         raise ForgeError(f"{label} has invalid kind {kind!r}; use test, bench or command.")
     if "path" in source:
         _relative(source["path"], f"{label}.path")
-    for key in ("env", "profile", "executor"):
+    if "env" in source:
+        env_runtime.validate_reference(_text(source["env"], f"{label}.env"))
+    for key in ("profile", "executor"):
         if key in source:
             identifier(_text(source[key], f"{label}.{key}"))
     subjects = _strings(source.get("subjects", []), f"{label}.subjects")
@@ -122,7 +124,7 @@ def load(directory):
         if "root" in project:
             _relative(project["root"], f"Project {name}.root", allow_parent=True)
         if "environment" in project:
-            identifier(_text(project["environment"], f"Project {name}.environment"))
+            env_runtime.validate_reference(_text(project["environment"], f"Project {name}.environment"))
         for dist in _strings(project.get("distributions", []), f"Project {name}.distributions"):
             if re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?", dist) is None:
                 raise ForgeError(f"Project {name} has invalid distribution name {dist!r}.")

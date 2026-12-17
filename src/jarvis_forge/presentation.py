@@ -4,6 +4,7 @@ from __future__ import annotations
 import shlex
 from pathlib import Path
 
+from rich.cells import cell_len
 from rich.panel import Panel
 from rich.text import Text
 
@@ -248,16 +249,82 @@ def apt_packages(console, values):
         line(console, "Details: jforge apt show <package>", style="dim")
 
 
+# Jarvis-HEP's logo palette, with the emphasis used by its version table.
+JARVIS_BLUE = "#2f7fd8"
+JARVIS_YELLOW = "#f6d33f"
+_PACKAGE_MARK = "· "
+
+
+def _package_cell(label, width=0):
+    name, separator, version = label.partition("@" if "@" in label else " ")
+    cell = Text()
+    cell.append(_PACKAGE_MARK, style="dim")
+    cell.append(name, style=JARVIS_BLUE)
+    if separator:
+        # Align separate versions on the right. Keep copyable name@version specs intact.
+        if separator == " ":
+            separator = " " * max(1, width - cell.cell_len - cell_len(version))
+        cell.append(separator, style="dim")
+        cell.append(version, style=f"bold {JARVIS_YELLOW}")
+    return cell
+
+
+def _package_grid(labels, width):
+    """Pack in solver order. A long spec can use several columns on its own row."""
+    gap = 2
+    lengths = [cell_len(_PACKAGE_MARK + label) for label in labels]
+
+    def layout(columns):
+        pitch = (width + gap) // columns
+        rows = [[]]
+        column = 0
+        for label, length in zip(labels, lengths):
+            span = (length + gap + pitch - 1) // pitch
+            if column and column + span > columns:
+                rows.append([])
+                column = 0
+            # Keep a spanning spec together rather than pushing its version a whole slot away.
+            rows[-1].append((column * pitch, label, pitch - gap if span == 1 else length))
+            column += span
+        return rows
+
+    # Prefer fewer rows, then wider columns for the same height.
+    limit = max(1, min(8, len(labels), (width + gap) // 12))
+    return min((layout(n) for n in range(1, limit + 1)), key=len)
+
+
+def package_list(console, prefix, names, *, verbose=False, empty=None):
+    """Show every spec. Short requests stay inline, longer ones share a grid."""
+    names = list(names)
+    if not names:
+        if empty:
+            line(console, prefix + empty)
+        return
+    if len(names) == 1 or (not verbose and len(names) <= 3):
+        inline = Text(prefix)
+        inline.append(Text("  ").join(_package_cell(name) for name in names))
+        if len(names) == 1 or inline.cell_len <= console.width:
+            console.print(Text(inline.plain) if console.no_color else inline, soft_wrap=True)
+            return
+    indent = len(prefix) - len(prefix.lstrip()) + 2
+    grid = Text()
+    grid.append(prefix + f"{len(names)} packages", style="bold")
+    for row in _package_grid(names, max(1, console.width - indent)):
+        grid.append("\n" + " " * indent)
+        end = 0
+        for start, label, width in row:
+            cell = _package_cell(label, width)
+            grid.append(" " * (start - end))
+            grid.append(cell)
+            end = start + cell.cell_len
+    console.print(Text(grid.plain) if console.no_color else grid, soft_wrap=True)
+
+
 def package_change_plan(console, changes, *, verbose=False, indent=""):
     for action in ("install", "upgrade", "rebuild", "remove"):
         rows = changes.get(action, [])
-        if not rows:
-            continue
-        packages = ", ".join(row["name"] + "@" + str(row.get("version", "")) for row in rows)
-        message = action.capitalize() + ": " + packages
-        if not verbose and Text(indent + message).cell_len > console.width:
-            message = action.capitalize() + f": {len(rows)} packages"
-        line(console, indent + message)
+        packages = [row["name"] + ("@" + str(row["version"]) if row.get("version") else "") for row in rows]
+        package_list(console, indent + action.capitalize() + ": ", packages, verbose=verbose)
 
 
 def kept(console, rows):
@@ -281,15 +348,15 @@ def apt_autoremove(console, values):
         field(console, "logs", values["path"])
 
 
-def apt_transaction(console, command, values):
+def apt_transaction(console, command, values, *, verbose=False):
     preview = values.get("dry_run")
     line(console, f"APT {command.removeprefix('apt ')}: " + ("preview" if preview else str(values.get("status", "completed"))), style="bold")
     if "roots" in values:
-        line(console, "Requests: " + (", ".join(values["roots"]) or "none"))
+        package_list(console, "Requests: ", values["roots"], verbose=verbose, empty="none")
     if preview and values.get("backend") == "homebrew":
-        line(console, "To install with Homebrew: " + (", ".join(values["would_install"]) or "none"))
+        package_list(console, "To install with Homebrew: ", values["would_install"], verbose=verbose, empty="none")
     if preview:
-        package_change_plan(console, values.get("changes", {}), verbose=True)
+        package_change_plan(console, values.get("changes", {}), verbose=verbose or command == "apt remove")
     kept(console, values.get("kept"))
     for reason in values.get("deferred_roots", {}).values():
         line(console, "  " + reason)
@@ -1042,6 +1109,15 @@ def playlist(console, command, values):
         line(console, values["path"])
 
 
+def profile_effects(console, values):
+    """Name what a removed profile takes along. Recipes of the user and other profiles stay."""
+    line(console, f"Remove {values['name']} with its packages and apps")
+    if values["environments"]:
+        line(console, "  Environments: " + ", ".join(row["name"] for row in values["environments"]))
+    if values["selected_by"]:
+        line(console, "  Selected by: " + ", ".join(values["selected_by"]))
+
+
 def profile_check(console, values):
     host = values["host"]
     line(console, f"{host['system']} {host['version']} · {host['machine']}", style="bold")
@@ -1052,11 +1128,17 @@ def profile_check(console, values):
             line(console, "    " + problem["message"])
             if problem.get("hint"):
                 line(console, "    Try: " + problem["hint"].replace("\n", "; "), style="dim")
+        chosen = profile.get("environment")
+        if chosen and chosen["problems"]:
+            line(console, f"    Selected environment {chosen['name']} · {chosen['status']}")
+            line(console, "      " + chosen["reason"])
+            for hint in (chosen["problems"][0].get("hint") or "").splitlines():
+                line(console, "      Try: " + hint, style="dim")
     if values.get("default"):
         field(console, "default profile", values["default"])
 
 
-def app_operation(console,command,values):
+def app_operation(console,command,values, *, verbose=False):
     status=values.get('status','passed')
     for run in values.get('runs',[]):
         target=run.get('workspace') or run.get('suite_id','APP')
@@ -1087,17 +1169,15 @@ def app_operation(console,command,values):
     for run in values.get('runs',[]):
         if run.get('attempt'):field(console,'log',str(Path(run['attempt'])/'build.log'))
     for plan in values.get('plans',[]):
-        changes=plan.get('changes',{})
-        for action,packages in changes.items():
-            if packages:line(console,'  '+action+': '+', '.join(row['name']+'@'+str(row.get('version','')) for row in packages))
+        package_change_plan(console, plan.get('changes', {}), verbose=verbose, indent="  ")
 
 
-def render(console, command, values):
+def render(console, command, values, *, verbose=False):
     if command=='profile export':
         field(console,'profile export',values.get('path',values.get('output','stdout')))
         return
     if command in {'build install','build upgrade','build remove','build autoremove'}:
-        app_operation(console,command,values);return
+        app_operation(console,command,values,verbose=verbose);return
     if command=='build show' and 'app' in values:
         row=values['app'];line(console,f"{row['name']} {row['version']} · {'ON' if row.get('enabled') else 'OFF'}",style='bold')
         field(console,'status',row['status'])
@@ -1144,6 +1224,8 @@ def render(console, command, values):
         field(console,'activation',values['activation'])
         return
     if command=='profile remove':
+        if values['dry_run']:
+            profile_effects(console, values)
         line(console,f"{values['name']} · {'would remove' if values['dry_run'] else 'removed'}")
         return
     if command in {'apt profile check','profile check'}:
@@ -1242,7 +1324,7 @@ def render(console, command, values):
         homebrew_formula(console, values)
         return
     if command in {"apt install", "apt reinstall", "apt remove", "apt upgrade", "apt full-upgrade", "apt satisfy", "apt check"}:
-        apt_transaction(console, command, values)
+        apt_transaction(console, command, values, verbose=verbose)
         return
     if command == "apt autoremove":
         apt_autoremove(console, values)
@@ -1253,7 +1335,7 @@ def render(console, command, values):
     if command.startswith("env "):
         from .env_presentation import render as environment
 
-        if environment(console, command, values):
+        if environment(console, command, values, verbose=verbose):
             return
     if command in {"apt profile", "apt switch"} and "environments" in values:
         presets = values.get("presets") or []

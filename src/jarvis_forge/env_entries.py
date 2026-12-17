@@ -580,6 +580,14 @@ def _output_lock(owner, managed):
     return nullcontext()
 
 
+def named_entry_matches(home, record):
+    """Check the current script wrapper without creating or repairing it."""
+    entry = directory(home, record["name"]) / "activate.sh"
+    return (not entry.is_symlink() and entry.is_file()
+            and entry.read_text(encoding="utf-8") == _activation_text(
+                record["name"], [Path(record["activation"])], activation=entry))
+
+
 def publish_named(home, record):
     """Point a named environment's stable entry at one retained revision."""
     backend = Path(record["activation"])

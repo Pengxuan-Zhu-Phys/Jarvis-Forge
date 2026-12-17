@@ -2,11 +2,13 @@
 
 import io
 import json
+import shlex
 import sys
 from types import SimpleNamespace
 
 import pytest
 from rich.console import Console
+from rich.text import Text
 
 from jarvis_forge import apt_cli, build_catalog, spack_backend
 from jarvis_forge.apt_progress import AptProgress
@@ -60,11 +62,17 @@ def test_default_cli_is_short_and_archives_original_bytes(fake_install, capfdbin
     home, operations = fake_install
     assert main(["--home", str(home), "apt", "install", "fixture"]) == 0
     output = capfdbinary.readouterr()
+    log = home / "logs" / "0001-apt-install.log"
     assert output.err.decode().splitlines() == [
+        "Follow: tail -f " + shlex.quote(str(log)),
         "[1/4] Resolve dependencies", "[2/4] Check installation plan: 1 package",
         "[3/4] Install packages", "[4/4] Save environment",
     ]
     assert b"APT install: passed" in output.out
+    assert log.stat().st_mode & 0o777 == 0o600
+    data = log.read_bytes()
+    assert RAW.encode() in data and b"raw diagnostic\xff\n" in data
+    assert b"[1/4] Resolve dependencies" in data and b"Completed jforge apt install" in data
     assert b"Concretized" not in output.err and b"Jarvis-Forge.Library" not in output.err
     assert b"\x1b[" not in output.err + output.out
     op = operations[0]
@@ -92,7 +100,9 @@ def test_json_is_one_object_with_no_ansi_or_raw_stdout(fake_install, capfdbinary
     assert main(["apt", "install", "fixture", "--home", str(home), "--json",
                  *(["--verbose"] if verbose else [])]) == 0
     output = capfdbinary.readouterr()
-    assert json.loads(output.out)["ok"]
+    result = json.loads(output.out)
+    assert result["ok"] and result["install_log"] == str(home / "logs" / "0001-apt-install.log")
+    assert b"tail -f" not in output.err
     assert (RAW.encode() in output.err) == verbose
     assert b"\x1b[" not in output.out + output.err
 
@@ -112,6 +122,8 @@ def test_errors_are_complete_and_printed_once(fake_install, capfdbinary, monkeyp
     assert b"..." not in output.err and b"Details:" not in output.err
     assert output.err.count(str(operations[0]).encode()) == 1
     assert b"Traceback" not in output.err
+    log, = (home / "logs").glob("*.log")
+    assert b"Failed:" in log.read_bytes() and DIAGNOSTIC.encode() in log.read_bytes()
 
 
 def test_terminal_bar_uses_reported_package_completions_and_stops(monkeypatch):
@@ -488,7 +500,11 @@ def test_install_entrypoints_keep_live_progress_after_plan_and_retry(tmp_path,mo
     progress,=seen
     assert progress.closed and not progress.live.live.is_started
     assert len(progress.completed_rows)==(1 if fails else 2)
-    assert 'Install: 40 packages' in screen.getvalue() and 'package-39@1.0' not in screen.getvalue()
+    plan = Text.from_ansi(screen.getvalue()).plain
+    assert 'Install: 40 packages' in plan and 'package-39@1.0' in plan
+    assert any('package-0@1.0' in row and 'package-1@1.0' in row for row in plan.splitlines())
+    log, = (tmp_path / "forge" / "logs").glob("*.log")
+    assert "package-39@1.0" in log.read_text()
 
 
 @pytest.mark.parametrize('command',['profile','apt'])

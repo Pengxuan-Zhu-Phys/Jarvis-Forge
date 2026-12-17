@@ -996,3 +996,39 @@ def test_a_removal_that_fails_before_its_commit_changes_nothing(setup_brew, monk
     assert "No space left" in error["message"]
     assert ((home.root / "packages.json").read_bytes(), references(prefix), owned(prefix)) == before
     assert keg.is_dir() and [call["args"][0] for call in writes()] == ["install"]
+
+
+def test_environment_formulae_stay_until_nobody_uses_them(setup_brew, tmp_path, monkeypatch):
+    cli, prefix, home, writes = setup_brew
+    for name, formula in (("first", "gsl"), ("second", "gsl")):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "env.yaml").write_text(f"kind: environment\nname: {name}\nprofiles: [macos]\npackages: [{formula}]\n")
+    keg = prefix / "Cellar/gsl/1.0"
+    plan, = cli("env", "install", str(tmp_path / "first"), "--dry-run")["plans"]
+    assert plan["name"] == "first" and not writes() and not keg.exists()
+    cli("env", "install", str(tmp_path / "first"))
+    cli("env", "install", str(tmp_path / "second"))
+    assert [call["args"][0] for call in writes()] == ["install"], "Both environments use one keg."
+    assert str(prefix) not in (home.root / "activate.sh").read_text(), "The default environment did not ask for it."
+    assert str(keg) in (home.root / "envs/first/activate.sh").read_text()
+    error = cli("apt", "remove", "gsl", "--yes", status=2)["error"]
+    assert {row["environment"] for row in error["blocked_by"]} == {"first", "second"}
+    cli("env", "remove", "first")
+    assert cli("apt", "autoremove", "--yes")["removed"] == [] and keg.is_dir()
+    cli("env", "remove", "second")
+    assert keg.is_dir(), "Removing an environment deletes no software."
+    preview = cli("apt", "autoremove", "--dry-run")["changes"]["remove"]
+    assert [(row["name"], row["version"]) for row in preview] == [("gsl", "1.0")] and keg.is_dir()
+    assert [row["prefix"] for row in cli("apt", "autoremove", "--yes")["removed"]] == [str(keg)]
+    assert not keg.exists() and brew.current(home)["roots"] == []
+
+
+def test_formula_of_the_user_survives_the_environment_that_shared_it(setup_brew, tmp_path):
+    cli, prefix, home, _ = setup_brew
+    cli("apt", "install", "gsl")
+    (tmp_path / "env.yaml").write_text("kind: environment\nname: study\nprofiles: [macos]\npackages: [gsl]\n")
+    cli("env", "install", str(tmp_path))
+    cli("env", "remove", "study")
+    assert cli("apt", "autoremove", "--yes")["removed"] == []
+    assert (prefix / "Cellar/gsl/1.0").is_dir() and "gsl" in brew.current(home)["roots"]

@@ -548,14 +548,14 @@ def ownership(base, profile, path):
 def check_source(profile, record, source):
     """An installed name keeps its source; replacing it is always an explicit step."""
     previous, name = record["source"], record["name"]
-    if previous["kind"] == source["kind"] and (source["kind"] != "local" or previous.get("path") == source["path"]):
+    if previous["kind"] == source["kind"] and (source["kind"] == "official" or previous.get("path") == source["path"]):
         return
     own = str(profile.root / "src/envs" / name / env_recipes.FILE)
     if source["kind"] == "local" and source["path"] == own:
         return  # The editable copy that Forge gave out for exactly this environment.
 
     def place(row):
-        return row["path"] if row["kind"] == "local" else f"the official catalog (revision {row.get('revision')})"
+        return row["path"] if row["kind"] != "official" else f"the official catalog (revision {row.get('revision')})"
 
     raise ForgeError(
         f"Environment {name} is installed from {place(previous)}. This request reads {place(source)}.",

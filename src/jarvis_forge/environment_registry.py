@@ -85,11 +85,8 @@ def _recipe(base, profile, name, *, strict):
             "status": row["status"], "problems": row["problems"]}
 
 
-def show(home, name, revision=None, *, strict=False):
-    """Resolve one name: the default environment, an installed recipe or a registered script.
-
-    `script:NAME` always means the script. A name with two meanings is refused.
-    """
+def _lookup(home, name):
+    """Use the same name and ambiguity rules for observation and activation."""
     from . import env_instances as instances
 
     if name.startswith(instances.SCRIPT):
@@ -102,6 +99,65 @@ def show(home, name, revision=None, *, strict=False):
                 raise
             profile = None  # A script needs no usable profile.
         kind, name = instances.resolve(home, profile, name)
+    return kind, name, profile
+
+
+def _script_record(home, name, revision):
+    base = _base(home, name)
+    if revision is None:
+        pointer = base / "current.json"
+        if not pointer.is_file():
+            raise ForgeError(f"Environment not found: {name}", hint="jforge env list")
+        current = read_json(pointer)
+        if current.get("schema_version") != 1 or current.get("name") != name:
+            raise ForgeError(f"Invalid environment pointer: {pointer}")
+        revision = current.get("revision")
+    if not isinstance(revision, str):
+        raise ForgeError("Invalid environment revision.")
+    identifier(revision)
+    directory = _inside(home, base / "revisions" / revision)
+    manifest = directory / "manifest.json"
+    record = read_json(manifest)
+    if (record.get("schema_version") != 1 or record.get("name") != name
+            or record.get("revision") != revision or not isinstance(record.get("files"), dict)
+            or not {"activate.sh", "source.sh"}.issubset(record["files"])):
+        raise ForgeError(f"Invalid environment manifest: {manifest}")
+    record = {**record, "kind": "script", "home": str(home.root), "path": str(directory),
+              "activation": str(directory / "activate.sh")}
+    try:
+        verify(record)
+        record["status"] = "legacy_python" if record.get("python") else "ready"
+    except ForgeError:
+        record["status"] = "modified_or_missing"
+    return record
+
+
+def observe(home, name, revision=None):
+    """Inspect the binding on disk without publishing entries or probing an interpreter."""
+    from . import env_instances as instances, unified_profiles
+
+    kind, name, profile = _lookup(home, name)
+    if kind == "script":
+        record = _script_record(home, name, revision)
+        if revision is None and record["status"] == "ready":
+            from .env_entries import named_entry_matches
+
+            if not named_entry_matches(home, record):
+                record["status"] = "modified_or_missing"
+        return record
+    if revision is not None or profile is None or (unified_profiles.record(profile) or {}).get("status") != "ready":
+        raise ForgeError(f"Cannot verify the installed environment {name}.")
+    return instances.describe(home, profile, name)
+
+
+def show(home, name, revision=None, *, strict=False):
+    """Resolve one name: the default environment, an installed recipe or a registered script.
+
+    `script:NAME` always means the script. A name with two meanings is refused.
+    """
+    from . import env_instances as instances
+
+    kind, name, profile = _lookup(home, name)
     if kind == "recipe":
         if revision:
             raise ForgeError("--revision reads a retained script. A recipe environment has one installed state.",
@@ -166,34 +222,9 @@ def show(home, name, revision=None, *, strict=False):
         record["kind"] = instances.DEFAULT
         record["status"] = "ready" if Path(record["activation"]).is_file() else "missing"
     else:
-        base = _base(home, name)
-        if revision is None:
-            pointer = base / "current.json"
-            if not pointer.is_file():
-                raise ForgeError(f"Environment not found: {name}", hint="jforge env list")
-            current = read_json(pointer)
-            if current.get("schema_version") != 1 or current.get("name") != name:
-                raise ForgeError(f"Invalid environment pointer: {pointer}")
-            revision = current.get("revision")
-        if not isinstance(revision, str):
-            raise ForgeError("Invalid environment revision.")
-        identifier(revision)
-        directory = _inside(home, base / "revisions" / revision)
-        manifest = directory / "manifest.json"
-        record = read_json(manifest)
-        if (record.get("schema_version") != 1 or record.get("name") != name
-                or record.get("revision") != revision or not isinstance(record.get("files"), dict)
-                or not {"activate.sh", "source.sh"}.issubset(record["files"])):
-            raise ForgeError(f"Invalid environment manifest: {manifest}")
-        record = {**record, "kind": "script", "home": str(home.root), "path": str(directory),
-                  "activation": str(directory / "activate.sh")}
-        try:
-            verify(record)
-            record["status"] = "legacy_python" if record.get("python") else "ready"
-        except ForgeError:
-            record["status"] = "modified_or_missing"
-        current = read_json(base / "current.json").get("revision")
-        if record["status"] == "ready" and revision == current:
+        record = _script_record(home, name, revision)
+        current = read_json(_base(home, name) / "current.json").get("revision")
+        if record["status"] == "ready" and record["revision"] == current:
             from .env_entries import publish_named
 
             record["entry"] = publish_named(home, record)["activation"]

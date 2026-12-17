@@ -128,6 +128,7 @@ def test_bench_requests_use_only_the_named_environment(setting, apps):
 
 
 def test_environment_software_is_not_a_direct_request(setting, apps):
+    write_text(setting.profile.root / "profile.yaml", "kind: profile\npackages: []\napps: []\n")
     setting.install(setting.recipe("demo", packages=["libb"], apps=["top"]))
     packages = read_json(setting.profile.root / "packages.json")["spack"]
     assert set(packages["environment_roots"]) == set(packages["roots"]) >= {"libb", "liba"}

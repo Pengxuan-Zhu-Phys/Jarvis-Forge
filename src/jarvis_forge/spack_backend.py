@@ -210,10 +210,12 @@ def command(home, args, envdir=None):
 def run(home, args, op, label, *, envdir=None, timeout=3600, progress=None, patch_jobs=None, planning=None):
     """Reuse Forge's streamed, separately archived stdout/stderr command runner."""
     from .package_operations import run_command
-    from . import spack_planning
+    from . import install_log, spack_planning
 
     cached = spack_planning.query(op, envdir, args, label)
     if cached is not None:
+        if args[2] == "tree":
+            install_log.output((cached.rstrip("\n") + "\n").encode("utf-8"))
         (op / f"command-{label}.stdout.log").write_text(cached)
         (op / f"command-{label}.stderr.log").write_text("")
         write_json(op / f"command-{label}.json", {"status": "passed", "exit_code": 0,
@@ -257,12 +259,18 @@ def run(home, args, op, label, *, envdir=None, timeout=3600, progress=None, patc
     )
     if progress:
         progress("Spack " + label + ": " + shlex.join(original_args))
+    else:
+        install_log.note("Spack " + label)
     with (op / "spack-calls.jsonl").open("a") as calls:
         calls.write(json.dumps({"label": label, "args": args}) + "\n")
     try:
+        # The bridge exchanges large JSON documents. Keep them in the per-command
+        # archive and show only the readable dependency tree in the live log.
+        bridge = len(args) >= 3 and args[0] == "python" and Path(args[1]).name == "spack_bridge.py"
         run_command(
             command(home, args, envdir), home.root, script, op, label, timeout, progress,
             combined_logs=getattr(progress, "combined_logs", None),
+            log_stdout=not bridge or args[2] == "tree",
         )
     except ForgeError as exc:
         _reject_cache_security_failure(op, label, exc)
@@ -1447,6 +1455,12 @@ def _requested_roots(before, action, translated, scoped=False):
 
 from .package_operations import profile_write_lock
 
+
+def validate_cache(cache):
+    if cache not in {"auto", "only", "never"}:
+        raise ForgeError("Build cache mode must be auto, only or never.")
+
+
 @profile_write_lock
 def transact(
     home,
@@ -1490,8 +1504,7 @@ def transact(
     if profile_record(home):
         validate_active(home)
 
-    if cache not in {"auto", "only", "never"}:
-        raise ForgeError("Build cache mode must be auto, only or never.")
+    validate_cache(cache)
     if jobs < 1 or not math.isfinite(timeout) or timeout <= 0:
         raise ForgeError("Jobs and timeout must be positive.")
     translated = list(dict.fromkeys(normalize(s) for s in specs))

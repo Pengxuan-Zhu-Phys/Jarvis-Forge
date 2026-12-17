@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from jarvis_forge import build_catalog, env_transactions, spack_backend
+from jarvis_forge import build_catalog, env_transactions, release_catalog, spack_backend
 from jarvis_forge.storage import ForgeHome
 from profile_fixtures import NativeStore, project_profile
 
@@ -94,6 +94,12 @@ class Setting:
         monkeypatch.setattr(build_catalog, "update", lambda home, *url, update=build_catalog.update:
                             self.refreshed.append(url) if not url else update(home, *url))
         self.software = Software(self.home, tmp_path / "software")
+
+        def local_only(url, *args, fetch=release_catalog.fetch, **options):
+            assert str(url).startswith("file:"), f"A test may not download {url}."
+            return fetch(url, *args, **options)
+
+        monkeypatch.setattr(release_catalog, "fetch", local_only)
 
     def recipe(self, name, **content):
         """Write projects/NAME/env.yaml and return its directory."""
