@@ -1,0 +1,803 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: verification-local-runner
+  preconditions: Use the repository interpreter. Tests write temporary projects and
+    do not install software, contact the network, or start the production CLI.
+definitions:
+- id: forge.verification.local-project-refuses-to-overwrite
+  title: Refuse to replace an existing local project
+  purpose: Creating the arithmetic project writes the playlist and record once,
+    and a second create leaves those files unchanged.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_local_project_refuses_to_overwrite
+  scenario:
+    inputs:
+      suite: a temporary directory
+    action: Create the local project, then call create again on the same path.
+  criteria:
+  - id: contract
+    expected: The first call writes jarvis.forge.yaml and bin/arithmetic.yaml. The
+      second call raises project.exists and both files keep their original text.
+    verification: automated
+  failure_meaning: A later create could wipe a project the user already edited.
+  limitations:
+  - Covers an existing directory only, not a race between two creators.
+  review:
+    status: draft
+- id: forge.verification.missing-function-module-only-blocks-its-branch
+  title: Keep independent Python calls runnable
+  purpose: Separate shared interpreter availability from per-call module discovery.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_missing_function_module_only_blocks_its_branch
+  scenario:
+    inputs:
+      suite: two cases sharing an interpreter
+    action: Add an unavailable target module to an otherwise valid arithmetic record.
+  criteria:
+  - id: contract
+    expected: The independent addition passes, the missing call is blocked and the record fails.
+    verification: automated
+  failure_meaning: One missing function could prevent unrelated cases from running.
+  limitations:
+  - Explicit environment requirements still apply to the entire record.
+  review:
+    status: draft
+- id: forge.verification.unverifiable-environment-stops-before-dispatch
+  title: Check prerequisites before dispatch
+  purpose: Check prerequisites before dispatch during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_unverifiable_environment_stops_before_dispatch
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Declare unavailable environments, software, exclusions, Python modules and an impossible Python version.
+  criteria:
+  - id: contract
+    expected: Each affected case is blocked before the first request, including an assertion-only case.
+    verification: automated
+  failure_meaning: A run could silently use a different environment.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.external-python-environment-is-local-to-worker
+  title: Isolate declared environment variables
+  purpose: Isolate declared environment variables during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_external_python_environment_is_local_to_worker
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Observe a declared variable with os.getenv in an external Python worker.
+  criteria:
+  - id: contract
+    expected: The child sees the declared value and the controller keeps the previous value.
+    verification: automated
+  failure_meaning: One run could contaminate later runs.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.distribution-and-module-must-match
+  title: Verify the distribution that owns a Python module
+  purpose: Verify the distribution that owns a Python module during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_distribution_and_module_must_match
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Use a local distribution fixture with a recorded module and change the name, version constraint or module.
+  criteria:
+  - id: contract
+    expected: The matching distribution runs and incompatible bindings cannot start a worker.
+    verification: automated
+  failure_meaning: The report could name software that the worker did not run.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.function-source-enters-plan-identity
+  title: Include function source in the frozen plan
+  purpose: Include function source in the frozen plan during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_function_source_enters_plan_identity
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Change a local Python function between otherwise identical runs.
+  criteria:
+  - id: contract
+    expected: The observed value and the plan digest both change.
+    verification: automated
+  failure_meaning: Different code could be reported under one implementation identity.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.incoming-edges-wait-for-the-external-source
+  title: Schedule data and control inputs to a composite
+  purpose: Schedule data and control inputs to a composite during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_incoming_edges_wait_for_the_external_source
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Run two matrix variants with an incoming port, then a control edge and a failing source.
+  criteria:
+  - id: contract
+    expected: Each variant reaches its own source and reports the original failure when blocked.
+    verification: automated
+  failure_meaning: A composite could wait on its own completion or hide a dependency failure.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.attempt-paths-are-short-and-unique
+  title: Allocate distinct short attempt paths
+  purpose: Allocate distinct short attempt paths during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_attempt_paths_are_short_and_unique
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Run logical names that collide when flattened and a long matrix value.
+  criteria:
+  - id: contract
+    expected: Each physical attempt stays distinct and the plan retains the logical identities.
+    verification: automated
+  failure_meaning: One worker could overwrite another worker's receipts.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.relative-project-and-result-paths
+  title: Resolve local paths before changing directories
+  purpose: Resolve local paths before changing directories during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_relative_project_and_result_paths
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Create a relative project and run both the project and its card under a relative output directory.
+  criteria:
+  - id: contract
+    expected: The worker finds its request and both archives can be read back.
+    verification: automated
+  failure_meaning: An isolated working directory could invalidate the worker command.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.record-only-never-satisfies-a-required-verdict
+  title: Separate measurement from a passing check
+  purpose: Separate measurement from a passing check during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_record_only_never_satisfies_a_required_verdict
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Run a measurement under both completion policies and through a playlist.
+  criteria:
+  - id: contract
+    expected: A measurement alone cannot pass a required check and remains reported under complete.
+    verification: automated
+  failure_meaning: A result without a criterion could be counted as a passing test.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.observation-and-reference-evidence-is-required
+  title: Require all declared observation evidence
+  purpose: Require all declared observation evidence during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_observation_and_reference_evidence_is_required
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Select missing values, missing uncertainties and absent references, then use a valid empty-key pointer.
+  criteria:
+  - id: contract
+    expected: Missing evidence fails the verdict and the valid pointer preserves both value and uncertainty.
+    verification: automated
+  failure_meaning: An unverified comparison could appear to pass.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.upstream-assertions-are-scoped-to-each-variant
+  title: Keep upstream assertions with their own variant
+  purpose: Keep upstream assertions with their own variant during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_upstream_assertions_are_scoped_to_each_variant
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Run a downstream target after an assertion with two different expected values.
+  criteria:
+  - id: contract
+    expected: Each case includes its own assertion, and only the failed variant is blocked.
+    verification: automated
+  failure_meaning: One variant could receive another variant's verdict.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.module-reply-cannot-cross-runs
+  title: Reject receipts from another run
+  purpose: Reject receipts from another run during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_module_reply_cannot_cross_runs
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Return a previous response for the same instance and inputs in a later run.
+  criteria:
+  - id: contract
+    expected: The second response is rejected and no dependent assertion starts.
+    verification: automated
+  failure_meaning: A stale response could publish output in a new run.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.malformed-json-replies-do-not-publish
+  title: Check the raw worker response
+  purpose: Check the raw worker response during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_malformed_json_replies_do_not_publish
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Substitute a local worker that emits malformed JSON responses.
+  criteria:
+  - id: contract
+    expected: Invalid receipts publish no port and the failed evidence remains readable.
+    verification: automated
+  failure_meaning: Corrupt JSON could supply an accepted value.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.record-archive-requires-logs-events-and-requests
+  title: Check the complete set of record evidence
+  purpose: Check the complete set of record evidence during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_record_archive_requires_logs_events_and_requests
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Remove or modify individual files of a completed run and restore them after each check.
+  criteria:
+  - id: contract
+    expected: Read-back rejects damaged evidence and accepts the restored archive.
+    verification: automated
+  failure_meaning: A damaged archive could be accepted as complete.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.resealed-case-must-still-match-the-plan
+  title: Reconstruct the result from the frozen plan
+  purpose: Reconstruct the result from the frozen plan during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_resealed_case_must_still_match_the_plan
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Change a case and recalculate its result digest and completion mark.
+  criteria:
+  - id: contract
+    expected: Read-back rejects a case that disagrees with the plan and receipts.
+    verification: automated
+  failure_meaning: A locally consistent digest could conceal a different case result.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.playlist-readback-verifies-child-runs
+  title: Verify playlist members against child evidence
+  purpose: Verify playlist members against child evidence during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_playlist_readback_verifies_child_runs
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Read back a playlist and invalidate a child run.
+  criteria:
+  - id: contract
+    expected: The original playlist is readable and the damaged child invalidates the parent.
+    verification: automated
+  failure_meaning: The aggregate could survive after losing its evidence.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.timeout-and-cancellation-reach-the-summary
+  title: Propagate timeouts and cancellation
+  purpose: Propagate timeouts and cancellation during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_timeout_and_cancellation_reach_the_summary
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Run with a short budget and with cancellation already requested.
+  criteria:
+  - id: contract
+    expected: The summary distinguishes interruption and cancellation, and a cancelled playlist starts no work.
+    verification: automated
+  failure_meaning: An interrupted or cancelled run could be counted as a normal failure.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.exit-status-survives-blocked-consumer
+  title: Preserve a failed process exit status
+  purpose: Preserve a failed process exit status during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_exit_status_survives_blocked_consumer
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Exit a worker before its assertion can start and read the event stream.
+  criteria:
+  - id: contract
+    expected: The producer exit status remains available when the consumer is blocked.
+    verification: automated
+  failure_meaning: The user could lose the original failure code.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.composite-exports-commit-together
+  title: Publish composite outputs atomically
+  purpose: Publish composite outputs atomically during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_composite_exports_commit_together
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Consume one of two exports while another producer fails in one matrix variant.
+  criteria:
+  - id: contract
+    expected: The successful variant publishes its result and the failed one publishes no partial value.
+    verification: automated
+  failure_meaning: An incomplete composite could let a downstream consumer run.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.changed-worker-keeps-a-readable-failure
+  title: Record failure after dispatch but before process creation
+  purpose: Record failure after dispatch but before process creation during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_changed_worker_keeps_a_readable_failure
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Simulate a worker digest change between preparation and execution.
+  criteria:
+  - id: contract
+    expected: A terminal event records the rejected attempt and no response is published.
+    verification: automated
+  failure_meaning: A refused launch could leave an inconsistent archive.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.worker-rejects-modified-request-before-call
+  title: Validate the request inside the worker
+  purpose: Validate the request inside the worker during local verification.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_worker_rejects_modified_request_before_call
+  scenario:
+    inputs:
+      suite: temporary local records and process fixtures
+    action: Replace arguments in a request and run the worker with the original request digest.
+  criteria:
+  - id: contract
+    expected: The worker exits unsuccessfully without writing a response.
+    verification: automated
+  failure_meaning: A changed request could invoke the wrong function arguments.
+  limitations:
+  - Local execution only. No remote service or installation is required.
+  review:
+    status: draft
+- id: forge.verification.addition-succeeds-for-a-card-and-a-playlist
+  title: Run addition from a card and from a playlist
+  purpose: One record and the project playlist use the same runner and produce
+    the same addition evidence.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_addition_succeeds_for_a_card_and_a_playlist
+  scenario:
+    inputs:
+      suite: the scaffolded arithmetic record, a copy outside bin, and the playlist
+    action: Execute operator.add of 1 and 2, then assert.equal against 3.
+  criteria:
+  - id: contract
+    expected: Each result has one passed case and two modules, actual 3, no accepted
+      field, and a request bound to the interpreter. The card and playlist run ids differ.
+    verification: automated
+  failure_meaning: A playlist could take a different execution path from a single card.
+  limitations:
+  - Uses the already available python3. It does not install an interpreter.
+  review:
+    status: draft
+- id: forge.verification.expected-four-keeps-the-actual-value
+  title: Keep both sides of a failed equality
+  purpose: Changing only the expected value to 4 must keep the computed 3 and
+    record both numbers.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_expected_four_keeps_the_actual_value
+  scenario:
+    inputs:
+      suite: a temporary record whose expected parameter is 4
+    action: Run the addition and the equality check.
+  criteria:
+  - id: contract
+    expected: Case execution is succeeded, verdict is failed, and the assertion stores
+      actual 3 and expected 4. The sum output remains 3.
+    verification: automated
+  failure_meaning: An assertion miss could be reported as a crash or could drop the actual value.
+  limitations:
+  - Covers assert.equal only.
+  review:
+    status: draft
+- id: forge.verification.boolean-is-not-equal-to-a-number
+  title: Keep boolean and number distinct
+  purpose: A true result is not equal to the number 1, and that mismatch must not
+    feed a later call.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_boolean_is_not_equal_to_a_number
+  scenario:
+    inputs:
+      suite: a temporary record that compares operator.truth of 1 with the number 1
+    action: Run the producer, the assertion, and a dependent call.
+  criteria:
+  - id: contract
+    expected: The assertion fails with actual true and expected 1, outputs stay empty,
+      and the dependent call has no request.
+    verification: automated
+  failure_meaning: JSON true could be coerced into 1 and published downstream.
+  limitations:
+  - Uses canonical JSON equality, not a numeric tolerance.
+  review:
+    status: draft
+- id: forge.verification.function-exception-blocks-the-consumer
+  title: Block consumers after a function exception
+  purpose: An exception inside the target function fails that call and names it
+    as the source for the dependent case.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_function_exception_blocks_the_consumer
+  scenario:
+    inputs:
+      suite: a temporary record that divides 1 by 0
+    action: Run the call and the dependent assertion.
+  criteria:
+  - id: contract
+    expected: The response status is failed, the diagnostic names the exception, outputs
+      are empty, and the consumer has no request.
+    verification: automated
+  failure_meaning: A raised exception could be published as a result or could skip the consumer silently.
+  limitations:
+  - The child reports the exception as text. It does not retry the call.
+  review:
+    status: draft
+- id: forge.verification.non-json-return-is-not-published
+  title: Refuse a value that is not JSON
+  purpose: A callable return must not become a downstream input.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_non_json_return_is_not_published
+  scenario:
+    inputs:
+      suite: a temporary record that returns operator.itemgetter of 0
+    action: Run the call and a dependent assertion.
+  criteria:
+  - id: contract
+    expected: The response code is module.return, outputs are empty, the case is blocked,
+      and the consumer has no request.
+    verification: automated
+  failure_meaning: A live object could be written into the evidence or passed to the next module.
+  limitations:
+  - The check accepts JSON objects, arrays, strings, numbers, booleans, and null.
+  review:
+    status: draft
+- id: forge.verification.abnormal-exit-keeps-the-status
+  title: Record an abnormal process exit
+  purpose: A target that exits the interpreter must keep that status and must not
+    invent a response.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_abnormal_exit_keeps_the_status
+  scenario:
+    inputs:
+      suite: a temporary record that calls sys.exit with status 7
+    action: Run the call in the bound interpreter.
+  criteria:
+  - id: contract
+    expected: The case error is module.exit and mentions status 7. No response file is written,
+      and the artifact list does not name one.
+    verification: automated
+  failure_meaning: A killed or exited child could be treated as a successful empty result.
+  limitations:
+  - Covers a raised system exit from the named function.
+  review:
+    status: draft
+- id: forge.verification.timeout-interrupts-and-blocks-the-consumer
+  title: Interrupt a call that exceeds its limit
+  purpose: A timed-out call is interrupted and its consumer does not start.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_timeout_interrupts_and_blocks_the_consumer
+  scenario:
+    inputs:
+      suite: a temporary record that sleeps longer than its 0.4 second limit
+    action: Dispatch the sleep and a dependent assertion.
+  criteria:
+  - id: contract
+    expected: The sleep event is interrupted with module.timeout. The case is blocked
+      by that instance and the consumer has no request.
+    verification: automated
+  failure_meaning: A hung call could run without a limit or could still publish a late success.
+  limitations:
+  - The limit is per call inside one run. It does not resume the run later.
+  review:
+    status: draft
+- id: forge.verification.cancel-stops-dispatch
+  title: Cancel the running call and the rest of the graph
+  purpose: A cancel signal stops the active process and leaves later nodes cancelled.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_cancel_stops_dispatch
+  scenario:
+    inputs:
+      suite: a temporary record that sleeps, with a cancel event set during the wait
+    action: Start the run and cancel it before the sleep finishes.
+  criteria:
+  - id: contract
+    expected: The sleep and the following node are cancelled. The following node has no request.
+    verification: automated
+  failure_meaning: Cancel could leave the child running or could still execute independent later work.
+  limitations:
+  - Cancel is observed inside one local run. It is not a cross-run recovery protocol.
+  review:
+    status: draft
+- id: forge.verification.missing-corrupt-late-and-extra-responses-stay-unpublished
+  title: Leave bad receipts unpublished
+  purpose: A missing, corrupt, late, or extra response must not become a downstream input.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_missing_corrupt_late_and_extra_responses_stay_unpublished
+  scenario:
+    inputs:
+      suite: a temporary record and four replacement child scripts
+    action: Replace the worker for one fault at a time and run the record.
+  criteria:
+  - id: contract
+    expected: The producer event carries module.response, module.late, or module.port.
+      The case stays blocked by that producer, no success event is emitted, and the
+      consumer has no request.
+    verification: automated
+  failure_meaning: A stale or oversized receipt could be published as the attempt result.
+  limitations:
+  - The fault scripts replace the worker path. The scheduler does not contain those fault modes.
+  review:
+    status: draft
+- id: forge.verification.illegal-function-is-rejected-before-the-process
+  title: Reject an illegal function before a process starts
+  purpose: A function name that is not a public dotted attribute must fail before
+    the interpreter starts.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_illegal_function_is_rejected_before_the_process
+  scenario:
+    inputs:
+      suite: a temporary record whose function is operator.add with parentheses
+    action: Run the record.
+  criteria:
+  - id: contract
+    expected: The case error is module.port at attempt 0. No request file exists, and
+      plan.json is already written.
+    verification: automated
+  failure_meaning: A bad name could still spawn an interpreter or could skip the frozen plan.
+  limitations:
+  - The grammar covers public dotted names. It does not import the module to check the attribute.
+  review:
+    status: draft
+- id: forge.verification.unmet-version-and-unsupported-capability-do-not-start
+  title: Block unmet and unsupported calls before a process
+  purpose: A Python version outside the declared range, and a capability with no
+    adapter, must not start a target process.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_unmet_version_and_unsupported_capability_do_not_start
+  scenario:
+    inputs:
+      suite: one record that requires Python >=99 and one command.run record whose adapter is hidden
+    action: Run the version record, hide the command adapter, then run the command record.
+  criteria:
+  - id: contract
+    expected: The version case is environment.version with a blocked environment and no
+      request. The hidden command adapter is module.unsupported and also has no request.
+    verification: automated
+  failure_meaning: An unsupported module could run, or a version mismatch could be ignored.
+  limitations:
+  - The command adapter is hidden only in this test. A registered adapter is covered separately.
+  review:
+    status: draft
+- id: forge.verification.control-failure-leaves-an-independent-branch
+  title: Continue a branch that does not depend on the failure
+  purpose: A failed control predecessor blocks only its dependent branch.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_control_failure_leaves_an_independent_branch
+  scenario:
+    inputs:
+      suite: a temporary record with one failing call, one successful call, and two consumers
+    action: Run both branches.
+  criteria:
+  - id: contract
+    expected: The dependent case is blocked by the failing call and has no request.
+      The independent case passes with actual 3.
+    verification: automated
+  failure_meaning: One failure could cancel unrelated work, or a control edge could be ignored.
+  limitations:
+  - Dispatch is sequential. Independent work still runs after the sibling fails.
+  review:
+    status: draft
+- id: forge.verification.nested-inputs-share-one-predecessor
+  title: Run a shared predecessor once
+  purpose: Nested inputs and two consumers must reuse one execution of the shared call.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_nested_inputs_share_one_predecessor
+  scenario:
+    inputs:
+      suite: a temporary record whose sum feeds a dict and two assertions
+    action: Run the graph.
+  criteria:
+  - id: contract
+    expected: The source has one running event. The dict output is left 3 and right 2.
+      Both cases pass, so the summary counts two cases.
+    verification: automated
+  failure_meaning: A shared call could run twice or a nested reference could be dropped.
+  limitations:
+  - The shared node is one instance in one plan, not a cache across runs.
+  review:
+    status: draft
+- id: forge.verification.matrix-and-repeat-are-isolated
+  title: Isolate matrix cells and repeat measurements
+  purpose: Each matrix value and each repeat gets its own instance, while a shared
+    base still runs once.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_matrix_and_repeat_are_isolated
+  scenario:
+    inputs:
+      suite: a temporary record with factors 1 and 2 and two repeats
+    action: Run the selected plan.
+  criteria:
+  - id: contract
+    expected: Scaled observations are 3 and 6. Repeated observations are 5 and 6.
+      The base runs once, the two repeats use different directories, and four cases are counted.
+    verification: automated
+  failure_meaning: Variants could share a work directory or could be collapsed into one result.
+  limitations:
+  - Coordinates come from the compiled instances. The scheduler does not parse display suffixes.
+  review:
+    status: draft
+- id: forge.verification.composite-publishes-only-after-every-export-succeeds
+  title: Publish a composite only after every export succeeds
+  purpose: A composite boundary is not a process. Its public port appears only when
+    every required inner node succeeds.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_composite_publishes_only_after_every_export_succeeds
+  scenario:
+    inputs:
+      suite: a pair module and two records, one with expected 3 and one with expected 4
+    action: Run the successful composite and the failing composite.
+  criteria:
+  - id: contract
+    expected: The success publishes matched true and has no boundary request. The failure
+      is blocked by the inner assertion, keeps actual 3 and expected 4, and does not
+      start the outer consumer.
+    verification: automated
+  failure_meaning: A partial composite result could be published, or the boundary could be executed as a process.
+  limitations:
+  - Covers one composite with two inner leaves.
+  review:
+    status: draft
+- id: forge.verification.check-plan-does-not-fall-back
+  title: Do not fall back when check is missing
+  purpose: An explicit check plan that a member does not declare must not run another plan.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_check_plan_does_not_fall_back
+  scenario:
+    inputs:
+      suite: a playlist whose second member has daily but not check
+    action: Request check for the single card and for the playlist.
+  criteria:
+  - id: contract
+    expected: The card raises select.no-check before a run directory exists. The playlist
+      starts zero children, marks the planned member blocked and the other invalid, and
+      keeps the select.no-check diagnostic.
+    verification: automated
+  failure_meaning: A missing check plan could silently run daily.
+  limitations:
+  - When no plan is requested, each member still uses its own declared plan.
+  review:
+    status: draft
+- id: forge.verification.evidence-reads-back-and-matches-the-plan
+  title: Read evidence only when it matches the frozen plan
+  purpose: A completed run can be read back, and a missing mark, a changed result,
+    or a changed draft is refused.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_evidence_reads_back_and_matches_the_plan
+  scenario:
+    inputs:
+      suite: one successful arithmetic run and one mutated draft
+    action: Read the run, remove the completion mark, alter the result, then execute a draft
+      whose digest no longer matches.
+  criteria:
+  - id: contract
+    expected: The first read matches the plan digest. A missing completion is
+      evidence.incomplete. An empty completion mark is evidence.invalid, and so is a
+      changed result. A mutated draft is plan.internal and creates no run directory.
+    verification: automated
+  failure_meaning: Tampered evidence or a changed plan could be accepted as the original run.
+  limitations:
+  - Read-back covers one record run. It does not resume an interrupted run.
+  review:
+    status: draft
+- id: forge.verification.scheduler-does-not-name-the-example
+  title: Keep the scheduler independent of the example
+  purpose: The dispatcher and the worker must not name the arithmetic example or
+    import the test runner.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_run.py::test_scheduler_does_not_name_the_example
+  scenario:
+    inputs:
+      suite: the scheduler, runner, Python adapter, and worker sources
+    action: Read those sources as text.
+  criteria:
+  - id: contract
+    expected: The scheduler text does not name operator.add, arithmetic, or addition.
+      The runner, adapter, and worker text do not name the test runner or Jarvis-HEP.
+    verification: automated
+  failure_meaning: A later change could special-case the sample record inside the scheduler.
+  limitations:
+  - This is a source scan of the named modules, not a proof of every future adapter.
+  review:
+    status: draft

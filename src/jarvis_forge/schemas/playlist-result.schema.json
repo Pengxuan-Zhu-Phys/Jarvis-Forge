@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jarvis-forge.local/schemas/playlist-result-v1.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "digest", "run_id", "playlist", "plan", "members", "summary", "artifacts"],
+  "properties": {
+    "schema": {
+      "const": "jforge.playlist-result/1"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "playlist": {
+      "type": "object",
+      "required": ["name", "revision", "path", "digest"],
+      "properties": {
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "plan": {
+      "type": ["string", "null"]
+    },
+    "members": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["card", "status"],
+        "properties": {
+          "card": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "reported",
+              "failed",
+              "blocked",
+              "invalid",
+              "interrupted",
+              "cancelled"
+            ]
+          },
+          "run_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "result": {
+            "type": "string",
+            "minLength": 1
+          },
+          "plan_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "result_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "run_id",
+              "result",
+              "result_digest",
+              "plan_digest",
+              "name",
+              "revision"
+            ]
+          },
+          {
+            "required": ["diagnostics"],
+            "properties": {
+              "run_id": false,
+              "result": false,
+              "status": {
+                "enum": ["invalid", "cancelled", "blocked", "failed"]
+              }
+            }
+          }
+        ]
+      },
+      "minItems": 1
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "status",
+        "members",
+        "started",
+        "passed",
+        "failed",
+        "invalid",
+        "blocked",
+        "cancelled",
+        "reported",
+        "interrupted"
+      ],
+      "properties": {
+        "status": {
+          "enum": ["passed", "reported", "failed", "interrupted", "cancelled"]
+        },
+        "members": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "started": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "invalid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blocked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cancelled": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reported": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "interrupted": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

@@ -1,0 +1,240 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jarvis-forge.local/schemas/execution-result-v1.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "digest",
+    "run_id",
+    "plan_digest",
+    "subject",
+    "environment",
+    "context",
+    "cases",
+    "artifacts",
+    "summary"
+  ],
+  "properties": {
+    "schema": {
+      "const": "jforge.result/1"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "plan_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "subject": {
+      "type": "object",
+      "required": [
+        "status"
+      ],
+      "properties": {}
+    },
+    "environment": {
+      "type": "object",
+      "required": [
+        "status",
+        "reasons"
+      ],
+      "properties": {}
+    },
+    "context": {
+      "type": "object",
+      "required": [
+        "record",
+        "revision",
+        "plan",
+        "selection",
+        "require"
+      ],
+      "properties": {}
+    },
+    "cases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "case",
+          "variant",
+          "target",
+          "execution",
+          "verdict",
+          "assertions",
+          "observations",
+          "evidence",
+          "origin"
+        ],
+        "properties": {
+          "case": {
+            "type": "string",
+            "minLength": 1
+          },
+          "variant": {
+            "type": "string",
+            "minLength": 1
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1
+          },
+          "execution": {
+            "enum": [
+              "succeeded",
+              "failed",
+              "blocked",
+              "cancelled",
+              "interrupted"
+            ]
+          },
+          "verdict": {
+            "enum": [
+              "passed",
+              "failed",
+              "reported"
+            ]
+          },
+          "assertions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "op",
+                "actual",
+                "expected",
+                "passed"
+              ],
+              "properties": {
+                "passed": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "observations": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "source",
+                "value"
+              ],
+              "properties": {}
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "origin": {
+            "type": "object",
+            "required": [
+              "instance",
+              "attempt",
+              "plan_digest"
+            ],
+            "properties": {
+              "instance": {
+                "type": "string",
+                "minLength": 1
+              },
+              "attempt": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "plan_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          },
+          "native": {
+            "type": "string"
+          },
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {}
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "status",
+        "cases",
+        "modules",
+        "passed",
+        "failed",
+        "reported",
+        "blocked",
+        "cancelled",
+        "interrupted"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "passed",
+            "reported",
+            "failed",
+            "interrupted",
+            "cancelled"
+          ]
+        },
+        "cases": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "modules": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reported": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blocked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cancelled": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "interrupted": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

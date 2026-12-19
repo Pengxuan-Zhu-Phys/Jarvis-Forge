@@ -1,0 +1,463 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: verification-local-runner
+  preconditions: Use the repository interpreter with local fixtures and temporary projects.
+definitions:
+- id: forge.verification.resume-keeps-global-prerequisites
+  title: Keep prerequisites on resume
+  purpose: Keep prerequisites on resume for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_resume_keeps_global_prerequisites
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Resume an assertion-only record with an impossible Python version.
+  criteria:
+  - id: contract
+    expected: No requests are sent and the case stays blocked.
+    verification: automated
+  failure_meaning: Recovery could bypass environment checks.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.resume-audits-the-frozen-plan-before-dispatch
+  title: Check frozen plan integrity
+  purpose: Check frozen plan integrity for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_resume_audits_the_frozen_plan_before_dispatch
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Modify an input of a frozen plan before the first dispatch.
+  criteria:
+  - id: contract
+    expected: Recovery refuses before writing a request.
+    verification: automated
+  failure_meaning: An altered plan could dispatch different software.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.indeterminate-command-is-not-replayed
+  title: Prevent uncertain command replay
+  purpose: Prevent uncertain command replay for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_indeterminate_command_is_not_replayed
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Stop after the command changes a counter and before its response is saved.
+  criteria:
+  - id: contract
+    expected: Recovery reports resume.uncertain and the counter remains at one.
+    verification: automated
+  failure_meaning: An externally visible effect could be repeated.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.resume-verifies-all-attempt-files
+  title: Check the entire attempt folder
+  purpose: Check the entire attempt folder for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_resume_verifies_all_attempt_files
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Remove each log and the request or edit a response before recovery.
+  criteria:
+  - id: contract
+    expected: Each damaged attempt prevents completion.
+    verification: automated
+  failure_meaning: Partial evidence could validate a result.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.resume-dry-run-is-read-only
+  title: Keep preview read only
+  purpose: Keep preview read only for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_resume_dry_run_is_read_only
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Mix a resume request with preview or a target.
+  criteria:
+  - id: contract
+    expected: Both invocations are refused without changing the archive.
+    verification: automated
+  failure_meaning: A preview could start a task.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.declared-artifacts-are-part-of-acceptance
+  title: Require declared command outputs
+  purpose: Require declared command outputs for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_declared_artifacts_are_part_of_acceptance
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Delete a declared report after a passing run.
+  criteria:
+  - id: contract
+    expected: Readback and acceptance both fail.
+    verification: automated
+  failure_meaning: Missing deliverables could go unnoticed.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.transitive-module-invalidates-old-acceptance
+  title: Bind composite definitions
+  purpose: Bind composite definitions for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_transitive_module_invalidates_old_acceptance
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Modify only an imported module after acceptance.
+  criteria:
+  - id: contract
+    expected: The implementation is stale and the new computation differs.
+    verification: automated
+  failure_meaning: An old result could cover different logic.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.playlist-checks-child-differences
+  title: Compare child cases
+  purpose: Compare child cases for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_playlist_checks_child_differences
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Change one assertion between two playlist runs.
+  criteria:
+  - id: contract
+    expected: Comparison exposes both verdicts and the measured value and fails in check mode.
+    verification: automated
+  failure_meaning: The parent could hide a regression.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.gates-select-the-right-evidence
+  title: Select full gate evidence
+  purpose: Select full gate evidence for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_gates_select_the_right_evidence
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Interleave acceptance, release, daily and partial runs before changing the card.
+  criteria:
+  - id: contract
+    expected: Only matching full results count and editing the card invalidates status.
+    verification: automated
+  failure_meaning: A diagnostic could replace the formal evidence.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.partial-selection-never-passes-explicit-gate
+  title: Reject a partial release
+  purpose: Reject a partial release for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_partial_selection_never_passes_explicit_gate
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Select one case explicitly under release.
+  criteria:
+  - id: contract
+    expected: Release status returns failure.
+    verification: automated
+  failure_meaning: A selected subset could open a gate.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.invalid-members-and-unavailable-sources-fail-preview
+  title: Report preview blockers
+  purpose: Report preview blockers for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_invalid_members_and_unavailable_sources_fail_preview
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Break a member and then select an unavailable Python module.
+  criteria:
+  - id: contract
+    expected: Static errors and preparation failures are distinguished with no run folder.
+    verification: automated
+  failure_meaning: The preview could promise an impossible run.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.standalone-record-keeps-history-without-playlist
+  title: Find standalone history
+  purpose: Find standalone history for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_standalone_record_keeps_history_without_playlist
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Run a single YAML file outside a playlist.
+  criteria:
+  - id: contract
+    expected: History, show, status and resume find the same run.
+    verification: automated
+  failure_meaning: An independent record could lose its history.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.project-membership-and-revision-use-yaml
+  title: Validate catalog revisions
+  purpose: Validate catalog revisions for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_project_membership_and_revision_use_yaml
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: List the scaffold and fetch an archive with conflicting revision metadata.
+  criteria:
+  - id: contract
+    expected: Membership is true and no conflicting tree is published.
+    verification: automated
+  failure_meaning: A fetched project could use the wrong revision.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.delivery-rejects-incomplete-or-private-files
+  title: Keep the archive portable
+  purpose: Keep the archive portable for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_delivery_rejects_incomplete_or_private_files
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Try to pack environment files, local paths and a missing card.
+  criteria:
+  - id: contract
+    expected: Every incomplete or private tree is refused.
+    verification: automated
+  failure_meaning: Delivery could expose machine settings.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.module-and-entry-must-exist-in-package
+  title: Check installed module files
+  purpose: Check installed module files for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_module_and_entry_must_exist_in_package
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Change the subject version constraint then remove its module file.
+  criteria:
+  - id: contract
+    expected: Only an installed module satisfying the requested version passes.
+    verification: automated
+  failure_meaning: Metadata alone could authorize a missing package.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.json-select-validates-nested-structure
+  title: Validate nested JSON values
+  purpose: Validate nested JSON values for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_json_select_validates_nested_structure
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Select an object with a wrong property type and a missing required key.
+  criteria:
+  - id: contract
+    expected: The case fails despite its matching top level type.
+    verification: automated
+  failure_meaning: Downstream steps could consume invalid data.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.retries-keep-separate-verified-attempts
+  title: Separate retries from cases
+  purpose: Separate retries from cases for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_retries_keep_separate_verified_attempts
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Fail a command once and then damage the second request.
+  criteria:
+  - id: contract
+    expected: The successful retry counts once and a damaged request prevents readback.
+    verification: automated
+  failure_meaning: Retries could inflate progress or hide evidence loss.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.cli-failure-includes-actual-and-expected
+  title: Show assertion values
+  purpose: Show assertion values for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_cli_failure_includes_actual_and_expected
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Fail addition through the API and terminal.
+  criteria:
+  - id: contract
+    expected: Run and show expose actual 3 and expected 4.
+    verification: automated
+  failure_meaning: A user would have to search raw logs.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.catalog-verifies-partial-bytes-and-rejects-links
+  title: Check staged downloads
+  purpose: Check staged downloads for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_catalog_verifies_partial_bytes_and_rejects_links
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Place a linked payload and then corrupt its saved prefix.
+  criteria:
+  - id: contract
+    expected: Links are refused and a fresh verified copy replaces incorrect partial bytes.
+    verification: automated
+  failure_meaning: Partial downloads could damage unrelated files.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.package-ownership-checks-real-entry-and-record
+  title: Verify entry ownership
+  purpose: Verify entry ownership for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_package_ownership_checks_real_entry_and_record
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Use a RECORD without top level metadata then remove the entry or the owned file.
+  criteria:
+  - id: contract
+    expected: The real entry passes and mismatches fail or invalidate acceptance.
+    verification: automated
+  failure_meaning: A foreign module could satisfy the check.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.retry-history-survives-resume-and-selects-final-log
+  title: Preserve retry logs
+  purpose: Preserve retry logs for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_retry_history_survives_resume_and_selects_final_log
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Interrupt before publication after a successful retry and then damage the first log.
+  criteria:
+  - id: contract
+    expected: Recovery preserves both attempts and logs selects the last one.
+    verification: automated
+  failure_meaning: A reader could see evidence from the wrong attempt.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.failed-receipt-write-does-not-trigger-retry
+  title: Stop on failed receipt writes
+  purpose: Stop on failed receipt writes for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_failed_receipt_write_does_not_trigger_retry
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Simulate a write error after a side effect under a retry policy.
+  criteria:
+  - id: contract
+    expected: The controller refuses replay and the effect occurs once.
+    verification: automated
+  failure_meaning: A storage error could trigger a duplicate command.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.resume-excludes-concurrent-controllers
+  title: Serialize recovery
+  purpose: Serialize recovery for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_resume_excludes_concurrent_controllers
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Resume while another controller holds the run directory lock.
+  criteria:
+  - id: contract
+    expected: The second controller is refused and recovery works after release.
+    verification: automated
+  failure_meaning: Two controllers could execute the same step.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft
+- id: forge.verification.comparison-requires-identical-selection
+  title: Distinguish comparison selections
+  purpose: Distinguish comparison selections for a local verification project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_phase_a.py::test_comparison_requires_identical_selection
+  scenario:
+    inputs:
+      suite: temporary arithmetic project
+    action: Compare a full plan with a diagnostic selecting the same case.
+  criteria:
+  - id: contract
+    expected: Check mode refuses mixed selections and accepts a self comparison.
+    verification: automated
+  failure_meaning: Incomplete coverage could look equivalent.
+  limitations:
+  - Covers the local controller and temporary files only.
+  review:
+    status: draft

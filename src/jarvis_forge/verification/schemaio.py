@@ -25,9 +25,26 @@ SCHEMAS = {
 }
 
 
+# Execution documents are a separate contract from the static drafts. They stay
+# out of ``schema_texts`` so the read-only compiler's schema set does not change.
+EXECUTION_SCHEMAS = {
+    "execution-plan": "schemas/execution-plan.schema.json",
+    "module-request": "schemas/module-request.schema.json",
+    "module-result": "schemas/module-result.schema.json",
+    "execution-result": "schemas/execution-result.schema.json",
+    "playlist-result": "schemas/playlist-result.schema.json",
+    "execution-event": "schemas/execution-event.schema.json",
+}
+
+
 def schema_texts() -> dict[str, str]:
-    """Return every verification schema as text, keyed by its short name."""
+    """Return every static verification schema as text, keyed by its short name."""
     return {name: _raw(name) for name in SCHEMAS}
+
+
+def execution_schema_texts() -> dict[str, str]:
+    """Return the local-execution schemas as text."""
+    return {name: _execution_raw(name) for name in EXECUTION_SCHEMAS}
 
 
 @lru_cache(maxsize=None)
@@ -105,6 +122,22 @@ def validate_instance(instance: dict, name: str) -> list[str]:
     """Validate a plan draft produced by this package. Messages are internal faults."""
     return [f"{pointer(_error_path(error))}: {error.message}"
             for error in validator(name).iter_errors(instance)]
+
+
+@lru_cache(maxsize=None)
+def _execution_raw(name: str) -> str:
+    return files("jarvis_forge").joinpath(EXECUTION_SCHEMAS[name]).read_text(encoding="utf-8")
+
+
+@lru_cache(maxsize=None)
+def execution_validator(name: str) -> Draft202012Validator:
+    return Draft202012Validator(json.loads(_execution_raw(name)))
+
+
+def validate_execution(instance: dict, name: str) -> list[str]:
+    """Validate one frozen execution document. Messages are internal faults."""
+    return [f"{pointer(_error_path(error))}: {error.message}"
+            for error in execution_validator(name).iter_errors(instance)]
 
 
 def audit_plan(document: dict) -> list[str]:

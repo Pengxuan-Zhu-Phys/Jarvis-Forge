@@ -1,0 +1,386 @@
+"""Dispatch a frozen graph without naming cases, functions, or projects.
+
+Leaves run when every predecessor has succeeded. A composite boundary is not
+a process: its public ports are published together after the internal leaves
+succeed. A failed predecessor blocks only the nodes that depend on it.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+import time
+
+from .adapters import adapter_for
+from .adapters.protocol import invocation, request_document, verify_response
+from .checkpoint import load_outcome, refuse, save_outcome
+from .layout import attempt_name, attempt_path
+from .plan_links import boundary_members
+from .values import input_problems, output_problems, resolve_inputs
+
+
+_TERMINAL = {"succeeded", "failed", "blocked", "cancelled", "interrupted"}
+
+
+def dispatch(draft: dict, prepared: dict, run_dir: Path, events, *, timeout: float, cancel, plan_digest: str,
+             reused=None, active=None, settled=None, attempts=None) -> dict:
+    nodes = {node["path"]: node for node in draft["nodes"]}
+    boundaries = {item["path"]: item for item in draft.get("boundaries") or []}
+    members = boundary_members(draft)
+    predecessors = _predecessors(draft, members)
+    directories = {node["path"]: attempt_name(i) for i, node in enumerate(draft["nodes"], 1)}
+    reused = reused or {}
+    active = active or {}
+    attempts = attempts or {}
+    limit = draft["execution"].get("timeout_seconds")
+    deadline = time.monotonic() + limit if limit else None
+    states: dict[str, dict] = {}
+    boundary_state: dict[str, dict] = dict(settled or {})
+    published = dict(prepared["published"])
+    remaining = list(draft["order"])
+    while remaining:
+        _publish_boundaries(draft, members, remaining, states, boundary_state, published, events)
+        ready = [path for path in remaining if _ready(predecessors[path], states, boundary_state, nodes, boundaries)]
+        if not ready:
+            for path in remaining:
+                _settle(nodes[path], states, events, status="blocked", diagnostics=[{
+                    "code": "graph.schedule",
+                    "message": f"Instance {path!r} has unfinished predecessors.",
+                }])
+            break
+        path = ready[0]
+        remaining.remove(path)
+        if path in reused:
+            state = reused[path]
+            states[path] = state
+            for name, value in (state.get("outputs") or {}).items():
+                published[(path, name)] = value
+            continue
+        attempt = attempts.get(path, 1)
+        while True:
+            _dispatch_one(
+                run_dir / attempt_path(directories[path], attempt), deadline,
+                nodes[path], draft, prepared, predecessors[path], states, boundary_state,
+                published, run_dir, events, timeout=timeout, cancel=cancel, plan_digest=plan_digest,
+                attempt=attempt, pending=active.get(path) == attempt,
+            )
+            if not states[path].get("retry"):
+                break
+            attempt += 1
+    _publish_boundaries(draft, members, [], states, boundary_state, published, events)
+    return {"nodes": states, "boundaries": boundary_state, "published": published}
+
+
+def _dispatch_one(attempt_dir, deadline, node, draft, prepared, preds, states, boundary_state, published, run_dir, events, *, timeout, cancel, plan_digest, attempt, pending):
+    path = node["path"]
+    capability_name = node["capability"]
+    if not pending and cancel is not None and cancel.is_set():
+        _settle(node, states, events, status="cancelled", diagnostics=[{
+            "code": "module.cancelled",
+            "message": "Dispatch stopped because the run was cancelled.",
+        }])
+        return
+    cause = _unsuccessful(preds, states, boundary_state)
+    if cause is not None:
+        status = "cancelled" if _status(cause, states, boundary_state) == "cancelled" else "blocked"
+        _settle(node, states, events, status=status, blocked_by=_root(cause, states, boundary_state), diagnostics=[{
+            "code": "module.blocked" if status == "blocked" else "module.cancelled",
+            "message": f"Blocked by {_root(cause, states, boundary_state)}.",
+            "source": _root(cause, states, boundary_state),
+        }])
+        return
+    problem = prepared.get("block") or prepared["implementations"][path].get("problem")
+    if problem:
+        _settle(node, states, events, status="blocked", diagnostics=[problem])
+        return
+    for use in node["uses"]:
+        binding = prepared["bindings"].get(use["tool"])
+        if binding is None or binding.get("status") != "verified":
+            _settle(node, states, events, status="blocked", diagnostics=[{
+                "code": (binding or {}).get("code", "software.missing"),
+                "message": (binding or {}).get("message", f"Tool {use['tool']!r} is not bound."),
+            }])
+            return
+    builtin = prepared["builtin"]
+    capability = builtin.capabilities.get(capability_name) if builtin is not None else None
+    if capability is None or node["descriptor_digest"] != builtin.digest:
+        _settle(node, states, events, status="failed", diagnostics=[{
+            "code": "module.contract",
+            "message": f"Capability {capability_name!r} does not match the packaged descriptor.",
+        }])
+        return
+    adapter = adapter_for(capability_name)
+    if adapter is None:
+        _settle(node, states, events, status="failed", diagnostics=[{
+            "code": "module.unsupported",
+            "message": f"Capability {capability_name!r} has no local adapter.",
+        }])
+        return
+    values, origins, diagnostic = resolve_inputs(node["inputs"], published)
+    if diagnostic is not None:
+        _settle(node, states, events, status="failed", diagnostics=[diagnostic])
+        return
+    problems = input_problems(capability, values)
+    if problems:
+        _settle(node, states, events, status="failed", diagnostics=problems[:4], inputs=values)
+        return
+    runtime = adapter.bind_runtime(node["uses"], prepared["bindings"])
+    if runtime.get("diagnostic"):
+        _settle(node, states, events, status="blocked", diagnostics=[runtime["diagnostic"]], inputs=values)
+        return
+    remaining = node.get("timeout_seconds") or timeout
+    if deadline is not None and not pending:
+        remaining = min(remaining, deadline - time.monotonic())
+        if remaining <= 0:
+            _settle(node, states, events, status="interrupted", diagnostics=[{
+                "code": "module.timeout", "message": "The run exceeded its time limit before dispatch.",
+            }])
+            return
+    call = {
+        **invocation(node, prepared["implementations"][path], values, origins, events.run_id, plan_digest, attempt),
+        "directory": str(attempt_dir),
+        "timeout": remaining,
+        "variables": draft["environment"].get("variables", {}),
+        "cancel": cancel,
+        "project": prepared.get("project"),
+    }
+    for key, value in runtime.items():
+        if key != "diagnostic":
+            call[key] = value
+    # Build the request digest the same way the adapter will, so a receipt can be checked
+    # even when the adapter rejects the call before writing a file.
+    request = request_document(call)
+    rejection = adapter.reject(call)
+    if rejection is not None:
+        _settle(node, states, events, status="failed", diagnostics=[rejection], inputs=values)
+        return
+    if not pending:
+        events.emit(instance=path, attempt=attempt, status="running", origin="scheduler")
+    if pending and attempt_dir.exists():
+        outcome = load_outcome(attempt_dir, request)
+    else:
+        try:
+            outcome = adapter.execute(call)
+        except OSError as exc:
+            if attempt_dir.exists():
+                refuse("resume.uncertain", f"Cannot confirm whether the command finished: {exc}", attempt_dir)
+            outcome = {"started": False, "diagnostics": [{
+                "code": "module.start", "message": f"Could not start the module: {exc}",
+            }]}
+        save_outcome(attempt_dir, request, outcome)
+    retries = node.get("retries", draft["execution"].get("retries", 0))
+    _accept(
+        {**node, "retry_limit": retries}, capability, call, request, outcome, attempt_dir, run_dir,
+        states, published, events, inputs=values,
+    )
+
+
+def _accept(node, capability, call, request, outcome, attempt_dir, run_dir, states, published, events, *, inputs):
+    path = node["path"]
+    log = _log(attempt_dir, run_dir)
+    started = bool(outcome.get("started"))
+    if not started:
+        _settle(
+            node, states, events, status="failed", attempt=call["attempt"], started=False, log=log,
+            diagnostics=outcome.get("diagnostics") or [{
+                "code": "module.port",
+                "message": f"Instance {path!r} was rejected before it started.",
+            }],
+            inputs=inputs,
+        )
+        return
+    if outcome.get("killed") in {"cancelled", "interrupted"}:
+        status = outcome["killed"]
+        code = "module.cancelled" if status == "cancelled" else "module.timeout"
+        message = "The module was cancelled." if status == "cancelled" else "The module exceeded its time limit."
+        _settle(
+            node, states, events, status=status, attempt=call["attempt"], started=True,
+            returncode=outcome.get("returncode"), diagnostics=[{"code": code, "message": message}],
+            inputs=inputs, log=log,
+        )
+        return
+    returncode = outcome.get("returncode")
+    if returncode not in (0, None):
+        _settle(
+            node, states, events, status="failed", attempt=call["attempt"], started=True, returncode=returncode,
+            diagnostics=[{
+                "code": "module.exit",
+                "message": f"The module process exited with status {returncode}.",
+            }],
+            inputs=inputs, log=log,
+        )
+        return
+    problems = verify_response(outcome.get("response"), request)
+    if problems:
+        _settle(
+            node, states, events, status="failed", attempt=call["attempt"], started=True, returncode=returncode,
+            diagnostics=problems, inputs=inputs, log=log,
+        )
+        return
+    response = outcome["response"]
+    if response["status"] != "succeeded":
+        _settle(
+            node, states, events, status="failed", attempt=call["attempt"], started=True, returncode=returncode,
+            diagnostics=response.get("diagnostics") or [{
+                "code": "module.failed",
+                "message": f"Instance {path!r} failed.",
+            }],
+            inputs=inputs, log=log,
+        )
+        return
+    port_problems = output_problems(capability, response.get("outputs") or {})
+    if port_problems:
+        _settle(
+            node, states, events, status="failed", attempt=call["attempt"], started=True, returncode=returncode,
+            diagnostics=port_problems[:4], inputs=inputs, log=log,
+        )
+        return
+    outputs = {}
+    for name, value in response["outputs"].items():
+        published[(path, name)] = value
+        outputs[name] = value
+    state = _settle(
+        node, states, events, status="succeeded", attempt=call["attempt"], started=True, returncode=returncode,
+        diagnostics=response.get("diagnostics") or [], inputs=inputs, outputs=outputs, log=log,
+    )
+    if response.get("origin"):
+        state["origin"] = response["origin"]
+
+
+def _publish_boundaries(draft, members, remaining, states, boundary_state, published, events):
+    pending = set(remaining)
+    exports = draft.get("output_maps") or []
+    for boundary in draft.get("boundaries") or []:
+        path = boundary["path"]
+        if path in boundary_state:
+            continue
+        internal = [name for name in draft["order"] if name in members[path]]
+        if any(name in pending or name not in states for name in internal):
+            continue
+        failed = next((name for name in internal if states[name]["status"] != "succeeded"), None)
+        owned = [item for item in exports if item["boundary"] == path]
+        source = path
+        code = "module.blocked"
+        if not internal:
+            message = f"Boundary {path!r} has no internal instances."
+        elif failed:
+            source = _root(failed, states, boundary_state)
+            message = f"Boundary {path!r} is blocked by {source}."
+        elif any((item["source"], item["source_port"]) not in published for item in owned):
+            code = "module.port"
+            message = f"Boundary {path!r} is missing an exported port."
+        else:
+            for item in owned:
+                published[path, item["port"]] = published[item["source"], item["source_port"]]
+            message = None
+        _settle(
+            {"path": path, "capability": "boundary"}, boundary_state, events,
+            status="blocked" if message else "succeeded", blocked_by=source if message else None,
+            diagnostics=[{"code": code, "message": message, "source": source}] if message else [],
+        )
+
+
+def _predecessors(draft: dict, members: dict) -> dict[str, list[str]]:
+    found = {path: [] for path in draft["order"]}
+    for edge in draft["edges"]:
+        target = edge["target"]
+        if target not in found:
+            continue
+        # Only consumers outside the producer's boundary wait for its public
+        # commit. An edge entering a composite must wait for the actual source.
+        source = edge["source"]
+        via = edge.get("via")
+        if via and source in members[via]:
+            source = via
+        if source not in found[target]:
+            found[target].append(source)
+    for node in draft["nodes"]:
+        for need in node.get("needs") or []:
+            if need not in found[node["path"]]:
+                found[node["path"]].append(need)
+    return found
+
+
+def _ready(preds, states, boundary_state, nodes, boundaries) -> bool:
+    for pred in preds:
+        if pred in nodes and (pred not in states or states[pred]["status"] not in _TERMINAL):
+            return False
+        if pred in boundaries and pred not in boundary_state:
+            return False
+        if pred not in nodes and pred not in boundaries:
+            return False
+    return True
+
+
+def _unsuccessful(preds, states, boundary_state):
+    for pred in preds:
+        if _status(pred, states, boundary_state) != "succeeded":
+            return pred
+    return None
+
+
+def _status(name, states, boundary_state):
+    if name in states:
+        return states[name]["status"]
+    if name in boundary_state:
+        return boundary_state[name]["status"]
+    return None
+
+
+def _root(name, states, boundary_state):
+    state = states.get(name) or boundary_state.get(name) or {}
+    return state.get("blocked_by") or name
+
+
+def retryable(diagnostics):
+    return bool(diagnostics and diagnostics[0]["code"] in {
+        "module.start", "module.exit", "module.exception", "command.exit",
+    })
+
+
+def _settle(node, states, events, *, status, diagnostics, attempt=0, started=False,
+           returncode=None, inputs=None, outputs=None, blocked_by=None, log=None):
+    state = {
+        "instance": node["path"],
+        "capability": node["capability"],
+        "status": status,
+        "attempt": attempt,
+        "started": started,
+        "returncode": returncode,
+        "diagnostics": diagnostics,
+        "inputs": inputs or {},
+        "outputs": outputs or {},
+        "log": log,
+    }
+    if blocked_by:
+        state["blocked_by"] = blocked_by
+    states[node["path"]] = state
+    fields = {
+        "instance": node["path"],
+        "attempt": attempt,
+        "status": status,
+        "origin": "scheduler" if node["capability"] == "boundary" else "controller",
+    }
+    if status == "failed" and 0 < attempt <= node.get("retry_limit", 0) and retryable(diagnostics):
+        state["retry"] = fields["retry"] = True
+    if returncode is not None:
+        fields["returncode"] = returncode
+    if diagnostics:
+        fields["diagnostics"] = diagnostics
+    if diagnostics and diagnostics[0].get("code"):
+        fields["code"] = diagnostics[0]["code"]
+    if blocked_by:
+        fields["source"] = blocked_by
+    if log:
+        fields["log"] = log
+    events.emit(**fields)
+    return state
+
+
+def _log(attempt_dir: Path, run_dir: Path) -> str | None:
+    stdout = attempt_dir / "stdout.log"
+    if not stdout.is_file():
+        return None
+    try:
+        return stdout.relative_to(run_dir).as_posix()
+    except ValueError:
+        return None

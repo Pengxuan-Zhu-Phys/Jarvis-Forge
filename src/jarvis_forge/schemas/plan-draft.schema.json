@@ -32,7 +32,8 @@
       "required": ["plan", "cases"],
       "properties": {
         "plan": {"type": "string", "minLength": 1},
-        "cases": {"type": "array", "items": {"type": "string", "minLength": 1}}
+        "cases": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "partial": {"type": "boolean"}
       }
     },
     "cases": {"type": "array", "items": {"$ref": "#/$defs/case"}},

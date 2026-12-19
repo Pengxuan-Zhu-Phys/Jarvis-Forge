@@ -248,14 +248,30 @@ def run(ctx: typer.Context,
 def history(ctx: typer.Context,
             suite: Optional[str] = typer.Option(None, "--suite", help="Filter by stable suite ID.", metavar="<str>")):
     """List all runs, including failed or unfinished runs."""
-    emit(ctx, "history", runs=ctx.obj.home.history(suite))
+    runs = ctx.obj.home.history(suite)
+    if suite is None:
+        from .verification.sessions import list_runs
+        runs = [*runs, *list_runs(Path.cwd())]
+    emit(ctx, "history", runs=runs)
 
 
 def show(ctx: typer.Context,
          run_id: str = typer.Argument(..., help="Exact run ID.", metavar="<run_id>"),
          step: Optional[str] = typer.Option(None, "--step", help="Show one step record.", metavar="<str>")):
     """Show a run or one completed step."""
-    result = ctx.obj.home.show(run_id)
+    try:
+        result = ctx.obj.home.show(run_id)
+    except ForgeError as original:
+        from .verification.errors import VerificationError
+        from .verification.sessions import show_run
+        try:
+            found = show_run(Path.cwd(), run_id, step)
+        except VerificationError as exc:
+            raise ForgeError(str(exc), details={"diagnostics": [item.to_dict() for item in exc.diagnostics]}) from exc
+        if found is None:
+            raise original
+        emit(ctx, "show", **found)
+        return
     if step is not None:
         identifier(step)
         if result.get("kind") in {"build", "workflow"}:
@@ -281,6 +297,18 @@ def logs(ctx: typer.Context,
     """Read one archived stdout or stderr stream."""
     if stream not in {"stdout", "stderr"} or (follow and ctx.obj.as_json):
         raise ForgeError("Use --stream stdout|stderr; --follow and --json are mutually exclusive.")
+    from .verification.errors import VerificationError
+    from .verification.sessions import log_text
+    try:
+        owned = log_text(Path.cwd(), run_id, step, stream)
+    except VerificationError as exc:
+        raise ForgeError(str(exc), details={"diagnostics": [item.to_dict() for item in exc.diagnostics]}) from exc
+    if owned is not None:
+        if ctx.obj.as_json:
+            emit(ctx, "logs", run_id=run_id, step=step, stream=stream, text=owned)
+        else:
+            sys.stdout.write(owned)
+        return
     identifier(step)
     run_dir = ctx.obj.home.run_path(run_id)
     run = ctx.obj.home.show(run_id)
@@ -354,6 +382,8 @@ app.add_typer(bench_app, name="bench", rich_help_panel="Acceptance")
 app.add_typer(suite_app, name="suite", rich_help_panel="Acceptance")
 app.add_typer(playlist_app, name="playlist", rich_help_panel="Acceptance")
 app.add_typer(dashboard_app, name="dashboard", rich_help_panel="Acceptance")
+from .verification_cli import register as register_verification
+register_verification(app)
 app.add_typer(runs_app)
 app.add_typer(setup_app)
 
@@ -469,4 +499,3 @@ def _usage_error(error, prog):
         matches = get_close_matches(name, choices, n=1, cutoff=0.45)
         hint = f"Did you mean: {prefix} {matches[0]}?" if matches else f"{prefix} -h"
     return ForgeError(f"Unknown command: {prefix} {name}.", hint=hint)
-

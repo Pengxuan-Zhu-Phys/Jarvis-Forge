@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jarvis-forge.local/schemas/module-result-v1.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "instance", "attempt", "status", "outputs", "diagnostics", "request_digest", "input_digest"],
+  "properties": {
+    "schema": {"const": "jforge.module.result/1"},
+    "instance": {"type": "string", "minLength": 1},
+    "attempt": {"type": "integer", "minimum": 1},
+    "status": {"enum": ["succeeded", "failed", "blocked", "cancelled", "interrupted"]},
+    "outputs": {"type": "object"},
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": {"type": "string", "minLength": 1},
+          "message": {"type": "string", "minLength": 1},
+          "port": {"type": "string"},
+          "source": {"type": "string"},
+          "actual": true,
+          "expected": true
+        },
+        "additionalProperties": false
+      }
+    },
+    "request_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "input_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "origin": {"type": "string"}
+  }
+}

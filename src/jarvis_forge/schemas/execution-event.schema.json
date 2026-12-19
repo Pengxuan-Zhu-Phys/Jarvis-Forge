@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jarvis-forge.local/schemas/execution-event-v1.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "run", "seq", "time", "instance", "attempt", "status", "origin"],
+  "properties": {
+    "schema": {"const": "jforge.event/1"},
+    "run": {"type": "string", "minLength": 1},
+    "seq": {"type": "integer", "minimum": 1},
+    "time": {"type": "string", "minLength": 1},
+    "instance": {"type": "string", "minLength": 1},
+    "attempt": {"type": "integer", "minimum": 0},
+    "status": {"enum": ["queued", "running", "succeeded", "failed", "blocked", "cancelled", "interrupted"]},
+    "origin": {"type": "string", "minLength": 1},
+    "code": {"type": "string"},
+    "returncode": {"type": "integer"},
+    "diagnostics": {"type": "array", "items": {"type": "object", "required": ["code", "message"]}},
+    "retry": {"type": "boolean"},
+    "log": {"type": "string"},
+    "source": {"type": "string"}
+  }
+}

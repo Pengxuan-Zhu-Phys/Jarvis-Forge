@@ -182,7 +182,10 @@ def _assemble(parsed, plan_name, case_ids, limits: Limits, diagnostics: Diagnost
     _require_files(parsed, built, diagnostics)
     if diagnostics:
         diagnostics.raise_if_any()
-    return _document(parsed, selected_name, chosen, variants, closures, built)
+    return _document(
+        parsed, selected_name, chosen, variants, closures, built,
+        partial=case_ids is not None,
+    )
 
 
 def _variants(parsed, chosen: list[str], limits: Limits) -> list | None:
@@ -633,7 +636,7 @@ def _resource_ids(node) -> set[str]:
     return set()
 
 
-def _document(parsed, plan_name, chosen, variants, closures, built: _Built) -> dict:
+def _document(parsed, plan_name, chosen, variants, closures, built: _Built, *, partial: bool = False) -> dict:
     by_display = {instance.display: instance for instance in built.instances.values()}
     token_path = {instance.token: instance.display for instance in built.instances.values()}
     needs_for = _needs_by_token(parsed, built)
@@ -687,7 +690,11 @@ def _document(parsed, plan_name, chosen, variants, closures, built: _Built) -> d
             "path": parsed.document.path,
             "digest": parsed.document.digest,
         },
-        "selection": {"plan": plan_name, "cases": list(chosen)},
+        "selection": {
+            "plan": plan_name,
+            "cases": list(chosen),
+            **({"partial": True} if partial else {}),
+        },
         "cases": _cases(parsed, chosen, variants, built),
         "calls": _calls(parsed, built),
         "nodes": nodes,

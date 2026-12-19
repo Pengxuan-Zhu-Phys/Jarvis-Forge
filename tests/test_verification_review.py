@@ -1816,6 +1816,10 @@ def test_sdist_collects_verification_tests_away_from_the_worktree(tmp_path):
         archive.extractall(tmp_path / "unpacked", **options)
     assert "tests/verification_examples.py" in names
     assert "tests/test_verification_plan.py" in names
+    assert "tests/test_verification_deliver.py" in names
+    assert "tests/metadata/verification-deliver.yaml" in names
+    assert "tests/test_verification_phase_a.py" in names
+    assert "tests/metadata/verification-phase-a.yaml" in names
     unpacked = next((tmp_path / "unpacked").iterdir())
     env = os.environ.copy()
     env["PYTHONPATH"] = str(unpacked / "src")
@@ -1824,6 +1828,8 @@ def test_sdist_collects_verification_tests_away_from_the_worktree(tmp_path):
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
          "tests/test_verification_yaml.py", "tests/test_verification_project.py",
          "tests/test_verification_plan.py", "tests/test_verification_review.py",
+         "tests/test_verification_run.py", "tests/test_verification_integrity.py",
+         "tests/test_verification_deliver.py", "tests/test_verification_phase_a.py",
          "-k", "not sdist"],
         cwd=unpacked,
         capture_output=True,
@@ -1834,13 +1840,55 @@ def test_sdist_collects_verification_tests_away_from_the_worktree(tmp_path):
     assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]
     with zipfile.ZipFile(next((root / "dist").glob("*.whl"))) as wheel:
         packaged = set(wheel.namelist())
+        wheel_tree = tmp_path / "installed"
+        wheel.extractall(wheel_tree)
         assert "jarvis_forge/verification/__init__.py" in packaged
         assert "jarvis_forge/verification/plan_links.py" in packaged
         assert "compile_target" in wheel.read("jarvis_forge/verification/__init__.py").decode()
         descriptor = wheel.read("jarvis_forge/verification/descriptors/forge.yaml").decode()
         assert "python.call" in descriptor
+        assert "command.run" in descriptor
+        assert "json.select" in descriptor
+        assert "package.inspect" in descriptor
+        for name in (
+            "jarvis_forge/verification/adapters/command_run.py",
+            "jarvis_forge/verification/adapters/json_select.py",
+            "jarvis_forge/verification/adapters/package_inspect.py",
+            "jarvis_forge/verification/package_probe.py",
+            "jarvis_forge/verification/checkpoint.py",
+            "jarvis_forge/verification_cli.py",
+            "jarvis_forge/verification/scaffold.py",
+            "jarvis_forge/schemas/execution-plan.schema.json",
+        ):
+            assert name in packaged
         schema = wheel.read("jarvis_forge/schemas/plan-draft.schema.json").decode()
         assert "jforge.verification.plan-draft/1" in schema
         assert "jforge.verification.playlist-draft/1" in wheel.read(
             "jarvis_forge/schemas/playlist-draft.schema.json").decode()
         assert all(not name.startswith("tests/") for name in packaged)
+    env["PYTHONPATH"] = str(wheel_tree)
+    script = tmp_path / "outside_arithmetic.py"
+    script.write_text(
+        "import sys\n"
+        "from pathlib import Path\n"
+        "import jarvis_forge.verification as verification\n"
+        "assert Path(verification.__file__).resolve().is_relative_to(Path.cwd() / 'installed')\n"
+        "from jarvis_forge.verification import create_project, run_target\n"
+        "root = Path(sys.argv[1])\n"
+        "project = create_project(root / 'demo')\n"
+        "result = run_target(project / 'bin' / 'arithmetic.yaml', cwd=project, root=root / 'runs')\n"
+        "observed = result['cases'][0]['observations']['value']['value']\n"
+        "assert observed == 3, observed\n"
+        "assert 'pytest' not in sys.modules\n"
+        "assert 'jarvis_hep' not in sys.modules\n",
+        encoding="utf-8",
+    )
+    outside = subprocess.run(
+        [sys.executable, str(script), str(tmp_path / "subject")],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=env,
+    )
+    assert outside.returncode == 0, outside.stdout[-2000:] + outside.stderr[-2000:]

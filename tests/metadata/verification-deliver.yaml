@@ -1,0 +1,520 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: verification-delivery
+  preconditions: Tests use a temporary directory, a temporary home, and a local
+    catalog fixture. They do not install software or contact the network.
+definitions:
+- id: forge.verification.project-create-refuses-a-second-copy
+  title: Create one runnable project and refuse a second copy
+  purpose: An empty directory becomes a playlist plus one arithmetic record, and a
+    second create leaves that project unchanged.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_create_refuses_a_second_copy
+  scenario:
+    inputs:
+      suite: a temporary directory
+    action: Create a project, then create the same path and an illegal name again.
+  criteria:
+  - id: contract
+    expected: The first create writes the playlist, record, and empty modules, data,
+      and deps directories. The second create raises project.exists. An illegal name
+      raises project.name. The tree contains no machine path or credential.
+    verification: automated
+  failure_meaning: Project creation could overwrite user work or publish a machine path.
+  limitations:
+  - Covers one local directory, not a race between two creators.
+  review:
+    status: draft
+- id: forge.verification.fetch-digest-and-partial-resume
+  title: Check a catalog digest and resume a partial copy
+  purpose: Fetch publishes one project only after the archive digest matches, and a
+    matching partial copy continues from the bytes already received.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_fetch_checks_digest_and_resumes_a_partial_copy
+  scenario:
+    inputs:
+      suite: a local catalog fixture
+    action: Fetch with a forged digest, a foreign partial origin, then a matching partial copy.
+  criteria:
+  - id: contract
+    expected: A forged digest and a foreign origin leave the destination absent. A
+      matching partial copy publishes the project, records the catalog digest, and a
+      second fetch raises project.exists.
+    verification: automated
+  failure_meaning: A fetch could publish a damaged archive or replace an existing project.
+  limitations:
+  - The catalog is a local fixture. No network download is performed.
+  review:
+    status: draft
+- id: forge.verification.catalog-rejects-conflicts-and-escapes
+  title: Reject catalog conflicts, escapes, secrets, and history
+  purpose: A published archive must not leave the catalog, follow a link, carry a
+    credential, embed a machine path, or include local run history.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_catalog_rejects_conflicts_escapes_and_secrets
+  scenario:
+    inputs:
+      suite: a local catalog fixture and hostile archives
+    action: List a conflicting catalog, fetch an escaping member and a symlink, then pack a secret, an absolute path, and a run directory.
+  criteria:
+  - id: contract
+    expected: Conflicts, path escapes, symlink members, secrets, absolute paths, and
+      .jforge history are refused. No destination or escaped file is written.
+    verification: automated
+  failure_meaning: A delivery could publish another user's files, credentials, or run history.
+  limitations:
+  - Archive members are local tar fixtures, not a remote object store.
+  review:
+    status: draft
+- id: forge.verification.moved-project-and-standalone-card
+  title: Keep a moved project and a copied card runnable
+  purpose: A missing import or resource is refused before execution, and a card still
+    runs after the playlist is removed or the card is copied alone.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_moved_project_and_standalone_card_stay_runnable
+  scenario:
+    inputs:
+      suite: a generated project copied to another directory
+    action: Compile a missing module, run a missing resource, corrupt the playlist, and run a copied card.
+  criteria:
+  - id: contract
+    expected: The missing module is schema.invalid. The missing resource is path.invalid
+      and creates no run. The card compiles and runs while the playlist is unreadable.
+      The copied card observes 3 and has no accepted field.
+    verification: automated
+  failure_meaning: A card could depend on its playlist or hide a missing input inside a run.
+  limitations:
+  - The copied card uses the standard-library operator module already visible to Python.
+  review:
+    status: draft
+- id: forge.verification.cli-target-paths
+  title: Resolve short, relative, absolute, and spaced targets
+  purpose: Validate accepts a record path, a project-relative path, a short name, and
+    a playlist without writing a run.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_cli_resolves_short_relative_absolute_and_spaced_paths
+  scenario:
+    inputs:
+      suite: a project under a directory whose name contains a space
+    action: Validate the absolute record, the relative record, the short name, and the playlist.
+  criteria:
+  - id: contract
+    expected: Each validate call exits 0, names the arithmetic record or the demo
+      playlist, and leaves no .jforge directory.
+    verification: automated
+  failure_meaning: A user could not point the command at a record outside a simple relative path.
+  limitations:
+  - Covers validate only. Run uses the same locator.
+  review:
+    status: draft
+- id: forge.verification.cli-rejects-bad-selection
+  title: Refuse unknown arguments, unknown plans, and empty selections
+  purpose: A request that cannot name a declared plan or case stops before a run directory exists.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_cli_rejects_unknown_arguments_bad_plans_and_empty_selection
+  scenario:
+    inputs:
+      suite: a generated project
+    action: Pass an unknown option, an unknown plan, an unknown case, an empty case list, and a duplicate create.
+  criteria:
+  - id: contract
+    expected: Each refusal exits 2. The unknown plan and case write no .jforge directory.
+      An empty case list reports select.empty. Creating an existing project exits 2.
+    verification: automated
+  failure_meaning: A bad selection could execute a different plan or look like a recorded failure.
+  limitations:
+  - Repeated --case values are covered as one rejected id, not as a long list.
+  review:
+    status: draft
+- id: forge.verification.validate-without-network-software-or-home
+  title: Validate with no network, target software, or writable home
+  purpose: Static validation does not import user code, contact the network, or write a home directory.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_validate_is_static_without_network_software_or_home
+  scenario:
+    inputs:
+      suite: a record whose command name is not installed
+    action: Block socket connections, point HOME at a file, and validate the record.
+  criteria:
+  - id: contract
+    expected: Validate exits 0, reports the declared case, reports discovery as
+      unavailable, and writes no project run directory.
+    verification: automated
+  failure_meaning: Validation could require a network, a target binary, or a writable home.
+  limitations:
+  - Native discovery stays unavailable. Pytest and CTest adapters are not part of this batch.
+  review:
+    status: draft
+- id: forge.verification.missing-check-does-not-fall-back
+  title: Refuse check when the fast plan is absent
+  purpose: A playlist or card without plans.check must not run another plan.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_missing_check_plan_does_not_run_another_plan
+  scenario:
+    inputs:
+      suite: a project whose only record declares daily
+    action: Request check for the playlist and for the card.
+  criteria:
+  - id: contract
+    expected: Both calls exit 2, print no check progress line, and create no run directory.
+    verification: automated
+  failure_meaning: Check could silently execute the daily plan.
+  limitations:
+  - The record declares one case. A mixed playlist with one valid check member is refused as a whole.
+  review:
+    status: draft
+- id: forge.verification.card-and-playlist-observe-the-same-sum
+  title: Give a card and its playlist the same addition
+  purpose: Running the playlist and running the card use the same execution path and observe 3.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_card_and_playlist_report_the_same_addition
+  scenario:
+    inputs:
+      suite: the generated arithmetic project
+    action: Run the playlist, then run arithmetic.yaml.
+  criteria:
+  - id: contract
+    expected: Both runs pass, neither is accepted, both observe 3, and the run ids differ.
+    verification: automated
+  failure_meaning: A card could inherit playlist settings or produce a different result.
+  limitations:
+  - Compares one addition case, not every future record type.
+  review:
+    status: draft
+- id: forge.verification.dry-run-has-no-side-effects
+  title: Preview a run without writing it
+  purpose: Dry-run freezes nothing under the project and does not change the selected plan.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_dry_run_writes_no_run_and_changes_no_selection
+  scenario:
+    inputs:
+      suite: the generated arithmetic project
+    action: Run with --dry-run --no-install, then check with --dry-run.
+  criteria:
+  - id: contract
+    expected: The project file list is unchanged. The run preview names daily and the
+      check preview names check. Neither preview is blocked and neither prints run progress.
+    verification: automated
+  failure_meaning: A preview could install software, execute a case, or switch the selected plan.
+  limitations:
+  - Install gap details beyond the prepared binding reasons belong to a later batch.
+  review:
+    status: draft
+- id: forge.verification.json-progress-and-failed-exit
+  title: Keep JSON, progress, and a failed exit apart
+  purpose: A failing run prints one JSON object, sends progress to stderr, and keeps the actual value.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_json_progress_and_exit_codes
+  scenario:
+    inputs:
+      suite: an arithmetic record whose expected value is 4
+    action: Run the card and then ask for its daily status.
+  criteria:
+  - id: contract
+    expected: The run exits 1 with one JSON object and stderr equal to run. The stored
+      actual value is 3 and the expected value is 4. Daily status of that card exits 1.
+    verification: automated
+  failure_meaning: A caller could not tell a failed assertion from a usage error or lose the actual value.
+  limitations:
+  - Covers one assertion failure, not every module failure code.
+  review:
+    status: draft
+- id: forge.verification.legacy-commands-remain-addressable
+  title: Keep the existing command panels
+  purpose: The new project and validate commands appear without removing or reordering the production panels.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_legacy_commands_remain_addressable
+  scenario:
+    inputs:
+      suite: the installed jforge command
+    action: Read the root help and the test help.
+  criteria:
+  - id: contract
+    expected: Root help keeps apt, test, suite, playlist, history, and init in that
+      order. Removed root rows stay absent. project and validate are present. test help still starts with Usage.
+    verification: automated
+  failure_meaning: The trial commands could replace the production CLI contract.
+  limitations:
+  - Checks help text order, not every legacy subcommand's runtime behavior.
+  review:
+    status: draft
+- id: forge.verification.command-run-exit-cancel-timeout
+  title: Run an argv without a shell
+  purpose: command.run reports declared exits, unexpected exits, missing files, path escapes, timeout, and cancel.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_command_run_covers_exit_cancel_timeout_and_workdir
+  scenario:
+    inputs:
+      suite: command records whose argv is a Python -c script
+    action: Run a literal metacharacter, an expected exit, an unexpected exit, a missing file, an escaping artifact, a timeout, and a cancel.
+  criteria:
+  - id: contract
+    expected: The metacharacter is printed literally and the source record is unchanged.
+      Exit 2 can pass. Exit 3 fails as command.exit and keeps the actual code. A missing
+      file is command.missing. An escaping artifact is module.port and writes no request.
+      Timeout is interrupted. Cancel stops the producer and its consumer.
+    verification: automated
+  failure_meaning: A command could use a shell, rewrite the source tree, or hide an unexpected exit.
+  limitations:
+  - The work directory is isolated. This is not a full operating-system sandbox.
+  review:
+    status: draft
+- id: forge.verification.json-pointer-escapes-and-types
+  title: Select a JSON pointer and reject a bad type
+  purpose: json.select reads a verified document or an inline value and fails on a missing path, a bad index, a digest change, or a wrong type.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_json_pointer_covers_escapes_indexes_and_types
+  scenario:
+    inputs:
+      suite: a JSON document with an empty key, an escaped slash, and a boolean
+    action: Select an escaped pointer, an empty key, a boolean checked as an integer, a missing path, a padded index, a changed digest, and a broken document.
+  criteria:
+  - id: contract
+    expected: The escaped pointer passes as integer 7. The empty key returns 4. A
+      boolean fails as json.type. A missing path and a padded index fail as json.pointer.
+      A changed file fails as json.digest. Broken text fails as json.parse.
+    verification: automated
+  failure_meaning: A missing path could be replaced with zero or a boolean could pass as an integer.
+  limitations:
+  - Schema checks cover the declared type field, not a full JSON Schema validator.
+  review:
+    status: draft
+- id: forge.verification.package-inspect-rejects-the-wrong-distribution
+  title: Inspect a distribution without installing it
+  purpose: package.inspect records the real name, version, entry, and modules, and rejects a different body, version, entry, owner, editable install, outside origin, or missing prefix.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_package_inspect_rejects_the_wrong_distribution
+  scenario:
+    inputs:
+      suite: a local demo distribution under deps/demo
+    action: Inspect a matching distribution, change its module bytes, then inspect wrong version, entry, modules, editable, origin, and a missing prefix.
+  criteria:
+  - id: contract
+    expected: The matching distribution passes with matched true. Changed bytes keep
+      the same name and version but make the two runs incomparable as identity.content.
+      A version change on that distribution is identity.subject. Each wrong distribution
+      fails with its own package code and matched false. A missing prefix blocks the
+      case as software.missing.
+    verification: automated
+  failure_meaning: An editable install, another source tree, or a renamed wheel could pass as the declared package.
+  limitations:
+  - The probe reads distribution metadata in the current interpreter. It does not select or install Python.
+  review:
+    status: draft
+- id: forge.verification.shared-predecessor-isolates-a-failed-branch
+  title: Run a shared predecessor once and isolate a failed branch
+  purpose: One command that both branches read runs once, and a matrix assertion splits without splitting that command.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_shared_predecessor_isolates_a_failed_branch
+  scenario:
+    inputs:
+      suite: one shared command feeding a passing assertion and a failing assertion
+    action: Run both branches, then run a matrix that reads only the assertion.
+  criteria:
+  - id: contract
+    expected: The two branches are passed and failed. The shared command has one running
+      event. The matrix has two cases, one shared command, and two assertion instances.
+    verification: automated
+  failure_meaning: A failed branch could rerun a shared predecessor or collapse two matrix verdicts.
+  limitations:
+  - The shared command does not read the matrix. A command that reads the matrix is a different instance.
+  review:
+    status: draft
+- id: forge.verification.scheduler-has-no-capability-names
+  title: Keep capability names out of the scheduler
+  purpose: New modules are reached by registration. The scheduler and runner do not name a capability or the example record.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_scheduler_has_no_capability_special_cases
+  scenario:
+    inputs:
+      suite: the scheduler and runner source
+    action: Read schedule.py and run.py.
+  criteria:
+  - id: contract
+    expected: Neither file contains command.run, json.select, package.inspect, or arithmetic.
+    verification: automated
+  failure_meaning: A new module would require a special branch in the scheduler.
+  limitations:
+  - This is a source scan of two files, not a proof about every future helper.
+  review:
+    status: draft
+- id: forge.verification.one-identity-change-names-one-reason
+  title: Name one stale reason for one identity change
+  purpose: Changing an input, the record, the adapter, or the interpreter produces exactly that identity code.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_one_identity_change_names_one_stale_reason
+  scenario:
+    inputs:
+      suite: a JSON sample card and the arithmetic card
+    action: Change the sample bytes, the expected assertion, the worker digest, and the interpreter digest, one at a time.
+  criteria:
+  - id: contract
+    expected: The unchanged run is reusable. The four changes report identity.input,
+      identity.record, identity.implementation, and identity.environment, each alone.
+    verification: automated
+  failure_meaning: Status could blame the wrong identity or pile several reasons onto one edit.
+  limitations:
+  - Each factor is changed and then restored before the next factor. Simultaneous edits are not asserted here.
+  review:
+    status: draft
+- id: forge.verification.playlist-reorder-keeps-card-evidence
+  title: Keep card evidence valid when the playlist order changes
+  purpose: Reordering a playlist invalidates the playlist run and leaves the card run reusable.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_playlist_reorder_keeps_card_evidence
+  scenario:
+    inputs:
+      suite: a project with arithmetic and a second record
+    action: Run the card and the playlist, then reverse the playlist members.
+  criteria:
+  - id: contract
+    expected: The card run stays reusable. The playlist run reports identity.playlist.
+    verification: automated
+  failure_meaning: Editing the playlist order could invalidate evidence for a card that did not change.
+  limitations:
+  - The playlist identity is the playlist file digest, not a separate ordering token.
+  review:
+    status: draft
+- id: forge.verification.ordinary-and-partial-runs-are-not-acceptance
+  title: Refuse to treat an ordinary or partial run as acceptance
+  purpose: Daily evidence, a partial acceptance selection, and a complete acceptance run have different acceptance answers.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_ordinary_partial_and_failed_runs_are_not_acceptance
+  scenario:
+    inputs:
+      suite: an arithmetic record that declares daily, check, and acceptance
+    action: Run daily, query status, run one acceptance case, query status, then run the full acceptance plan.
+  criteria:
+  - id: contract
+    expected: Daily status is not accepted and reports acceptance.undefined. The partial
+      run is marked diagnostic and reports acceptance.ordinary. The full acceptance run is accepted.
+    verification: automated
+  failure_meaning: A diagnostic or ordinary run could be reported as formal acceptance.
+  limitations:
+  - The acceptance plan is the name acceptance. Release remains a separate plan name.
+  review:
+    status: draft
+- id: forge.verification.damaged-evidence-cannot-be-read
+  title: Refuse damaged, forged, foreign, and mislinked evidence
+  purpose: A missing completion, a corrupt event, a forged response, a receipt from another run, or a wrong parent link cannot be read as success.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_damaged_evidence_cannot_be_read_as_success
+  scenario:
+    inputs:
+      suite: one sealed arithmetic run and one playlist run
+    action: Remove completion, corrupt events, change a response status, swap a foreign response, and rewrite a child run id.
+  criteria:
+  - id: contract
+    expected: The missing completion is evidence.incomplete. The corrupt, forged,
+      foreign, and mislinked archives are evidence.invalid. Restoring the original bytes makes the digest match again.
+    verification: automated
+  failure_meaning: A damaged archive could be presented as a successful result.
+  limitations:
+  - The restored completion is rewritten from the result already produced by the same run.
+  review:
+    status: draft
+- id: forge.verification.resume-counts-each-step-once
+  title: Resume without repeating a finished step
+  purpose: A crash before dispatch, during execution, after the response, or before the final commit resumes in the original directory without a second count.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_resume_after_each_injected_fault_counts_once
+  scenario:
+    inputs:
+      suite: two command steps that increment files outside the project
+    action: Raise at each of the four points, resume, then damage a completed response and resume again.
+  criteria:
+  - id: contract
+    expected: Each fault resumes the same run id. Finished steps stay at one increment.
+      A damaged response prevents replay. Restoring the original bytes lets the controller finish without repeating either step.
+    verification: automated
+  failure_meaning: Resume could double-count a case or publish the same step twice.
+  limitations:
+  - Faults are injected by tests. The product has no fault-injection switch.
+  review:
+    status: draft
+- id: forge.verification.resume-refuses-a-changed-binding
+  title: Refuse resume when the record or interpreter changed
+  purpose: Resume keeps the frozen plan and does not rewrite the archive when an identity no longer matches.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_resume_refuses_a_changed_record_or_binding
+  scenario:
+    inputs:
+      suite: a sealed arithmetic run
+    action: Change the record text, resume, restore it, change the interpreter digest, and resume again.
+  criteria:
+  - id: contract
+    expected: The record change is identity.record and the interpreter change is
+      identity.environment. The stored result text is unchanged after both refusals.
+    verification: automated
+  failure_meaning: Resume could silently adopt a new record or a new interpreter.
+  limitations:
+  - The interpreter change is a patched digest of the current executable, not a second installed Python.
+  review:
+    status: draft
+- id: forge.verification.terminal-failure-cancel-and-timeout-stay
+  title: Keep a failed, cancelled, or interrupted run as it was
+  purpose: Resume of a finished unsuccessful run returns the same status and does not start a new attempt.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_terminal_failure_cancel_and_timeout_stay_put
+  scenario:
+    inputs:
+      suite: a failing assertion, a short timeout, and a cancelled sleep
+    action: Resume each finished run.
+  criteria:
+  - id: contract
+    expected: The failed run stays failed, the timeout stays interrupted, and the
+      cancel stays cancelled. resumed is false and the event count does not grow.
+    verification: automated
+  failure_meaning: Resume could turn a failure into a new success or count the case again.
+  limitations:
+  - These runs already have a completion file. An incomplete failure is covered by the fault-injection test.
+  review:
+    status: draft
+- id: forge.verification.demo-failure-compare-and-resume
+  title: Exercise the project commands through failure, compare, and resume
+  purpose: The command sequence creates a project, checks and runs it, shows history and logs, then locates a stale record, a failed actual value, a comparison, and a recovered run.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_demo_project_failure_compare_and_resume
+  scenario:
+    inputs:
+      suite: an empty temporary directory
+    action: Create demo, list, validate, check, and run the project and the card, then change the expected value and resume an interrupted run.
+  criteria:
+  - id: contract
+    expected: The first commands exit 0. After the expected value changes, daily status
+      reports identity.record before the next run. The failed run keeps actual 3.
+      Compare without --check exits 0 and with --check exits 1. Resume of the old run
+      is refused. A crash before dispatch resumes the same run id, and a later full run is a different id.
+    verification: automated
+  failure_meaning: The documented user path could not show a stale reason, a comparison, or a recovered run.
+  limitations:
+  - Uses a temporary home and a local project. It does not fetch an official catalog.
+  review:
+    status: draft

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jarvis-forge.local/schemas/module-request-v1.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "instance",
+    "attempt",
+    "type",
+    "inputs",
+    "uses",
+    "contract",
+    "implementation",
+    "context",
+    "request_digest", "input_digest",
+    "origins"
+  ],
+  "properties": {
+    "schema": {"const": "jforge.module.request/1"},
+    "instance": {"type": "string", "minLength": 1},
+    "attempt": {"type": "integer", "minimum": 1},
+    "type": {"type": "string", "minLength": 1},
+    "inputs": {"type": "object"},
+    "uses": {"type": "object", "additionalProperties": {"type": "string"}},
+    "contract": {"type": "object"},
+    "implementation": {"type": "object"},
+    "context": {
+      "type": "object", "required": ["run", "plan_digest", "work"],
+      "properties": {
+        "run": {"type": "string", "minLength": 1},
+        "plan_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "work": {"const": "work"}
+      }
+    },
+    "request_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "input_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "origins": {"type": "object"}
+  }
+}

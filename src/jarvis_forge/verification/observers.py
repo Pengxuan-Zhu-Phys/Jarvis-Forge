@@ -1,0 +1,117 @@
+"""Turn a finished target into a case execution, assertion, and verdict.
+
+The scheduler does not know these rules. An assertion adapter records the
+comparison; every other capability only reports whether the call finished.
+"""
+
+from __future__ import annotations
+
+
+class _Generic:
+    def execution(self, state: dict) -> str:
+        status = state.get("status")
+        return "succeeded" if status == "succeeded" else (status or "failed")
+
+    def assertions(self, state: dict) -> list:
+        del state
+        return []
+
+
+class _AssertEqual:
+    capability = "assert.equal"
+
+    def execution(self, state: dict) -> str:
+        if state.get("status") == "succeeded" or _code(state) == "assert.unequal":
+            return "succeeded"
+        return state.get("status") or "failed"
+
+    def assertions(self, state: dict) -> list:
+        diagnostic = _diagnostic(state, "assert.unequal")
+        inputs = state.get("inputs") or {}
+        if state.get("status") == "succeeded":
+            return [{
+                "op": "equal",
+                "actual": inputs.get("actual"),
+                "expected": inputs.get("expected"),
+                "passed": True,
+            }]
+        if diagnostic is None:
+            return []
+        return [{
+            "op": "equal",
+            "actual": diagnostic.get("actual", inputs.get("actual")),
+            "expected": diagnostic.get("expected", inputs.get("expected")),
+            "passed": False,
+        }]
+
+
+def evaluate(execution, assertions, require, observations, missing_evidence):
+    """Keep the state of the executed target separate from the case verdict."""
+    if execution != "succeeded":
+        return "failed", None
+    for item in assertions:
+        if not item["passed"]:
+            return "failed", {"code": "assert.unequal", "message": "actual and expected differ."}
+    for name, obs in observations.items():
+        if obs.get("missing"):
+            return "failed", {"code": "case.observation", "message": f"Missing observation {name!r}."}
+        if isinstance(obs.get("compare"), dict):
+            return "failed", {"code": "case.reference",
+                              "message": f"No verified reference for observation {name!r}."}
+    if missing_evidence:
+        return "failed", {"code": "case.evidence", "message": "A declared evidence port is missing."}
+    if assertions:
+        return "passed", None
+    if require == "complete":
+        return "reported", None
+    return "failed", {"code": "case.no-criterion", "message": "A passing verdict requires a checked assertion."}
+
+
+def aggregate(statuses):
+    """Combine record and playlist outcomes without turning reports into failures."""
+    if not statuses:
+        return "failed"
+    for status in ("cancelled", "interrupted", "invalid", "failed", "blocked", "reported"):
+        if status in statuses:
+            return "failed" if status in ("invalid", "blocked") else status
+    return "passed" if all(item == "passed" for item in statuses) else "failed"
+
+
+def observer_for(capability: str):
+    if capability == _AssertEqual.capability:
+        return _AssertEqual()
+    return _Generic()
+
+
+def _code(state: dict) -> str:
+    diagnostics = state.get("diagnostics") or []
+    if not diagnostics:
+        return ""
+    return diagnostics[0].get("code", "")
+
+
+def _diagnostic(state: dict, code: str):
+    for item in state.get("diagnostics") or []:
+        if item.get("code") == code:
+            return item
+    return None
+
+
+def playlist_summary(members):
+    statuses = [item["status"] for item in members]
+    return {
+        "status": aggregate(statuses),
+        "members": sum(bool(item["card"]) for item in members),
+        "started": sum("run_id" in item for item in members),
+        **{status: statuses.count(status) for status in (
+            "passed", "reported", "failed", "cancelled", "interrupted", "invalid", "blocked"
+        )},
+    }
+
+
+def member_event_status(status):
+    if status in {"passed", "reported"}:
+        return "succeeded"
+    if status in {"cancelled", "interrupted"}:
+        return status
+    return "failed"

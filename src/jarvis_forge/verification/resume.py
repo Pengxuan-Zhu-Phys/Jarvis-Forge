@@ -1,0 +1,55 @@
+"""Continue a verified prefix of the ordinary local execution path."""
+
+from pathlib import Path
+
+from .archive import _json, _reconstruct, check_metadata, check_plan, read_events
+from .checkpoint import exclusive_run, refuse
+from .evidence import EventLog, build_result, commit_result, read_result
+from .schedule import dispatch
+from .validity import identity_reasons
+
+
+def resume_run(directory, *, project, timeout: float = 60.0, cancel=None) -> dict:
+    root = Path(directory).absolute()
+    if not root.is_dir() or root.is_symlink() or not (root / "plan.json").is_file():
+        refuse("evidence.incomplete", "Resume requires a record with a frozen plan.", root)
+    try:
+        with exclusive_run(root):
+            return _continue(root, Path(project).absolute(), timeout, cancel)
+    except (ValueError, OSError, IndexError, KeyError, TypeError, RecursionError) as exc:
+        refuse("evidence.invalid", f"Cannot resume incomplete or inconsistent evidence: {exc}", root)
+
+
+def _continue(root, project, timeout, cancel):
+    plan = _json(root, "plan.json")
+    meta = _json(root, "metadata.json")
+    if not isinstance(meta, dict) or not isinstance(meta.get("run_id"), str) or not meta["run_id"]:
+        refuse("evidence.invalid", "Missing run identity.", root)
+    check_plan(plan, meta)
+    draft = plan["draft"]
+    run_id = meta["run_id"]
+    check_metadata(meta, plan, run_id)
+    if (root / "completion.json").is_symlink():
+        refuse("evidence.invalid", "Invalid completion mark.", root)
+    completed = (root / "completion.json").exists()
+    if completed:
+        result = read_result(root)
+    prepared = {}
+    reasons = identity_reasons(plan, project, prepared=prepared)
+    if reasons:
+        refuse(reasons[0]["code"], reasons[0]["message"], plan["record"]["path"])
+    if completed:
+        return {**result, "directory": str(root), "resumed": False}
+
+    prefix = _reconstruct(root, plan, read_events(root, run_id), run_id, partial=True)
+    prepared.update(project=str(project), published=prefix["published"],
+                    implementations={m["instance"]: m["implementation"] for m in plan["modules"]})
+    graph = dispatch(
+        draft, prepared, root, EventLog(root / "events.jsonl", run_id, resume=True),
+        timeout=timeout, cancel=cancel, plan_digest=plan["digest"],
+        reused=prefix["nodes"], settled=prefix["boundaries"], active=prefix["active"],
+        attempts=prefix["attempts"],
+    )
+    result = build_result(draft, plan, graph, run_id=run_id, run_dir=root)
+    commit_result(root, result, plan["digest"])
+    return {**result, "directory": str(root), "resumed": True}

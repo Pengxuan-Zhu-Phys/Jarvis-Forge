@@ -484,9 +484,16 @@ groups:
   - tests/test_verification_project.py
   - tests/test_verification_plan.py
   - tests/test_verification_review.py
+  - tests/test_verification_run.py
+  - tests/test_verification_integrity.py
+  - tests/test_verification_deliver.py
+  - tests/test_verification_phase_a.py
   inputs:
+  - src/jarvis_forge/paths.py
+  - src/jarvis_forge/storage.py
   - src/jarvis_forge/verification/*.py
   - src/jarvis_forge/verification/modules/*.py
+  - src/jarvis_forge/verification/adapters/*.py
   - src/jarvis_forge/verification/descriptors/*.yaml
   - src/jarvis_forge/schemas/playlist.schema.json
   - src/jarvis_forge/schemas/record.schema.json
@@ -494,12 +501,27 @@ groups:
   - src/jarvis_forge/schemas/descriptor.schema.json
   - src/jarvis_forge/schemas/plan-draft.schema.json
   - src/jarvis_forge/schemas/playlist-draft.schema.json
+  - src/jarvis_forge/schemas/execution-plan.schema.json
+  - src/jarvis_forge/schemas/module-request.schema.json
+  - src/jarvis_forge/schemas/module-result.schema.json
+  - src/jarvis_forge/schemas/execution-result.schema.json
+  - src/jarvis_forge/schemas/playlist-result.schema.json
+  - src/jarvis_forge/schemas/execution-event.schema.json
   - tests/test_verification_yaml.py
   - tests/test_verification_project.py
   - tests/test_verification_plan.py
   - tests/test_verification_review.py
+  - tests/test_verification_run.py
+  - tests/test_verification_integrity.py
+  - tests/test_verification_deliver.py
+  - tests/test_verification_phase_a.py
   - tests/verification_examples.py
   - tests/metadata/verification.yaml
+  - tests/metadata/verification-run.yaml
+  - tests/metadata/verification-deliver.yaml
+  - tests/metadata/verification-phase-a.yaml
+  - src/jarvis_forge/cli.py
+  - src/jarvis_forge/verification_cli.py
   - tests/conftest.py
   - MANIFEST.in
   - tests/checker.yaml

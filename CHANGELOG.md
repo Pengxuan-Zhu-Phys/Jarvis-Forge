@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Local verification projects use `jarvis.forge.yaml` for the playlist and independent records in `bin/`. Use `jforge project create`, `fetch` or `list` with a local catalog, then `jforge validate`, `check` and `run` with an already prepared environment.
+- `jforge status` checks complete acceptance or release plans separately from diagnostic selections. `compare --check` pairs playlist members and cases, and exposes changes in assertions and observations. `history`, `show` and `logs` also work for standalone records.
+- `jforge run --resume ID` verifies the frozen plan, dependencies, logs and output files. Each configured retry has its own evidence. Recovery stops when the outcome of a previous command is uncertain.
+
 ## 1.2.10
 
 ### Added

@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jarvis-forge.local/schemas/execution-plan-v1.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "digest",
+    "record",
+    "revision",
+    "plan",
+    "selection",
+    "modules",
+    "edges",
+    "bindings",
+    "inputs",
+    "instances",
+    "draft",
+    "environment"
+  ],
+  "properties": {
+    "schema": {
+      "const": "jforge.plan/1"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "revision", "path", "digest"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "plan": {
+      "type": "string",
+      "minLength": 1
+    },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["plan", "cases"],
+      "properties": {
+        "plan": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "partial": {
+          "type": "boolean"
+        }
+      }
+    },
+    "modules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "instance",
+          "call",
+          "capability",
+          "directory",
+          "implementation",
+          "descriptor",
+          "descriptor_digest",
+          "revision",
+          "inputs",
+          "outputs",
+          "uses",
+          "needs",
+          "provider"
+        ],
+        "properties": {
+          "instance": {
+            "type": "string",
+            "minLength": 1
+          },
+          "directory": {
+            "type": "string",
+            "pattern": "^modules/[0-9]{4,}-module/0001-attempt$"
+          },
+          "implementation": {
+            "type": "object",
+            "required": ["id"],
+            "properties": {}
+          },
+          "descriptor_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "uses": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      "minItems": 1
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source", "target", "kind"],
+        "properties": {}
+      }
+    },
+    "bindings": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["id", "kind", "name", "role", "status"],
+        "properties": {
+          "status": {
+            "enum": ["blocked", "verified"]
+          }
+        }
+      }
+    },
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "status"],
+        "properties": {}
+      }
+    },
+    "instances": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["case", "variant", "call", "instance"],
+        "properties": {}
+      },
+      "minItems": 1
+    },
+    "draft": {
+      "type": "object",
+      "required": ["schema", "digest", "selection", "cases", "nodes"],
+      "properties": {}
+    },
+    "environment": {
+      "type": "object",
+      "required": ["status", "reasons"],
+      "properties": {}
+    }
+  }
+}

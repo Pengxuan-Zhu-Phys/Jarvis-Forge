@@ -22,6 +22,25 @@ def _root(path):
     return _template(path).partition("/")[0]
 
 
+def boundary_members(document):
+    """Use the compiler's bindings, never parse matrix values out of display names."""
+    members = {item["path"]: set() for item in document["boundaries"]}
+    if not members:
+        return members
+    leaves = set(document["order"])
+    for case in document["cases"]:
+        for variant in case["variants"]:
+            instances = variant["instances"]
+            for path, instance in instances.items():
+                if instance not in leaves:
+                    continue
+                parent = path.rpartition("/")[0]
+                while parent:
+                    members[instances[parent]].add(instance)
+                    parent = parent.rpartition("/")[0]
+    return members
+
+
 def _index(document, section, field, errors):
     result = {}
     for i, item in enumerate(document[section]):

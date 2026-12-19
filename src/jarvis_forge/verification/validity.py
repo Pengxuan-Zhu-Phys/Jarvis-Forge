@@ -1,0 +1,324 @@
+"""Decide whether a saved run can be reused, compared, or accepted.
+
+These three answers are separate. An ordinary passing run is evidence of
+execution. It is not formal acceptance unless the plan is ``acceptance``
+or ``release`` and every identity still matches.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from .adapters import adapter_for
+from .binding import prepare
+from .errors import VerificationError
+from .evidence import read_result
+from .planning import compile_target
+from .paths import contained
+from .identity import file_digest, strict_loads
+
+
+def assess(directory, *, project) -> dict:
+    """Read one archive and compare it with the project as it is now."""
+    directory = Path(directory)
+    project = Path(project)
+    opened = _open(directory)
+    reasons = list(opened["reasons"])
+    result = opened["result"]
+    if result is not None and result.get("schema") != "jforge.playlist-result/1":
+        reasons.extend(identity_reasons(opened["plan"], project))
+    elif result is not None:
+        reasons.extend(_playlist_reasons(result, project))
+        for member in result["members"]:
+            if member.get("result"):
+                child = assess((directory / member["result"]).parent, project=project)
+                reasons.extend(child["reuse"]["reasons"])
+    if result and result["summary"]["status"] not in {"passed", "reported"}:
+        reasons.append(_reason("execution.failed", "The run was not successful."))
+    reasons = _unique(reasons)
+    return {
+        "reuse": {"ok": not reasons, "reasons": reasons},
+        "comparable": {"ok": not reasons, "reasons": reasons},
+        "acceptance": _acceptance(result, reasons),
+        "result": result,
+    }
+
+
+def identity_reasons(plan: dict, project: Path, *, prepared=None) -> list[dict]:
+    """Name each identity that no longer matches ``plan``. One change, one code."""
+    if not isinstance(plan, dict) or "record" not in plan:
+        return [_reason("identity.record", "The frozen plan has no record identity.")]
+    record, code = contained(project, plan["record"]["path"])
+    if code or record is None or not record.is_file() or file_digest(record) != plan["record"].get("digest"):
+        return [_reason("identity.record", "The record file no longer matches the frozen plan.")]
+    draft = plan["draft"]
+    selection = draft["selection"]
+    try:
+        current = compile_target(record, cwd=project, plan=selection["plan"],
+                                 cases=selection["cases"] if selection.get("partial") else None)
+    except VerificationError as exc:
+        code = exc.diagnostics[0].code
+        reason = "identity.input" if code.startswith(("resource.", "path.")) else "identity.implementation"
+        return [_reason(reason, str(exc))]
+    if current["digest"] != draft["digest"]:
+        return [_reason("identity.implementation", "A module definition or its expanded plan changed.")]
+    fresh = prepare(current, project)
+    if prepared is not None:
+        prepared.update(fresh)
+    reasons = []
+    reasons.extend(_binding_reasons(plan.get("bindings") or {}, fresh["bindings"]))
+    reasons.extend(_resource_reasons(plan.get("inputs") or [], fresh["resources"]))
+    reasons.extend(_implementation_reasons(plan, fresh))
+    if not reasons and plan["environment"] != fresh["environment"]:
+        reasons.append(_reason("identity.environment", "The selected environment has changed."))
+    return _unique(reasons)
+
+
+def compare_results(older, newer) -> dict:
+    """Compare two archives without executing either one."""
+    left, right = _open(older), _open(newer)
+    reasons = [*left["reasons"], *right["reasons"]]
+    cases = []
+    a, b = left["result"], right["result"]
+    if a and b and a["schema"] != b["schema"]:
+        reasons.append(_reason("identity.record", "Select two records or two playlists."))
+    elif a and b and "members" in a:
+        by_card = {m["card"]: m for m in b["members"]}
+        if {m["card"] for m in a["members"]} != set(by_card):
+            reasons.append(_reason("identity.selection", "The playlists select different cards."))
+        for member in a["members"]:
+            card = member["card"]
+            other = by_card.get(card, {})
+            if not member.get("result") or not other.get("result"):
+                reasons.append(_reason("evidence.incomplete", f"Missing result for {card}."))
+                continue
+            pair = compare_results((Path(older) / member["result"]).parent, (Path(newer) / other["result"]).parent)
+            reasons.extend({**item, "card": card} for item in pair["reasons"])
+            cases.extend({**item, "card": card} for item in pair["cases"])
+    elif a and b:
+        before, after = left["plan"], right["plan"]
+        if before["record"]["digest"] != after["record"]["digest"]:
+            reasons.append(_reason("identity.record", "The two runs froze different record bytes."))
+        elif before["draft"]["selection"] != after["draft"]["selection"]:
+            reasons.append(_reason("identity.selection", "The runs select different cases or plans."))
+        elif before["draft"]["digest"] != after["draft"]["digest"]:
+            reasons.append(_reason("identity.implementation", "The expanded definitions differ."))
+        if _input_digest(before) != _input_digest(after):
+            reasons.append(_reason("identity.input", "The two runs used different input bytes."))
+        reasons.extend(_binding_difference(before, after))
+        reasons.extend(_implementation_difference(before, after))
+        if before["environment"] != after["environment"] and not reasons:
+            reasons.append(_reason("identity.environment", "The bound environments differ."))
+        first, second = ({(c["case"], c["variant"]): c for c in r["cases"]} for r in (a, b))
+        if first.keys() != second.keys():
+            reasons.append(_reason("identity.selection", "The case or variant sets differ."))
+        for key in dict.fromkeys([*first, *second]):
+            old, new = first.get(key, {}), second.get(key, {})
+            x, y = old.get("observations", {}), new.get("observations", {})
+            cases.append({
+                "case": key[0], "variant": key[1],
+                "old": old.get("verdict"), "new": new.get("verdict"),
+                "observations": {k: {"old": x.get(k), "new": y.get(k)} for k in sorted(x.keys() | y.keys())},
+                "assertions": {"old": old.get("assertions"), "new": new.get("assertions")},
+            })
+    if not cases and not reasons:
+        reasons.append(_reason("evidence.incomplete", "No comparable cases were recorded."))
+    return {
+        "comparable": not reasons,
+        "reasons": _unique(reasons),
+        "cases": cases,
+        "old": _brief(left["result"]),
+        "new": _brief(right["result"]),
+    }
+
+
+def _open(directory) -> dict:
+    directory = Path(directory)
+    plan = None
+    plan_path = directory / "plan.json"
+    if plan_path.is_file():
+        try:
+            plan = strict_loads(plan_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            plan = None
+    try:
+        result = read_result(directory)
+    except VerificationError as exc:
+        return {
+            "plan": plan,
+            "result": None,
+            "reasons": [_reason(exc.diagnostics[0].code, exc.diagnostics[0].message)],
+        }
+    return {"plan": plan, "result": result, "reasons": []}
+
+
+def _acceptance(result, reasons) -> dict:
+    if result is None:
+        return {"ok": False, "reasons": reasons or [_reason("evidence.incomplete", "The run has no readable evidence.")]}
+    if result.get("schema") == "jforge.playlist-result/1":
+        return {"ok": False, "reasons": [_reason(
+            "acceptance.undefined", "A playlist run is not an acceptance gate for every card.",
+        )]}
+    plan = result.get("context", {}).get("plan")
+    if plan not in {"acceptance", "release"}:
+        return {"ok": False, "reasons": [_reason(
+            "acceptance.undefined", f"Plan {plan!r} has no acceptance gate.",
+        )]}
+    if result.get("context", {}).get("diagnostic"):
+        return {"ok": False, "reasons": [_reason(
+            "acceptance.ordinary", "A partial selection is not formal acceptance.",
+        )]}
+    if reasons:
+        return {"ok": False, "reasons": reasons}
+    if result["environment"]["status"] != "verified":
+        return {"ok": False, "reasons": [_reason("identity.environment", "Environment was not verified.")]}
+    if result.get("summary", {}).get("status") != "passed":
+        return {"ok": False, "reasons": [_reason("acceptance.failed", "The acceptance run did not pass.")]}
+    return {"ok": True, "reasons": []}
+
+
+def _playlist_reasons(result: dict, project: Path) -> list[dict]:
+    playlist = result.get("playlist") or {}
+    path = project / playlist.get("path", "jarvis.forge.yaml")
+    if not path.is_file() or file_digest(path) != playlist.get("digest"):
+        return [_reason("identity.playlist", "The playlist file no longer matches this run.")]
+    return []
+
+
+def _binding_reasons(old: dict, new: dict) -> list[dict]:
+    reasons = []
+    for name, before in old.items():
+        after = new.get(name) or {}
+        if _tool_signature(before) == _tool_signature(after):
+            continue
+        code = _tool_code(before, after)
+        reasons.append(_reason(code, f"Tool {name!r} no longer matches the frozen binding."))
+    for name in new:
+        if name not in old:
+            reasons.append(_reason("identity.subject", f"Tool {name!r} was not part of the frozen binding."))
+    return reasons
+
+
+def _tool_code(before: dict, after: dict) -> str:
+    if before.get("kind") == "package":
+        same_name = before.get("name") == after.get("name") and before.get("version") == after.get("version")
+        if same_name and before.get("digest") != after.get("digest"):
+            return "identity.content"
+        return "identity.subject"
+    python_keys = ("interpreter_digest", "python_version", "status")
+    if "interpreter_digest" in before or "python_version" in before:
+        if any(before.get(key) != after.get(key) for key in python_keys):
+            return "identity.environment"
+    return "identity.subject"
+
+
+def _tool_signature(binding: dict):
+    sources = binding.get("sources") or {}
+    return (
+        binding.get("status"), binding.get("kind"), binding.get("name"), binding.get("version"),
+        binding.get("digest"), binding.get("interpreter_digest"), binding.get("python_version"),
+        binding.get("origin") if binding.get("kind") == "package" else None,
+        binding.get("editable"), binding.get("outside"),
+        tuple(binding.get("entries") or ()),
+        tuple(binding.get("modules") or ()),
+        tuple(sorted((key, (value or {}).get("digest")) for key, value in sources.items())),
+        binding.get("code"),
+    )
+
+
+def _resource_reasons(old: list, new: list) -> list[dict]:
+    fresh = {item.get("id"): item for item in new}
+    reasons = []
+    for item in old:
+        current = fresh.get(item.get("id")) or {}
+        if item.get("status") != current.get("status") or item.get("digest") != current.get("digest"):
+            reasons.append(_reason("identity.input", f"Input {item.get('id')!r} content changed."))
+    return reasons
+
+
+def _implementation_reasons(plan: dict, fresh: dict) -> list[dict]:
+    reasons = []
+    nodes = {node["path"]: node for node in plan["draft"]["nodes"]}
+    recorded = {item["instance"]: item.get("implementation") or {} for item in plan.get("modules") or []}
+    for path, node in nodes.items():
+        adapter = adapter_for(node["capability"])
+        if adapter is None:
+            continue
+        current = adapter.implementation(node, fresh["bindings"])
+        if _implementation_signature(recorded.get(path) or {}) != _implementation_signature(current):
+            reasons.append(_reason("identity.implementation", f"Implementation of {path!r} changed."))
+    return reasons
+
+
+def _implementation_signature(implementation: dict):
+    """Identify the adapter and its target source.
+
+    Interpreter and distribution bytes belong to the environment and subject
+    bindings. Copying them into the implementation must not add a second reason.
+    """
+    source = implementation.get("source") if isinstance(implementation.get("source"), dict) else {}
+    return (
+        implementation.get("id"),
+        implementation.get("digest"),
+        source.get("digest"),
+    )
+
+
+def _input_digest(plan: dict):
+    return tuple((item.get("id"), item.get("digest")) for item in plan.get("inputs") or [])
+
+
+def _binding_difference(older: dict, newer: dict) -> list[dict]:
+    left = older.get("bindings") or {}
+    right = newer.get("bindings") or {}
+    if set(left) != set(right):
+        return [_reason("identity.subject", "The two runs bound different tools.")]
+    reasons = []
+    for name in left:
+        if _tool_signature(left[name]) == _tool_signature(right[name]):
+            continue
+        reasons.append(_reason(
+            _tool_code(left[name], right[name]),
+            f"Tool {name!r} differs between the two runs.",
+        ))
+    return reasons
+
+
+def _implementation_difference(older: dict, newer: dict) -> list[dict]:
+    left = {item.get("instance"): item.get("implementation") or {} for item in older.get("modules") or []}
+    right = {item.get("instance"): item.get("implementation") or {} for item in newer.get("modules") or []}
+    if set(left) != set(right):
+        return [_reason("identity.implementation", "The two runs used different module instances.")]
+    reasons = []
+    for name in left:
+        if _implementation_signature(left[name]) != _implementation_signature(right[name]):
+            reasons.append(_reason("identity.implementation", f"Implementation of {name!r} differs between the two runs."))
+    return reasons
+
+
+def _brief(result):
+    if not result:
+        return None
+    context = result.get("context") or {}
+    return {
+        "run_id": result.get("run_id"),
+        "status": (result.get("summary") or {}).get("status"),
+        "record": context.get("record") or (result.get("playlist") or {}).get("name"),
+        "plan": context.get("plan", result.get("plan")),
+    }
+
+
+def _reason(code: str, message: str) -> dict:
+    return {"code": code, "message": message}
+
+
+def _unique(reasons: list[dict]) -> list[dict]:
+    found = []
+    seen = set()
+    for item in reasons:
+        key = (item.get("card"), item["code"], item["message"])
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(item)
+    return found
