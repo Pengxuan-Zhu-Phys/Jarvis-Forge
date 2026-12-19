@@ -166,8 +166,10 @@ def _bind_tool(tool: dict, draft: dict, project: Path, *, runtime=None) -> dict:
         use["tool"] == tool["id"] and use["capability"] == "python-interpreter" for use in node["uses"]
     )]
     if kind == "python" or (kind == "command" and consumers):
+        from .adapters import adapter_for
         modules = set()
         for node in consumers:
+            modules.update(getattr(adapter_for(node["capability"]), "python_modules", ()))
             for item in node["inputs"]:
                 if item["port"] == "function":
                     function = item.get("value")

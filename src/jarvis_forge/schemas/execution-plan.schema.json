@@ -73,8 +73,16 @@
             "minLength": 1
           }
         },
-        "partial": {
-          "type": "boolean"
+        "partial": {"type": "boolean"},
+        "batch": {
+          "type": "object", "additionalProperties": false,
+          "required": ["index", "count", "id", "scope"],
+          "properties": {
+            "index": {"type": "integer", "minimum": 1},
+            "count": {"type": "integer", "minimum": 1},
+            "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
+            "scope": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+          }
         }
       }
     },

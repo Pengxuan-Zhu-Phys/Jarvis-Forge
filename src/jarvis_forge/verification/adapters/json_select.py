@@ -12,7 +12,7 @@ from jsonschema import Draft202012Validator, SchemaError
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
-from ..identity import file_digest, strict_loads
+from ..identity import digest_bytes, file_digest, strict_loads
 from ..paths import contained
 from ..values import get_pointer
 from .protocol import request_document, result_document, write_json
@@ -78,16 +78,17 @@ def _load(call: dict):
         artifact = inputs["document"]
         if not isinstance(artifact, dict) or not isinstance(artifact.get("path"), str):
             return None, {"code": "json.document", "message": "JSON document has no verified project path.", "port": "document"}
-        project = call.get("project")
+        project = call.get("run_dir") if artifact.get("uri", "").startswith("artifact://") else call.get("project")
         if not project:
             return None, {"code": "json.document", "message": "JSON document has no project.", "port": "document"}
         path, code = contained(Path(project), artifact["path"])
         if code is not None or path is None or not path.is_file():
             return None, {"code": "json.document", "message": "JSON document is outside the project or missing.", "port": "document"}
         try:
-            if file_digest(path) != artifact.get("sha256"):
+            data = path.read_bytes()
+            if digest_bytes(data) != artifact.get("sha256"):
                 return None, {"code": "json.digest", "message": "JSON document changed after it was bound.", "port": "document"}
-            return strict_loads(path.read_text(encoding="utf-8")), None
+            return strict_loads(data.decode("utf-8")), None
         except (OSError, ValueError, RecursionError):
             return None, {"code": "json.parse", "message": "JSON document is not valid JSON.", "port": "document"}
     if "value" not in inputs:

@@ -499,6 +499,7 @@ groups:
   - tests/test_verification_deliver.py
   - tests/test_verification_phase_a.py
   - tests/test_verification_prepare.py
+  - tests/test_verification_migration.py
   - tests/test_verification_queue.py
   - tests/test_verification_transport.py
   - tests/test_verification_managed.py
@@ -530,6 +531,7 @@ groups:
   - tests/test_verification_deliver.py
   - tests/test_verification_phase_a.py
   - tests/test_verification_prepare.py
+  - tests/test_verification_migration.py
   - tests/test_verification_queue.py
   - tests/test_verification_transport.py
   - tests/test_verification_managed.py
@@ -539,6 +541,7 @@ groups:
   - tests/metadata/verification-deliver.yaml
   - tests/metadata/verification-phase-a.yaml
   - tests/metadata/verification-prepare.yaml
+  - tests/metadata/verification-migration.yaml
   - tests/metadata/verification-queue.yaml
   - tests/metadata/verification-transport.yaml
   - tests/metadata/verification-managed.yaml

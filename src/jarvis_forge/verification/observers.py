@@ -51,6 +51,8 @@ def evaluate(execution, assertions, require, observations, missing_evidence):
         return "failed", None
     for item in assertions:
         if not item["passed"]:
+            if item["op"] == "native":
+                return "failed", {"code": "native.verdict", "message": f"{item['id']}: {item['actual']}."}
             return "failed", {"code": "assert.unequal", "message": "actual and expected differ."}
     for name, obs in observations.items():
         if obs.get("missing"):
@@ -77,7 +79,17 @@ def aggregate(statuses):
     return "passed" if all(item == "passed" for item in statuses) else "failed"
 
 
+class _Native(_Generic):
+    def assertions(self, state):
+        rows = state.get("outputs", {}).get("results", {})
+        return [{"op": "native", "id": name, "actual": item["status"],
+                 "expected": "passed", "passed": item["status"] == "passed"}
+                for name, item in sorted(rows.items())]
+
+
 def observer_for(capability: str):
+    if capability in {"ctest.run", "pytest.run"}:
+        return _Native()
     if capability == _AssertEqual.capability:
         return _AssertEqual()
     return _Generic()

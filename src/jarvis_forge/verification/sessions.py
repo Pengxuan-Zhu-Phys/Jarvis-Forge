@@ -125,6 +125,7 @@ def _describe(path: Path, parent: str | None = None) -> list[dict]:
         "revision": context.get("revision") or playlist.get("revision") or meta.get("revision") or "",
         "plan": meta.get("plan") or selection.get("plan") or context.get("plan", (result or {}).get("plan")),
         "record_path": meta.get("record_path") or _mapping((plan or {}).get("record")).get("path"),
+        **({"batch": selection["batch"]} if selection.get("batch") else {}),
         "diagnostic": bool(selection.get("partial") if selection else context.get("diagnostic")),
         "subject": (result or {}).get("subject") or {},
         "accepted": False,

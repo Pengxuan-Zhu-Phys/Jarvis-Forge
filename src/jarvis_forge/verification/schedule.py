@@ -138,6 +138,7 @@ def _dispatch_one(attempt_dir, deadline, node, draft, prepared, preds, states, b
     call = {
         **invocation(node, prepared["implementations"][path], values, origins, events.run_id, plan_digest, attempt),
         "directory": str(attempt_dir),
+        "run_dir": str(run_dir),
         "timeout": remaining,
         "process": prepared.get("process"),
         "variables": draft["environment"].get("variables", {}),

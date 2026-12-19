@@ -722,15 +722,15 @@ def test_json_pointer_covers_escapes_indexes_and_types(tmp_path):
     bad_index = run_target(padded, cwd=project, root=tmp_path / "padded")
     assert _response(bad_index["directory"], "pick")["diagnostics"][0]["code"] == "json.pointer"
     import jarvis_forge.verification.adapters.json_select as selector
-    real = selector.file_digest
+    real = selector._load
 
-    def changed(path):
-        if str(path).endswith("sample.json"):
-            return "0" * 64
-        return real(path)
+    def changed(call):
+        # Alter the file after binding but before the consumer reads it.
+        document.write_bytes(document.read_bytes() + b"\n")
+        return real(call)
 
     monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setattr(selector, "file_digest", changed)
+    monkeypatch.setattr(selector, "_load", changed)
     try:
         stale = run_target(select("stale", "//a~1b"), cwd=project, root=tmp_path / "stale")
     finally:

@@ -123,6 +123,10 @@ def output_problems(capability, outputs: dict) -> list[dict]:
                     "port": name,
                 })
             continue
+        if port.type == "artifact":
+            if not _artifact_value(outputs[name], port):
+                problems.append({"code": "module.port", "message": f"Invalid artifact {name!r}.", "port": name})
+            continue
         for _code, message in value_problems(outputs[name], port):
             problems.append({"code": "module.port", "message": message, "port": name})
     return problems

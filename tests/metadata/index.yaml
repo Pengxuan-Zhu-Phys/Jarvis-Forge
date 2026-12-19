@@ -30,6 +30,7 @@ documents:
 - verification-deliver.yaml
 - verification-phase-a.yaml
 - verification-prepare.yaml
+- verification-migration.yaml
 - verification-queue.yaml
 - verification-transport.yaml
 - verification-managed.yaml

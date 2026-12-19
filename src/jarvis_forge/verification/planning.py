@@ -144,8 +144,12 @@ def _assemble(parsed, plan_name, case_ids, limits: Limits, diagnostics: Diagnost
                    else "Plan 'check' is not declared, and compilation will not fall back.")
         diagnostics.add(code, message, parsed.document.locate(f"/plans/{selected_name}"))
         diagnostics.raise_if_any()
+    from .selection import Selection
     chosen = list(parsed.plans[selected_name])
-    if case_ids is not None:
+    batch = None
+    if isinstance(case_ids, Selection):
+        chosen, batch = case_ids.resolve(parsed, selected_name, diagnostics)
+    elif case_ids is not None:
         seen_ids = []
         for item in case_ids:
             if item in seen_ids:
@@ -184,7 +188,7 @@ def _assemble(parsed, plan_name, case_ids, limits: Limits, diagnostics: Diagnost
         diagnostics.raise_if_any()
     return _document(
         parsed, selected_name, chosen, variants, closures, built,
-        partial=case_ids is not None,
+        partial=case_ids is not None, batch=batch,
     )
 
 
@@ -636,7 +640,7 @@ def _resource_ids(node) -> set[str]:
     return set()
 
 
-def _document(parsed, plan_name, chosen, variants, closures, built: _Built, *, partial: bool = False) -> dict:
+def _document(parsed, plan_name, chosen, variants, closures, built: _Built, *, partial: bool = False, batch=None) -> dict:
     by_display = {instance.display: instance for instance in built.instances.values()}
     token_path = {instance.token: instance.display for instance in built.instances.values()}
     needs_for = _needs_by_token(parsed, built)
@@ -694,6 +698,7 @@ def _document(parsed, plan_name, chosen, variants, closures, built: _Built, *, p
             "plan": plan_name,
             "cases": list(chosen),
             **({"partial": True} if partial else {}),
+            **({"batch": batch} if batch else {}),
         },
         "cases": _cases(parsed, chosen, variants, built),
         "calls": _calls(parsed, built),

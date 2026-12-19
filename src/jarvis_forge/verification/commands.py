@@ -63,10 +63,15 @@ def _job_result(row):
     return {"exit": 0 if ok else 1, "payload": row}
 
 
-def status_target(target=None, *, cwd, plan=None, home=None) -> dict:
+def status_target(target=None, *, cwd, plan=None, home=None, acceptance_id=None) -> dict:
     try:
         found = _located(target, cwd)
         rows = list_runs(found.root)
+        if acceptance_id:
+            if found.kind != "record":
+                return _message(2, "select.invalid", "Select one record to check its batches.")
+            from .gates import batch_status
+            return batch_status(found, rows, plan or "acceptance", acceptance_id, home)
         if found.kind == "record":
             return _record_status(found.root, found.logical, rows, plan, home)
         draft = compile_target(found.path, cwd=found.root)
@@ -155,6 +160,8 @@ def compare_command(older, newer, *, cwd, check=False) -> dict:
         return _error(exc, 2)
     report = compare_results(left, right)
     failed = any(item.get("old") == "failed" or item.get("new") == "failed" for item in report["cases"])
+    failed |= any(measure["verdict"] not in {"passed", "recorded"}
+                  for case in report["cases"] for measure in case["observations"].values())
     incomplete = not report["cases"] or any((report[k] or {}).get("status") not in {"passed", "reported"} for k in ("old", "new"))
     exit_code = 1 if check and (not report["comparable"] or failed or incomplete) else 0
     return {"exit": exit_code, "payload": report}

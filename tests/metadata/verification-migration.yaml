@@ -1,0 +1,140 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: verification-migration
+  preconditions: Use an isolated project and Forge home with local fixtures.
+definitions:
+- id: forge.verification.case-selection
+  title: "Select cases by feature and tag"
+  purpose: "Filter before planning and prevent diagnostic selections from passing a gate."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_migration.py::test_select_features_and_tags_before_preparation
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Plan and execute partial scopes, including invalid combinations."
+  criteria:
+  - id: contract
+    expected: "Only matching cases run, and partial runs cannot establish acceptance."
+    verification: automated
+  failure_meaning: "A regression affects select cases by feature and tag."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.batch-coverage
+  title: "Reconcile acceptance batches"
+  purpose: "Only one complete named series of current shards covers a declared gate."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_migration.py::test_batch_gate_exact_membership
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Mix, omit and repeat named shards before and after full coverage."
+  criteria:
+  - id: contract
+    expected: "Only one full current series can pass."
+    verification: automated
+  failure_meaning: "A regression affects reconcile acceptance batches."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.batch-stale
+  title: "Invalidate edited batch evidence"
+  purpose: "Editing a record or a shard log invalidates the combined report."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_migration.py::test_batch_gate_rejects_changed_evidence
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Change a record and then a log from an accepted series."
+  criteria:
+  - id: contract
+    expected: "The aggregate rejects changed bytes."
+    verification: automated
+  failure_meaning: "A regression affects invalidate edited batch evidence."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.value-comparison
+  title: "Compare observations without implicit thresholds"
+  purpose: "Record changes without implicit tolerance and compare only aligned finite values."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_migration.py::test_measurement_comparison_is_explicit
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Compare missing, nonfinite, zero, extreme and different-unit measurements."
+  criteria:
+  - id: contract
+    expected: "Record changes separately and use only explicit tolerances."
+    verification: automated
+  failure_meaning: "A regression affects compare observations without implicit thresholds."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.command-json
+  title: "Publish and consume a checked JSON artifact"
+  purpose: "Pass a verified file to the next step and detect byte-only edits to the archive."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_migration.py::test_command_json_evidence_port
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Run a command with a declared exit code, read its file and edit the output."
+  criteria:
+  - id: contract
+    expected: "Valid output reaches the next step and edited, absent or escaping files are rejected."
+    verification: automated
+  failure_meaning: "A regression affects publish and consume a checked json artifact."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.native-pytest
+  title: "Capture native pytest outcomes"
+  purpose: "Collect real pytest node ids and retain per-item outcomes on a failed process."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_migration.py::test_pytest_native_status_and_inventory
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Execute a directory with mixed outcomes and change the expected inventory."
+  criteria:
+  - id: contract
+    expected: "Every node id retains its status and incomplete coverage fails."
+    verification: automated
+  failure_meaning: "A regression affects capture native pytest outcomes."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.native-ctest
+  title: "Collect and check CTest JUnit evidence"
+  purpose: "Reject missing or contradictory JUnit evidence and check installed CTest when available."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_migration.py::test_ctest_native_status_and_junit_integrity
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Corrupt XML and run a mixed native suite where CTest is available."
+  criteria:
+  - id: contract
+    expected: "Incomplete evidence fails and individual outcomes survive a nonzero exit."
+    verification: automated
+  failure_meaning: "A regression affects collect and check ctest junit evidence."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft

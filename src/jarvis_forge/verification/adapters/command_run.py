@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 
-from ..identity import file_digest
+from ..identity import digest_bytes, file_digest, strict_loads
 from ..paths import contained, relative_parts
 from .process import wait_for
 from .protocol import request_document, result_document, write_json
@@ -18,10 +18,14 @@ class CommandRun:
     def implementation(self, node, bindings) -> dict:
         del node, bindings
         return {
-            "id": "forge.command.run",
+            "id": f"forge.{self.capability}",
             "protocol": "jforge.module.request/1",
             "digest": file_digest(Path(__file__)),
         }
+
+    def outputs(self, work: Path, call: dict):
+        files, error = _collect(work, call["inputs"].get("artifacts") or [])
+        return {"files": files}, error
 
     def reject(self, call: dict) -> dict | None:
         return _artifact_problem(call["inputs"].get("artifacts") or [])
@@ -45,7 +49,7 @@ class CommandRun:
         }}
 
     def execute(self, call: dict) -> dict:
-        problem = _artifact_problem(call["inputs"].get("artifacts") or [])
+        problem = self.reject(call)
         if problem is not None:
             return {"started": False, "returncode": None, "response": None, "diagnostics": [problem]}
         directory = Path(call["directory"])
@@ -83,7 +87,7 @@ class CommandRun:
                 "expected": accepted,
             }])
         else:
-            files, missing = _collect(work, call["inputs"].get("artifacts") or [])
+            outputs, missing = self.outputs(work, call)
             if missing is not None:
                 response = result_document(request, "failed", {}, [missing])
             else:
@@ -91,7 +95,7 @@ class CommandRun:
                     "exit": exit_code,
                     "stdout": stdout_text,
                     "stderr": stderr_text,
-                    "files": files,
+                    **outputs,
                 }, [])
         write_json(directory / "response.json", response)
         # The adapter process itself finished. The command status is in the response,
@@ -127,3 +131,30 @@ def _collect(work: Path, names: list) -> tuple[dict, dict | None]:
             }
         files[name] = {"sha256": file_digest(path), "size": path.stat().st_size}
     return files, None
+
+
+class CommandJson(CommandRun):
+    """Publish one named output as a run-relative file, never as a host path."""
+
+    capability = "command.json"
+
+    def reject(self, call):
+        return _artifact_problem([call["inputs"]["output"]])
+
+    def outputs(self, work, call):
+        name = call["inputs"]["output"]
+        files, error = _collect(work, [name])
+        if error:
+            return {}, error
+        try:
+            data = (work / name).read_bytes()
+            if digest_bytes(data) != files[name]["sha256"]:
+                raise ValueError("Output changed during publication.")
+            strict_loads(data.decode("utf-8"))
+        except (OSError, ValueError, RecursionError) as exc:
+            return {}, {"code": "json.parse", "message": f"Cannot publish {name!r}: {exc}", "port": "document"}
+        path = (work / name).relative_to(call["run_dir"]).as_posix()
+        return {"files": files, "document": {
+            "kind": "file", "media_type": "application/json", "uri": f"artifact://{path}",
+            "path": path, **files[name],
+        }}, None

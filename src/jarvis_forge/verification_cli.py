@@ -16,6 +16,7 @@ import typer
 from .storage import ForgeError
 from .executor_cli import app as executor_app
 from .verification import commands
+from .verification.selection import options as select_cases
 
 
 def register(app: typer.Typer) -> None:
@@ -98,6 +99,11 @@ def install(ctx: typer.Context,
             target: Optional[str] = typer.Argument(None, help="Project, playlist, or record.", metavar="[target]"),
             plan: Optional[str] = typer.Option(None, "--plan", help="Prepare this declared plan.", metavar="<name>"),
             case: Optional[list[str]] = typer.Option(None, "--case", help="Prepare one declared case.", metavar="<id>"),
+            tag: Optional[list[str]] = typer.Option(None, "--tag", help="Run cases with this tag."),
+            feature: Optional[list[str]] = typer.Option(None, "--feature", help="Select a complete feature."),
+            feature_set: Optional[str] = typer.Option(None, "--feature-set", help="Select a declared set of features."),
+            batch: Optional[str] = typer.Option(None, "--batch", help="Select case batch K/N."),
+            acceptance_id: Optional[str] = typer.Option(None, "--acceptance-id", help="Identify one series of batches."),
             dry_run: bool = typer.Option(False, "--dry-run", help="Preview without installing."),
             no_install: bool = typer.Option(False, "--no-install", help="Require local software and inputs."),
             executor: Optional[str] = typer.Option(None, "--executor", help="Check this executor.", metavar="<name>"),
@@ -105,7 +111,7 @@ def install(ctx: typer.Context,
             env: Optional[str] = typer.Option(None, "--env", help="Require this installed environment.", metavar="<name>")):
     """Prepare the selected dependencies and inputs without running tests."""
     _finish(ctx, "project install", commands.install_command(
-        target, cwd=Path.cwd(), plan=plan, cases=case, dry_run=dry_run or ctx.obj.dry_run,
+        target, cwd=Path.cwd(), plan=plan, cases=select_cases(case, tag, feature, feature_set, batch, acceptance_id), dry_run=dry_run or ctx.obj.dry_run,
         home=ctx.obj.home, profile=ctx.obj.profile_name, env=env, no_install=no_install, inputs_only=inputs_only, executor=executor,
     ))
 
@@ -147,6 +153,11 @@ def run(ctx: typer.Context,
         target: Optional[str] = typer.Argument(None, help="Project, playlist, or record.", metavar="[target]"),
         plan: Optional[str] = typer.Option(None, "--plan", help="Run this declared plan.", metavar="<name>"),
         case: Optional[list[str]] = typer.Option(None, "--case", help="Run one declared case.", metavar="<id>"),
+        tag: Optional[list[str]] = typer.Option(None, "--tag", help="Run cases with this tag."),
+        feature: Optional[list[str]] = typer.Option(None, "--feature", help="Select a complete feature."),
+        feature_set: Optional[str] = typer.Option(None, "--feature-set", help="Select a declared set of features."),
+        batch: Optional[str] = typer.Option(None, "--batch", help="Select case batch K/N."),
+        acceptance_id: Optional[str] = typer.Option(None, "--acceptance-id", help="Identify one series of batches."),
         dry_run: bool = typer.Option(False, "--dry-run", help="Show the plan without running it."),
         no_install: bool = typer.Option(False, "--no-install", help="Use only software and inputs that are already local."),
         env: Optional[str] = typer.Option(None, "--env", help="Require this installed environment.", metavar="<name>"),
@@ -157,7 +168,7 @@ def run(ctx: typer.Context,
     """Prepare and run a record or playlist."""
     dry = dry_run or ctx.obj.dry_run
     _finish(ctx, "run", commands.run_command(
-        target, cwd=Path.cwd(), plan=plan, cases=case, dry_run=dry, no_install=no_install, resume=resume,
+        target, cwd=Path.cwd(), plan=plan, cases=select_cases(case, tag, feature, feature_set, batch, acceptance_id), dry_run=dry, no_install=no_install, resume=resume,
         executor=executor, detach=detach, redo=redo,
         home=ctx.obj.home, profile=ctx.obj.profile_name, env=env,
         progress=None if dry or resume else lambda: print("run", file=sys.stderr),
@@ -167,9 +178,10 @@ def run(ctx: typer.Context,
 @verification_app.command("status", rich_help_panel="Verification")
 def status(ctx: typer.Context,
            target: Optional[str] = typer.Argument(None, help="Project, playlist, or record.", metavar="[target]"),
+           acceptance_id: Optional[str] = typer.Option(None, "--acceptance-id", help="Verify one series of batches."),
            plan: Optional[str] = typer.Option(None, "--plan", help="Inspect this plan instead of acceptance.", metavar="<name>")):
     """Show whether recorded evidence still satisfies the requested gate."""
-    _finish(ctx, "status", commands.status_target(target, cwd=Path.cwd(), plan=plan, home=ctx.obj.home))
+    _finish(ctx, "status", commands.status_target(target, cwd=Path.cwd(), plan=plan, home=ctx.obj.home, acceptance_id=acceptance_id))
 
 
 @verification_app.command("compare", rich_help_panel="Verification")

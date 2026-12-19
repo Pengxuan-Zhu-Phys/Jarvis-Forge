@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .adapters import adapter_for
 from .binding import prepare
+from .comparison import align
 from .errors import VerificationError
 from .evidence import read_result
 from .planning import compile_target
@@ -52,10 +53,11 @@ def identity_reasons(plan: dict, project: Path, *, prepared=None, home=None, sta
     if code or record is None or not record.is_file() or file_digest(record) != plan["record"].get("digest"):
         return [_reason("identity.record", "The record file no longer matches the frozen plan.")]
     draft = plan["draft"]
+    from .selection import original_cases
     selection = draft["selection"]
     try:
         current = compile_target(record, cwd=project, plan=selection["plan"],
-                                 cases=selection["cases"] if selection.get("partial") else None)
+                                 cases=original_cases(selection))
     except VerificationError as exc:
         code = exc.diagnostics[0].code
         reason = "identity.input" if code.startswith(("resource.", "path.")) else "identity.implementation"
@@ -132,16 +134,23 @@ def compare_results(older, newer) -> dict:
         for key in dict.fromkeys([*first, *second]):
             old, new = first.get(key, {}), second.get(key, {})
             x, y = old.get("observations", {}), new.get("observations", {})
+            measurements = align(x, y, reference=a["run_id"])
+            for name, item in measurements.items():
+                if item["verdict"] in ("incomparable", "missing"):
+                    reasons.append(_reason("identity.observation", f"{key[0]}/{key[1]}/{name}: {item['reason']}"))
             cases.append({
                 "case": key[0], "variant": key[1],
                 "old": old.get("verdict"), "new": new.get("verdict"),
-                "observations": {k: {"old": x.get(k), "new": y.get(k)} for k in sorted(x.keys() | y.keys())},
+                "observations": measurements,
                 "assertions": {"old": old.get("assertions"), "new": new.get("assertions")},
             })
     if not cases and not reasons:
         reasons.append(_reason("evidence.incomplete", "No comparable cases were recorded."))
     return {
+        "schema": "jforge.comparison/1",
         "comparable": not reasons,
+        "review": bool(reasons) or any(c["new"] == "failed" or
+                   any(v["review"] for v in c["observations"].values()) for c in cases),
         "reasons": _unique(reasons),
         "cases": cases,
         "old": _brief(left["result"]),
@@ -319,6 +328,7 @@ def _brief(result):
     context = result.get("context") or {}
     return {
         "run_id": result.get("run_id"),
+        "digest": result.get("digest"),
         "status": (result.get("summary") or {}).get("status"),
         "record": context.get("record") or (result.get("playlist") or {}).get("name"),
         "plan": context.get("plan", result.get("plan")),

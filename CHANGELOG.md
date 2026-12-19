@@ -4,6 +4,9 @@
 
 ### Added
 
+- Select verification cases by tag or feature. Split an acceptance plan with `--batch K/N --acceptance-id ID` and verify all its evidence with `status CARD --acceptance-id ID`.
+- Verification records can pass a checked JSON file between commands, collect individual CTest and pytest outcomes, and compare aligned observations. The Forge validation example now uses these modules.
+
 - `jforge project install`, `check` and `run` share a preparation plan. Preview software and inputs with `--dry-run`, use `--inputs-only` to stage data, or require a prepared environment with `--no-install`.
 - Records can share installed packages and builds while keeping their activation and variables separate. A fixed `--env` stays unchanged. Status and resume check the original binding.
 - `jforge project executor` registers local and Slurm settings. Submit a frozen record with `run --executor NAME --detach`, reconnect with `show JOB --watch`, and inspect its evidence with `project verify`.

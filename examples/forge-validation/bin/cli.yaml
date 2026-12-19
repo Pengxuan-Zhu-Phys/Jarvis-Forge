@@ -1,34 +1,87 @@
 schema_version: 1
 kind: record
 name: forge-cli
-revision: "1.0.0"
+revision: "2.0.0"
 title: Jarvis-Forge command line
 default: daily
-subject:
-  id: forge
-  kind: python
-  name: Jarvis-Forge
-  module: jarvis_forge
-  entry: jforge
+subject: {id: forge, kind: command, name: jforge}
+tools:
+  runtime: {kind: command, name: python3}
 plans:
   check: [version]
   daily: [version, help]
   full: [version, help, env-help]
+  acceptance: [version, help, env-help]
+modules:
+  identify:
+    type: command.run
+    uses: {program: subject}
+    inputs: {argv: [--version, --json]}
+  installed:
+    type: python.call
+    uses: {python: runtime}
+    inputs: {function: importlib.metadata.version, args: [Jarvis-Forge]}
+  parse:
+    type: python.call
+    uses: {python: runtime}
+    inputs: {function: json.loads, args: ["${identify.stdout}"]}
+  version-document:
+    type: json.select
+    inputs:
+      value: "${parse.result}"
+      pointer: ""
+      schema:
+        type: object
+        required: [ok, name, version]
+        properties:
+          ok: {const: true}
+          name: {const: Jarvis-Forge}
+          version: {type: string, minLength: 1}
+  version:
+    type: json.select
+    inputs: {value: "${version-document.value}", pointer: /version}
+  match:
+    type: assert.equal
+    inputs: {actual: "${version.value}", expected: "${installed.result}"}
+  help:
+    type: command.run
+    uses: {program: subject}
+    inputs: {argv: [--help]}
+  help-commands:
+    type: json.select
+    inputs:
+      value: "${help.stdout}"
+      pointer: ""
+      schema:
+        type: string
+        allOf: [{pattern: 'profile'}, {pattern: 'apt'}, {pattern: 'build'}, {pattern: 'env'}]
+  help-exit:
+    type: assert.equal
+    needs: [help-commands]
+    inputs: {actual: "${help.exit}", expected: 0}
+  env-help:
+    type: command.run
+    uses: {program: subject}
+    inputs: {argv: [env, --help]}
+  env-help-commands:
+    type: json.select
+    inputs:
+      value: "${env-help.stdout}"
+      pointer: ""
+      schema:
+        type: string
+        allOf: [{pattern: 'list'}, {pattern: 'show'}, {pattern: 'current'}, {pattern: 'repair'}]
+  env-help-exit:
+    type: assert.equal
+    needs: [env-help-commands]
+    inputs: {actual: "${env-help.exit}", expected: 0}
 cases:
   version:
     title: Report the installed distribution and version as JSON
-    argv: ["${subject.entry}", --version, --json]
-    expect:
-      exit: 0
-      json:
-        - {from: stdout, pointer: /ok, op: eq, value: true}
-        - {from: stdout, pointer: /name, op: eq, value: Jarvis-Forge}
-        - {from: stdout, pointer: /version, op: eq, value: "${subject.version}"}
+    target: match
   help:
     title: List the software management commands
-    argv: ["${subject.entry}", --help]
-    expect: {exit: 0, stdout_contains: [profile, apt, build, env]}
+    target: help-exit
   env-help:
     title: Describe how to inspect and repair an environment
-    argv: ["${subject.entry}", env, --help]
-    expect: {exit: 0, stdout_contains: [list, show, current, repair]}
+    target: env-help-exit

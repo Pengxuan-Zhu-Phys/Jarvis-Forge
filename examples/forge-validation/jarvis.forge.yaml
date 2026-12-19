@@ -1,7 +1,7 @@
 schema_version: 1
 kind: playlist
 name: forge-validation
-revision: "1.0.0"
+revision: "2.0.0"
 title: Forge CLI and calculation checks
 records:
   - card: bin/cli.yaml
