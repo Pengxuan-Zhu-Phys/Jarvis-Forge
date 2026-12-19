@@ -24,3 +24,4 @@ documents:
 - cross-command.yaml
 - spack-integration.yaml
 - env-recipes.yaml
+- verification.yaml

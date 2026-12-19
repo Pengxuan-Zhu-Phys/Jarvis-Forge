@@ -1,0 +1,83 @@
+schema_version: 1
+provider: forge
+revision: "1"
+description: Builtin verification capabilities. Implementations are pending until a later batch.
+capabilities:
+  python.call:
+    description: Call one public function in a target interpreter.
+    inputs:
+      function: {type: string}
+      args:
+        type: array
+        required: false
+        default: []
+        items: {type: json}
+      kwargs:
+        type: object
+        required: false
+        open: true
+        default: {}
+    outputs:
+      result: {type: json}
+    tools:
+      python: {capability: python-interpreter, required: false}
+  assert.equal:
+    description: Compare two JSON values without coercing booleans and numbers.
+    inputs:
+      actual: {type: json}
+      expected: {type: json}
+    outputs:
+      matched: {type: boolean}
+  command.run:
+    description: Run one argv without an implicit shell.
+    inputs:
+      argv:
+        type: array
+        items: {type: string}
+      exit_codes:
+        type: array
+        required: false
+        default: [0]
+        items: {type: integer}
+      artifacts:
+        type: array
+        required: false
+        default: []
+        items: {type: string}
+    outputs:
+      exit: {type: integer}
+      stdout: {type: string}
+      stderr: {type: string}
+      files: {type: json}
+    tools:
+      program: {capability: command, required: true}
+  json.select:
+    description: Select one JSON pointer from a value or a JSON file.
+    one_of:
+      - [value]
+      - [document]
+    inputs:
+      value: {type: json, required: false}
+      document:
+        type: artifact
+        required: false
+        kind: file
+        media_type: application/json
+      pointer: {type: string}
+      schema: {type: object, required: false, open: true}
+    outputs:
+      value: {type: json}
+  package.inspect:
+    description: Record the identity of one installed package.
+    inputs:
+      version: {type: string, required: false}
+      entry: {type: string, required: false}
+      modules:
+        type: array
+        required: false
+        items: {type: string}
+    outputs:
+      identity: {type: json}
+      matched: {type: boolean}
+    tools:
+      package: {capability: package, required: true}

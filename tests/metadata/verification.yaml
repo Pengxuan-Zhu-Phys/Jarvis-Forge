@@ -1,0 +1,1116 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: verification-static-compiler
+  preconditions: Use the repository interpreter. Tests write temporary projects and
+    do not install software or contact the network.
+definitions:
+- id: forge.verification.plain-scalars-match-the-json-model
+  title: Keep JSON scalar distinctions in strict YAML
+  purpose: A missing value, zero, false, a quoted empty string and an unquoted date
+    must stay different JSON values.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_yaml.py::test_plain_scalars_match_the_json_model
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Load one document that mixes null, boolean, integer, float, octal-looking
+      text and a date.
+  criteria:
+  - id: contract
+    expected: The loader returns null for an empty plain scalar, false and 0 as distinct
+      values, 010 as text, and the date as text.
+    verification: automated
+  failure_meaning: A later change could collapse YAML 1.1 booleans or timestamps into
+    the JSON model.
+  limitations:
+  - Covers the scalar resolver only, not a full YAML 1.2 grammar.
+  review:
+    status: draft
+- id: forge.verification.quoted-scalars-and-non-finite-numbers
+  title: Preserve quoted text and reject non-finite numbers
+  purpose: Quoted digits and the word true are text, while plain .nan and .inf cannot
+    enter a plan.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_yaml.py::test_quoted_scalars_and_non_finite_numbers
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Load quoted strings, then load plain non-finite numbers and an unquoted
+      revision.
+  criteria:
+  - id: contract
+    expected: Quoted 1 stays a string. Plain .nan and .inf fail as yaml.non-finite.
+      An unquoted revision fails.
+    verification: automated
+  failure_meaning: Quoted non-finite text could be accepted as a number.
+  limitations:
+  - Does not execute arithmetic on the loaded values.
+  review:
+    status: draft
+- id: forge.verification.duplicate-merge-cycle-and-custom-tags
+  title: Reject ambiguous or executable YAML constructs
+  purpose: Duplicate keys, merge keys, alias cycles and custom tags must fail before
+    schema validation.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_yaml.py::test_duplicate_merge_cycle_and_custom_tags
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Load each forbidden construct and one non-cyclic alias.
+  criteria:
+  - id: contract
+    expected: Each forbidden construct has its own diagnostic code. A non-cyclic alias
+      is copied. An empty file and a second document fail.
+    verification: automated
+  failure_meaning: One of those constructs could be accepted and change the document
+    silently.
+  limitations:
+  - Does not cover every custom tag in the YAML tag registry.
+  review:
+    status: draft
+- id: forge.verification.packaged-schemas-cover-the-three-documents
+  title: Expose the packaged verification schemas
+  purpose: Playlist, Record, Module, descriptor and both draft schemas must be readable
+    from the package.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_yaml.py::test_packaged_schemas_cover_the_three_documents
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Call schema_texts and inspect the returned names.
+  criteria:
+  - id: contract
+    expected: The six schema documents are present and each body is JSON.
+    verification: automated
+  failure_meaning: A wheel could omit a schema that the source tree still contains.
+  limitations:
+  - Does not validate an example document in this test.
+  review:
+    status: draft
+- id: forge.verification.short-name-resolves-under-bin
+  title: Resolve a short record name under bin
+  purpose: A short name walks up to jarvis.forge.yaml and reads only bin/NAME.yaml.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_project.py::test_short_name_resolves_under_bin
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile arithmetic from a nested directory, then ask for a .yml name and
+      an explicit missing file.
+  criteria:
+  - id: contract
+    expected: The check plan names bin/arithmetic.yaml. arithmetic.yml is project.short-name.
+      ./arithmetic.yaml is not a short name.
+    verification: automated
+  failure_meaning: A short name could read a card outside bin or accept a .yml alias.
+  limitations:
+  - Uses a temporary project and does not search past the fixture root.
+  review:
+    status: draft
+- id: forge.verification.upward-search-stops-at-a-hep-project
+  title: Stop a short-name search at a HEP project
+  purpose: A directory that has jarvis.project.yaml and no jarvis.forge.yaml is not
+    a Forge project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_project.py::test_upward_search_stops_at_a_hep_project
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Search a short name inside a HEP tree, compile that directory, then compile
+      an explicit record in its bin.
+  criteria:
+  - id: contract
+    expected: The short name and the directory report project.hep. The explicit record
+      still compiles.
+    verification: automated
+  failure_meaning: Forge could import or treat a co-located HEP project as its own.
+  limitations:
+  - The HEP file is only a boundary marker. Its contents are not interpreted.
+  review:
+    status: draft
+- id: forge.verification.explicit-record-ignores-a-broken-sibling
+  title: Compile one record without reading its sibling
+  purpose: An explicit record path does not load the playlist or a neighboring card.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_project.py::test_explicit_record_ignores_a_broken_sibling
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Place a duplicate-key card beside a valid arithmetic record and compile
+      the valid path.
+  criteria:
+  - id: contract
+    expected: The daily plan contains addition. The broken sibling fails with yaml.duplicate-key
+      when compiled itself.
+    verification: automated
+  failure_meaning: A broken sibling could reject a valid explicit record.
+  limitations:
+  - Does not compile a playlist in this test.
+  review:
+    status: draft
+- id: forge.verification.playlist-plans-good-members-and-reports-bad-ones
+  title: Keep planning valid playlist members
+  purpose: A playlist returns one draft. An invalid member does not discard the others.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_project.py::test_playlist_plans_good_members_and_reports_bad_ones
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile a playlist whose first card is arithmetic and whose second card
+      is incomplete.
+  criteria:
+  - id: contract
+    expected: ok is false. The first member is planned and the second is invalid with
+      diagnostics.
+    verification: automated
+  failure_meaning: One bad card could hide a valid member or make the whole playlist
+    raise.
+  limitations:
+  - Does not execute either member.
+  review:
+    status: draft
+- id: forge.verification.check-is-not-silently-replaced
+  title: Refuse a missing check plan and an empty selection
+  purpose: Requesting check must not fall back to the default plan, and an empty case
+    list is rejected.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_project.py::test_check_is_not_silently_replaced
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Remove the check plan, request it, compile the default, then request an
+      empty and an unknown case list.
+  criteria:
+  - id: contract
+    expected: The missing check plan is select.no-check. The default daily plan still
+      compiles. Empty and unknown selections fail.
+    verification: automated
+  failure_meaning: A caller could receive daily when it asked for check.
+  limitations:
+  - Uses one arithmetic record and no playlist.
+  review:
+    status: draft
+- id: forge.verification.empty-playlist-carries-a-notice
+  title: Validate an empty playlist with a notice
+  purpose: An empty record list is structurally valid and reports project.empty-playlist.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_project.py::test_empty_playlist_carries_a_notice
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile a playlist whose records array is empty.
+  criteria:
+  - id: contract
+    expected: The draft is ok, has no members, and its first notice is project.empty-playlist.
+    verification: automated
+  failure_meaning: An empty playlist could be rejected as a schema error or silently
+    look populated.
+  limitations:
+  - Does not decide how a later playback command treats the notice.
+  review:
+    status: draft
+- id: forge.verification.compilation-does-not-execute-or-write
+  title: Compile the physics plan without side effects
+  purpose: Static compilation must not spawn a process, open a socket, import Jarvis-HEP,
+    or write the project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_project.py::test_compilation_does_not_execute_or_write
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Snapshot the CBS fixture, block process and socket calls, and compile
+      the physics plan.
+  criteria:
+  - id: contract
+    expected: The project bytes are unchanged, no process starts, and implementations,
+      resources and the environment stay pending.
+    verification: automated
+  failure_meaning: Compilation could download a URL, hash a file, or import operator.add.
+  limitations:
+  - The block is a monkeypatch in this process. It is not a sandbox of every library.
+  review:
+    status: draft
+- id: forge.verification.digests-are-stable-across-copies
+  title: Make repeated plans byte-identical
+  purpose: The same relative record must digest the same way in two directories, and
+    the digest must cover the canonical document.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_project.py::test_digests_are_stable_across_copies
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile one arithmetic check plan twice and compile a second copy of the
+      same tree.
+  criteria:
+  - id: contract
+    expected: The JSON texts match, the two directories share a digest, and that digest
+      is the SHA-256 of the canonical document without its digest field.
+    verification: automated
+  failure_meaning: A temporary absolute path could leak into the digest.
+  limitations:
+  - Compares plans in memory. It does not write plan.json.
+  review:
+    status: draft
+- id: forge.verification.symlink-escape-fails-before-selection
+  title: Reject a symlink that leaves the project
+  purpose: An escaping symlink fails the whole record even when the physics plan would
+    not read that file.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_project.py::test_symlink_escape_fails_before_selection
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Point the smoke file and a record path outside the project root, then
+      compile physics and the escaped record.
+  criteria:
+  - id: contract
+    expected: Both compiles report path.symlink.
+    verification: automated
+  failure_meaning: An unselected symlink could be ignored until a later plan selects
+    it.
+  limitations:
+  - Does not follow a symlink that stays inside the project.
+  review:
+    status: draft
+- id: forge.verification.arithmetic-plans-select-the-addition-case
+  title: Plan the integer addition example
+  purpose: check and daily both select addition, fold the parameters, and order sum
+    before verify.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_plan.py::test_arithmetic_plans_select_the_addition_case
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile the arithmetic record under check and under daily.
+  criteria:
+  - id: contract
+    expected: Both plans contain sum then verify, the data edge from result to actual,
+      pending software and environment, and observation unit 1.
+    verification: automated
+  failure_meaning: The compiler could execute operator.add or drop the default kwargs
+    port.
+  limitations:
+  - Does not call the function or compare a numeric result.
+  review:
+    status: draft
+- id: forge.verification.unknown-port-is-reported-at-the-input
+  title: Locate an unknown port on the call input
+  purpose: A reference to sum.total is a static error at the verify input that contains
+    it.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_plan.py::test_unknown_port_is_reported_at_the_input
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Replace the verify actual reference with sum.total and compile check.
+  criteria:
+  - id: contract
+    expected: At least one graph.unknown-port diagnostic points at /modules/verify/inputs/actual.
+    verification: automated
+  failure_meaning: The fault could be reported only on the producer or not at all.
+  limitations:
+  - Other diagnostics may also be present because the bad reference removes a dependency.
+  review:
+    status: draft
+- id: forge.verification.cbs-check-selects-the-smoke-closure
+  title: Select only the CBS smoke closure
+  purpose: The check plan reads the fixed sample and settings, and does not schedule
+    generation.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_plan.py::test_cbs_check_selects_the_smoke_closure
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile the atlas record with plan check.
+  criteria:
+  - id: contract
+    expected: The nodes are fixture, quick and check-count. The only tool is cbs.
+      Resources are fixed and settings.
+    verification: automated
+  failure_meaning: The check plan could pull in the generator, model or process cards.
+  limitations:
+  - Does not read the bytes of the smoke file or run CBS.
+  review:
+    status: draft
+- id: forge.verification.cbs-physics-selects-the-generated-closure
+  title: Select the generated W and Z closure
+  purpose: Physics expands both composite calls, joins their samples, and keeps declared
+    resources pending.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_plan.py::test_cbs_physics_selects_the_generated_closure
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile the atlas physics plan twice and inspect nodes, tools, resources,
+      edges and observations.
+  criteria:
+  - id: contract
+    expected: The leaf set is the two prepare, simulate and verify paths plus analyze
+      and normalize. The schedule is a valid topological order and is byte-identical
+      across compiles.
+    verification: automated
+  failure_meaning: The plan could include the fixed sample or treat a URL as already
+    fetched.
+  limitations:
+  - Does not lock one interleaving beyond topological validity and repeated byte identity.
+    Domain banner and cross-section checks are not run.
+  review:
+    status: draft
+- id: forge.verification.changing-seed-w-touches-only-that-branch
+  title: Isolate a changed W seed
+  purpose: Changing seed_w changes the W branch inputs and leaves the Z branch and
+    the analysis inputs unchanged.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_plan.py::test_changing_seed_w_touches_only_that_branch
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile physics, change seed_w from 4242 to 9999, and compile physics
+      again.
+  criteria:
+  - id: contract
+    expected: The node paths stay the same. W prepare and verify seeds become 9999.
+      Z seeds stay 4243. The analyze inputs do not contain either seed.
+    verification: automated
+  failure_meaning: A shared instance could mix the two seeds, or the path suffix could
+    change without a second instance.
+  limitations:
+  - Does not generate events, so it cannot show that a seed reached MadGraph.
+  review:
+    status: draft
+- id: forge.verification.unselected-missing-file-does-not-block-physics
+  title: Allow physics when the smoke file is absent
+  purpose: A missing file is a static error only when the selected plan reads it.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_plan.py::test_unselected_missing_file_does_not_block_physics
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Omit the smoke file and compile physics.
+  criteria:
+  - id: contract
+    expected: Physics succeeds and does not list the fixed resource.
+    verification: automated
+  failure_meaning: A missing unselected file could reject the physics plan.
+  limitations:
+  - The process cards and settings file are still present.
+  review:
+    status: draft
+- id: forge.verification.selected-missing-file-blocks-check
+  title: Require the smoke file when check selects it
+  purpose: The check plan must fail if the fixed event file is missing, without asking
+    for the process cards.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_plan.py::test_selected_missing_file_blocks_check
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Omit the smoke file and compile check.
+  criteria:
+  - id: contract
+    expected: The result includes path.invalid and no diagnostic mentions a process
+      card.
+    verification: automated
+  failure_meaning: Check could succeed from a declared path that is not on disk.
+  limitations:
+  - Does not hash the file or require the physics inputs.
+  review:
+    status: draft
+- id: forge.verification.nested-module-matches-the-flat-closure
+  title: Expand a composite to the same data closure as a flat graph
+  purpose: A nested pair and an equivalent flat record share capabilities, literal
+    values and the result-to-actual edge.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_plan.py::test_nested_module_matches_the_flat_closure
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile a composite pair and a flat record that both add two JSON values
+      and assert equality.
+  criteria:
+  - id: contract
+    expected: Both schedules are python.call then assert.equal, the argument values
+      are 1 and 2, and the data-edge ports match. The instance paths differ.
+    verification: automated
+  failure_meaning: Expansion could rename the computation or drop the public output
+    map.
+  limitations:
+  - The two records use pkg.add as a function name string. Nothing is imported.
+  review:
+    status: draft
+- id: forge.verification.shared-predecessor-and-nested-references
+  title: Share one predecessor across list and object references
+  purpose: Forward references and references nested in a list or object still create
+    one shared source node.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_plan.py::test_shared_predecessor_and_nested_references
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile a record whose sink is declared before its producers and reads
+      them from args and kwargs.
+  criteria:
+  - id: contract
+    expected: source is scheduled once, before its consumers, and sink is last. Edges
+      record the list index and the object key.
+    verification: automated
+  failure_meaning: YAML order could be treated as dependency order, or the shared
+    source could be copied.
+  limitations:
+  - Uses builtin python.call only as a typed leaf. It does not call the named functions.
+  review:
+    status: draft
+- id: forge.verification.needs-add-control-edges-and-cycles
+  title: Schedule control edges and reject a control cycle
+  purpose: An explicit needs edge orders otherwise independent calls, and a mutual
+    needs pair is a cycle.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_plan.py::test_needs_add_control_edges_and_cycles
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile one ordered pair, then compile two command calls that each need
+      the other.
+  criteria:
+  - id: contract
+    expected: earlier precedes sink by a control edge. The mutual pair reports graph.cycle.
+    verification: automated
+  failure_meaning: A needs edge could be ignored, or a cycle could be accepted.
+  limitations:
+  - The command calls are not executed.
+  review:
+    status: draft
+- id: forge.verification.units-slots-booleans-and-duplicate-keys
+  title: Reject incompatible types, units, slots and duplicate names
+  purpose: A boolean is not an integer, an optional output cannot feed a required
+    input, and exclusive groups must be complete.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_plan.py::test_units_slots_booleans_and_duplicate_keys
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile one record that combines those faults, then compile a duplicate
+      call name.
+  criteria:
+  - id: contract
+    expected: The combined record reports graph.type, graph.unit, graph.exclusive
+      and graph.slot. The duplicate name is yaml.duplicate-key.
+    verification: automated
+  failure_meaning: True could be accepted as 1, or a partial exclusive group could
+    be scheduled.
+  limitations:
+  - The faults are reported together, so this test does not isolate a single diagnostic
+    location.
+  review:
+    status: draft
+- id: forge.verification.import-cycle-private-port-and-parameter-scope
+  title: Keep composite scope closed
+  purpose: A module cannot import itself, read a parent parameter, or expose a private
+    child port.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_plan.py::test_import_cycle_private_port_and_parameter_scope
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile a self-importing module, then compile a composite that reads parameters.left
+      and a caller that reads wrapped.inner.result.
+  criteria:
+  - id: contract
+    expected: The self-import reports graph.import-cycle. The second record reports
+      reference.scope and graph.private.
+    verification: automated
+  failure_meaning: A composite could see the parent record parameters or a child call
+    id.
+  limitations:
+  - Does not test a longer import cycle across three files.
+  review:
+    status: draft
+- id: forge.verification.matrix-and-repeat-create-distinct-instances
+  title: Instantiate each matrix and repeat combination
+  purpose: A case with two factor values and repeat 2 produces four instances, and
+    repeat varies inside each factor.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_plan.py::test_matrix_and_repeat_create_distinct_instances
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile the sweep record and read the variant keys and argument values.
+  criteria:
+  - id: contract
+    expected: The four keys and the displayed argument pairs match the cartesian product.
+    verification: automated
+  failure_meaning: Two variants could share one instance and drop a seed or factor.
+  limitations:
+  - Does not assert a scheduling order among the four independent instances.
+  review:
+    status: draft
+- id: forge.verification.caller-limits-stop-expansion
+  title: Honor caller expansion budgets
+  purpose: Node, depth and variant limits are caller arguments and stop compilation.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_plan.py::test_caller_limits_stop_expansion
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile arithmetic with a one-node budget, a nested call with depth 0,
+      and a two-value matrix with a one-variant budget.
+  criteria:
+  - id: contract
+    expected: Each compile reports graph.limit.
+    verification: automated
+  failure_meaning: A project file could raise the budget, or expansion could continue
+    past it.
+  limitations:
+  - The budgets are smaller than the defaults. The test does not measure the default
+    ceilings.
+  review:
+    status: draft
+- id: forge.verification.composite-calls-share-the-leaf-input-contract
+  title: Apply one input contract to composite calls
+  purpose: A composite call has the same required, unknown and default rules as a leaf.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_composite_calls_share_the_leaf_input_contract
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Remove a required composite input, pass an unknown port, and omit optional
+      inputs that have defaults.
+  criteria:
+  - id: contract
+    expected: Missing and unknown inputs fail at the call. Defaults reach the leaf
+      only for absent keys. Zero, false and empty collections stay. An unprovided
+      formal is unresolved.
+    verification: automated
+  failure_meaning: A composite could drop a required input or invent a null default.
+  limitations:
+  - Uses temporary projects. It does not execute the leaf function.
+  review:
+    status: draft
+- id: forge.verification.nested-formals-resolve-one-scope-at-a-time
+  title: Resolve nested formals one scope at a time
+  purpose: Each formal step leaves the current boundary and does not read it again.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_nested_formals_resolve_one_scope_at_a_time
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile a three-level same-name binding, a rename, a flat equivalent,
+      sibling calls and a recursive import.
+  criteria:
+  - id: contract
+    expected: Leaf values, tools and upstream edges match the flat graph. Siblings
+      stay distinct. A real import cycle is rejected.
+    verification: automated
+  failure_meaning: Same-name formals could recurse or a renamed formal could drop an edge.
+  limitations:
+  - Compares values and edges, not the text of via on a one-level graph.
+  review:
+    status: draft
+- id: forge.verification.each-variant-keeps-its-own-bindings
+  title: Bind observe, evidence and edges per variant
+  purpose: Repeat and matrix must not share the first boundary instance.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_each_variant_keeps_its_own_bindings
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Repeat a signal case and compile a matrix, then a matrix with repeat.
+  criteria:
+  - id: contract
+    expected: Each variant has its own target, observe, evidence and via. A shared
+      predecessor stays one instance. Changing one seed does not change the other branch.
+    verification: automated
+  failure_meaning: Two variants could record the first boundary's evidence or arguments.
+  limitations:
+  - Does not run the generated events.
+  review:
+    status: draft
+- id: forge.verification.mixed-inputs-survive-a-json-round-trip
+  title: Keep mixed references and literals
+  purpose: A list or object that mixes references and literals must round-trip.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_mixed_inputs_survive_a_json_round_trip
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile arguments that mix a reference, a number, false, null, empty
+      containers and keys that contain a slash or tilde.
+  criteria:
+  - id: contract
+    expected: Substituting the draft bindings after a JSON round-trip restores the
+      arguments, including null and the original key text.
+    verification: automated
+  failure_meaning: A reference placeholder could erase a literal sibling or a real null.
+  limitations:
+  - Restores values from the draft alone. It does not call the function.
+  review:
+    status: draft
+- id: forge.verification.escaped-record-symlink-is-rejected-before-it-is-read
+  title: Reject an escaping record symlink before reading it
+  purpose: Direct, short-name and playlist paths share one containment check.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_escaped_record_symlink_is_rejected_before_it_is_read
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Point a record symlink at invalid YAML outside the project, then compile
+      it directly, by short name and as a playlist member.
+  criteria:
+  - id: contract
+    expected: The only diagnostic is path.symlink. A good playlist sibling stays
+      planned and the playlist is not ok. A cyclic link is path.symlink.
+    verification: automated
+  failure_meaning: The compiler could parse a file outside the project.
+  limitations:
+  - Does not follow a symlink that stays inside the project.
+  review:
+    status: draft
+- id: forge.verification.entries-and-selected-archives-stay-inside-the-project
+  title: Keep entries inside their prefix
+  purpose: Entry and package text are static. Archive files are checked only when selected.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_entries_and_selected_archives_stay_inside_the_project
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile a command entry and an archive input, then remove the selected
+      archive and try absolute and escaping entry text.
+  criteria:
+  - id: contract
+    expected: Legal relative entries compile. A missing selected archive is path.invalid.
+      An unselected missing archive does not block the other plan.
+    verification: automated
+  failure_meaning: An entry could leave the project, or a selected archive could be skipped.
+  limitations:
+  - Does not install the named software.
+  review:
+    status: draft
+- id: forge.verification.self-needs-and-mixed-cycles-are-cycles
+  title: Reject self-needs and mixed cycles
+  purpose: A call that needs itself is a cycle before control edges are expanded.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_self_needs_and_mixed_cycles_are_cycles
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile a self-need, a composite self-need, an internal self-need, a
+      data-plus-control cycle and a legal forward need.
+  criteria:
+  - id: contract
+    expected: Each cycle reports graph.cycle at the call. A forward need and a shared
+      predecessor still compile.
+    verification: automated
+  failure_meaning: A self-need could be dropped and the cycle could disappear.
+  limitations:
+  - Does not schedule the rejected graph.
+  review:
+    status: draft
+- id: forge.verification.evidence-must-name-a-public-port
+  title: Require evidence to name a public port
+  purpose: Evidence uses the same public-port resolution as an observation.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_evidence_must_name_a_public_port
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Point evidence at a missing port, a private path, an unselected call and
+      a legal composite output.
+  criteria:
+  - id: contract
+    expected: Missing, private and unselected evidence fail at the evidence field.
+      A public composite output is accepted and does not pull in another branch.
+    verification: automated
+  failure_meaning: Evidence could name a private port or select an extra branch.
+  limitations:
+  - Does not check runtime evidence bytes.
+  review:
+    status: draft
+- id: forge.verification.plan-draft-rejects-structural-and-dangling-edits
+  title: Reject a damaged plan draft
+  purpose: Schema catches shape errors and the audit catches dangling references.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_plan_draft_rejects_structural_and_dangling_edits
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Inject null nodes, a numeric edge, an empty case, a missing field, a
+      wrong port and a dangling reference, then reseal the digest.
+  criteria:
+  - id: contract
+    expected: Structural edits fail the schema at that field. A wrong port or dangling
+      node fails the audit at that object. A successful playlist cannot contain an
+      invalid member.
+    verification: automated
+  failure_meaning: A rewritten digest could hide a plan that does not match its graph.
+  limitations:
+  - Does not execute the plan.
+  review:
+    status: draft
+- id: forge.verification.selection-identities-are-unique
+  title: Reject repeated selection identities
+  purpose: A case, a plan member and a matrix value may appear only once.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_selection_identities_are_unique
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Repeat a caller case, a plan member and a matrix value, then compile a
+      legal matrix and a legal repeat.
+  criteria:
+  - id: contract
+    expected: Repeated identities are select.duplicate. Distinct matrix cells and
+      repeat indexes stay distinct instances.
+    verification: automated
+  failure_meaning: Two variants could collapse onto one key or one instance.
+  limitations:
+  - Does not compare values that are equal only after coercion.
+  review:
+    status: draft
+- id: forge.verification.playlist-filename-is-not-a-record-short-name
+  title: Resolve the playlist filename as the playlist
+  purpose: jarvis.forge.yaml is the project playlist, not a record short name.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_playlist_filename_is_not_a_record_short_name
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile the bare filename, a relative path, an absolute path and the
+      project directory while a decoy record sits in bin/.
+  criteria:
+  - id: contract
+    expected: All four targets are the same playlist. The decoy record is not a member.
+    verification: automated
+  failure_meaning: The filename could select bin/jarvis.forge.yaml.
+  limitations:
+  - Does not change short-name lookup for ordinary records.
+  review:
+    status: draft
+- id: forge.verification.yaml-and-expansion-budgets-stay-inside-verification-error
+  title: Keep YAML failures inside VerificationError
+  purpose: Illegal scalars, control characters and expansion budgets stay diagnostic.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_yaml_and_expansion_budgets_stay_inside_verification_error
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Load a quoted malformed number, a control character, a bad number, a
+      cyclic alias, a deep mapping and an alias expansion over a small budget.
+  criteria:
+  - id: contract
+    expected: Quoted text stays text. The other samples raise VerificationError with
+      a stable code and a source location.
+    verification: automated
+  failure_meaning: A loader exception could escape, or a quoted token could change type.
+  limitations:
+  - Uses a small budget. It does not measure the default ceiling.
+  review:
+    status: draft
+- id: forge.verification.import-module-and-matrix-budgets-stop
+  title: Stop import and matrix expansion at the budget
+  purpose: Nested imports and matrix products stop before they exceed the caller budget.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_import_module_and_matrix_budgets_stop
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile a two-module chain at depth 0 and a four-value matrix with a
+      two-variant budget.
+  criteria:
+  - id: contract
+    expected: Both compiles report graph.limit.
+    verification: automated
+  failure_meaning: Expansion could continue past the caller budget.
+  limitations:
+  - The budgets are smaller than the defaults.
+  review:
+    status: draft
+- id: forge.verification.optional-formal-omission-follows-the-receiver
+  title: Omit an optional formal or apply the receiver default
+  purpose: A missing optional formal is not an illegal reference when it fills a whole optional port.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_optional_formal_omission_follows_the_receiver
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Forward an omitted optional formal as a whole optional input, as an explicit
+      value, as null, as a required input, as an array element, and as an unknown name.
+  criteria:
+  - id: contract
+    expected: The optional key is omitted, or the receiver default is applied. Explicit
+      values pass. Null, a required port, an array element and an unknown name fail
+      with a located diagnostic.
+    verification: automated
+  failure_meaning: An omitted formal could be rejected, dropped from an array, or replaced by null.
+  limitations:
+  - Does not execute the receiving capability.
+  review:
+    status: draft
+- id: forge.verification.unbound-tool-slots-do-not-select-a-same-named-tool
+  title: Leave an unbound tool slot unbound
+  purpose: A formal tool name is not a record tool, even when the ids match.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_unbound_tool_slots_do_not_select_a_same_named_tool
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Omit an optional formal slot that feeds a required slot, with and without a
+      same-named record tool. Also omit an optional-to-optional slot and forward renamed tools.
+  criteria:
+  - id: contract
+    expected: A missing required binding fails and names the slot and the formal. An omitted
+      optional slot adds no use, tool or pending dependency. Explicit forwarding keeps each
+      instance on its own tool.
+    verification: automated
+  failure_meaning: An unbound formal could select a tool that merely shares its name.
+  limitations:
+  - Does not install or invoke the named tools.
+  review:
+    status: draft
+- id: forge.verification.boundary-instances-follow-upstream-variants
+  title: Keep one boundary instance for each upstream variant
+  purpose: A composite boundary must follow the upstream instance it actually consumes.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_boundary_instances_follow_upstream_variants
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Feed a matrix through one upstream call into a composite, with a shared fixed
+      input, then repeat the case and change one matrix value.
+  criteria:
+  - id: contract
+    expected: Each variant's evidence walks through its own boundary, leaf and upstream value.
+      The fixed input is shared inside one repeat index. Changing one value leaves the other.
+    verification: automated
+  failure_meaning: Two upstream variants could collapse onto one boundary and one public port.
+  limitations:
+  - Asserts binding relationships, not display suffixes or list order.
+  review:
+    status: draft
+- id: forge.verification.archive-source-kind-ignores-unpack
+  title: Check an archive path as a file
+  purpose: Unpack describes the tree that will be provided. The path on disk stays a file.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_archive_source_kind_ignores_unpack
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Select a real archive with unpack, a directory resource, and a missing file on
+      an unselected branch. Then replace the archive with a directory and remove it.
+  criteria:
+  - id: contract
+    expected: A real archive file is accepted and the plan still records the unpacked kind.
+      A directory, a missing selected file and a file used as a directory are rejected.
+      An unselected missing file does not block the selected plan.
+    verification: automated
+  failure_meaning: A local archive could be rejected, or a directory could pass as an archive.
+  limitations:
+  - Does not unpack the archive.
+  review:
+    status: draft
+- id: forge.verification.plan-audit-checks-ports-bindings-and-order
+  title: Reject inconsistent plan and playlist drafts
+  purpose: Schema-valid edits can still name a missing port, tool, source or order.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_plan_audit_checks_ports_bindings_and_order
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Audit a legal addition plan, then change one field at a time and reseal the
+      digests. Also audit a composite plan and an order that still respects dependencies.
+  criteria:
+  - id: contract
+    expected: Each illegal edit fails at that field and at the playlist member. A legal plan
+      and a dependency-respecting order pass. Variant evidence cannot fall back to the logical call.
+    verification: automated
+  failure_meaning: A dangling port, tool or order could survive a digest change.
+  limitations:
+  - Does not execute the plan.
+  review:
+    status: draft
+- id: forge.verification.signed-zero-matrix-values-keep-separate-bindings
+  title: Keep signed zeros as distinct matrix values
+  purpose: Selection, instance identity and serialization share one JSON identity rule.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_signed_zero_matrix_values_keep_separate_bindings
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile a one-axis matrix of -0.0 and 0.0, then the reverse order.
+  criteria:
+  - id: contract
+    expected: Both values remain, and each variant's target, evidence and input sign match
+      that value.
+    verification: automated
+  failure_meaning: The two signed zeros could collapse onto the last instance.
+  limitations:
+  - Does not compare the values with Python equality.
+  review:
+    status: draft
+- id: forge.verification.yaml-controls-and-graph-budget-stay-contained
+  title: Contain YAML controls and the graph expansion budget
+  purpose: Forbidden characters and an over-budget graph stay inside VerificationError.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_yaml_controls_and_graph_budget_stay_contained
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Load legal text, U+0085, forbidden controls, and reader failures. Compile a
+      needs chain inside the default budget, exactly at a small budget, and one past it.
+  criteria:
+  - id: contract
+    expected: Legal text and U+0085 load. Forbidden characters and reader failures report
+      yaml.control with a location. The chain's order is complete inside the budget. Past
+      the budget the diagnostic is graph.limit and a real cycle is still reported.
+    verification: automated
+  failure_meaning: A reader or recursion error could escape, or the budget could expand the whole graph.
+  limitations:
+  - Does not raise the interpreter recursion limit.
+  review:
+    status: draft
+- id: forge.verification.nested-defaults-reach-the-actual-receiver
+  title: Forward defaults across nested calls
+  purpose: An omitted optional input must let each receiver apply its own default.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_nested_defaults_reach_the_actual_receiver
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile omitted and explicit arguments through two calls of the same module.
+  criteria:
+  - id: contract
+    expected: Boundary and leaf keep the receiving default or the explicit value, including an empty array.
+    verification: automated
+  failure_meaning: Nested calls may erase default values or change supplied arguments.
+  limitations:
+  - Static compilation only. No module is executed.
+  review:
+    status: draft
+- id: forge.verification.exclusive-inputs-use-effective-bindings
+  title: Check exclusive inputs after forwarding
+  purpose: Only effective inputs can satisfy the exclusive input contract.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_exclusive_inputs_use_effective_bindings
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile json.select with a missing forwarded source and with an explicit object.
+  criteria:
+  - id: contract
+    expected: The missing source produces graph.exclusive at the declaration. The object is forwarded intact.
+    verification: automated
+  failure_meaning: An unsatisfied exclusive input could reach a runner.
+  limitations:
+  - Static compilation only. No module is executed.
+  review:
+    status: draft
+- id: forge.verification.composite-identity-includes-control-predecessors
+  title: Include control dependencies in composite identity
+  purpose: A control predecessor can distinguish variants without changing any literal input.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_composite_identity_includes_control_predecessors
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Compile varying and fixed control predecessors for the same composite.
+  criteria:
+  - id: contract
+    expected: Varying predecessors produce distinct exports. A fixed predecessor allows sharing.
+    verification: automated
+  failure_meaning: Different result sources may compete for the same public port.
+  limitations:
+  - Static compilation only. No module is executed.
+  review:
+    status: draft
+- id: forge.verification.draft-rejects-cross-variant-links-and-missing-dependencies
+  title: Verify references within each variant
+  purpose: Standalone and embedded plans must preserve the same binding and dependency invariants.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_draft_rejects_cross_variant_links_and_missing_dependencies
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Recompute digests after changing one reference, mapping, dependency or reason at a time.
+  criteria:
+  - id: contract
+    expected: Both audits accept the valid plan and reject inconsistent links with a member path for playlists.
+    verification: automated
+  failure_meaning: Incorrect evidence or unavailable inputs could be attributed to a valid variant.
+  limitations:
+  - Static compilation only. No module is executed.
+  review:
+    status: draft
+- id: forge.verification.sdist-collects-verification-tests-away-from-the-worktree
+  title: Collect verification tests from the sdist
+  purpose: The sdist includes the shared verification fixtures and the wheel includes
+    the static compiler resources.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_review.py::test_sdist_collects_verification_tests_away_from_the_worktree
+  scenario:
+    inputs:
+      suite: temporary local YAML projects and packaged schemas
+    action: Build an sdist and a wheel from a copy, then collect the verification
+      tests from the unpacked sdist.
+  criteria:
+  - id: contract
+    expected: The sdist contains the fixture module and the tests pass away from the
+      original tree. The wheel contains the compiler, descriptor and schemas.
+    verification: automated
+  failure_meaning: A source distribution could omit the fixtures the tests import.
+  limitations:
+  - Builds with the local setuptools and does not publish.
+  review:
+    status: draft

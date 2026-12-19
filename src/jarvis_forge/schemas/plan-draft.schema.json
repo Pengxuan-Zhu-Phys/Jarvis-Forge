@@ -1,0 +1,403 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jarvis-forge.local/schemas/plan-draft-v1.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "digest",
+    "source",
+    "selection",
+    "cases",
+    "calls",
+    "nodes",
+    "boundaries",
+    "edges",
+    "output_maps",
+    "tools",
+    "resources",
+    "parameters",
+    "environment",
+    "pending",
+    "order",
+    "execution"
+  ],
+  "properties": {
+    "schema": {"const": "jforge.verification.plan-draft/1"},
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "source": {"$ref": "#/$defs/source"},
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["plan", "cases"],
+      "properties": {
+        "plan": {"type": "string", "minLength": 1},
+        "cases": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "cases": {"type": "array", "items": {"$ref": "#/$defs/case"}},
+    "calls": {"type": "array", "items": {"$ref": "#/$defs/call"}},
+    "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}},
+    "boundaries": {"type": "array", "items": {"$ref": "#/$defs/boundary"}},
+    "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}},
+    "output_maps": {"type": "array", "items": {"$ref": "#/$defs/outputMap"}},
+    "tools": {"type": "array", "items": {"$ref": "#/$defs/tool"}},
+    "resources": {"type": "array", "items": {"$ref": "#/$defs/resource"}},
+    "parameters": {"type": "array", "items": {"$ref": "#/$defs/parameter"}},
+    "environment": {"$ref": "#/$defs/environment"},
+    "pending": {"type": "array", "items": {"$ref": "#/$defs/pending"}},
+    "order": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "execution": {"$ref": "#/$defs/execution"},
+    "report": {"type": "object", "required": ["status"], "properties": {"status": {"const": "pending"}}},
+    "features": {"type": "array", "items": {"$ref": "#/$defs/feature"}},
+    "feature_sets": {"type": "array", "items": {"$ref": "#/$defs/featureSet"}}
+  },
+  "$defs": {
+    "location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "line", "column"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "line": {"type": "integer", "minimum": 1},
+        "column": {"type": "integer", "minimum": 1},
+        "pointer": {"type": "string"}
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name", "revision", "path", "digest"],
+      "properties": {
+        "kind": {"const": "record"},
+        "name": {"type": "string", "minLength": 1},
+        "revision": {"type": "string", "minLength": 1},
+        "path": {"type": "string", "minLength": 1},
+        "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "compare": {"oneOf": [{"type": "string"}, {"type": "object"}]},
+    "observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "from"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "from": {"type": "string"},
+        "pointer": {"type": "string"},
+        "uncertainty_pointer": {"type": "string"},
+        "unit": {"type": "string"},
+        "compare": {"$ref": "#/$defs/compare"}
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref"],
+      "properties": {"ref": {"type": "string", "minLength": 1}}
+    },
+    "variant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "repeat", "target", "instances", "observe", "evidence"],
+      "properties": {
+        "key": {"type": "string", "minLength": 1},
+        "repeat": {"type": "integer", "minimum": 1},
+        "target": {"type": "string", "minLength": 1},
+        "matrix": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+          "additionalProperties": {"type": ["string", "number", "boolean"]}
+        },
+        "instances": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"pattern": "^[A-Za-z][A-Za-z0-9_-]*(/[A-Za-z][A-Za-z0-9_-]*)*$"},
+          "additionalProperties": {"type": "string", "minLength": 1}
+        },
+        "observe": {"type": "array", "items": {"$ref": "#/$defs/observation"}},
+        "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}}
+      }
+    },
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "target", "variants", "observe", "evidence"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "title": {"type": "string", "minLength": 1},
+        "target": {"type": "string", "minLength": 1},
+        "description": {"type": "string"},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "feature": {"type": "string"},
+        "criteria": {"type": "string"},
+        "owner": {"type": "string"},
+        "skip_allow": {"type": "array", "items": {"type": "string"}},
+        "variants": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/variant"}},
+        "observe": {"type": "array", "items": {"$ref": "#/$defs/observation"}},
+        "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}}
+      }
+    },
+    "call": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "path", "type", "composite"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "path": {"type": "string", "minLength": 1},
+        "type": {"type": "string", "minLength": 1},
+        "composite": {"type": "boolean"},
+        "location": {"$ref": "#/$defs/location"}
+      }
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pointer", "ref"],
+      "properties": {
+        "pointer": {"type": "string"},
+        "ref": {"type": "string", "minLength": 1}
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port", "origin"],
+      "if": {"properties": {"origin": {"const": "reference"}}},
+      "then": {"required": ["ref"], "properties": {"value": false, "bindings": false}},
+      "else": {"required": ["value"], "properties": {"ref": false}},
+      "properties": {
+        "port": {"type": "string", "minLength": 1},
+        "origin": {"enum": ["literal", "reference", "default"]},
+        "value": true,
+        "ref": {"type": "string", "minLength": 1},
+        "bindings": {"type": "array", "items": {"$ref": "#/$defs/binding"}}
+      }
+    },
+    "use": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slot", "tool", "capability", "status"],
+      "properties": {
+        "slot": {"type": "string", "minLength": 1},
+        "tool": {"type": "string", "minLength": 1},
+        "capability": {"type": "string"},
+        "status": {"const": "pending"}
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cores": {"type": "integer", "minimum": 0},
+        "memory": {"type": "string"},
+        "time": {"type": "string"}
+      }
+    },
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "provider", "revision", "capability", "descriptor", "descriptor_digest", "implementation", "inputs", "outputs", "uses", "needs"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "provider": {"type": "string", "minLength": 1},
+        "revision": {"type": "string", "minLength": 1},
+        "capability": {"type": "string", "minLength": 1},
+        "descriptor": {"type": "string", "minLength": 1},
+        "descriptor_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "implementation": {"const": "pending"},
+        "inputs": {"type": "array", "items": {"$ref": "#/$defs/input"}},
+        "outputs": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "uses": {"type": "array", "items": {"$ref": "#/$defs/use"}},
+        "needs": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "location": {"$ref": "#/$defs/location"},
+        "resources": {"$ref": "#/$defs/budget"},
+        "exclusive": {"type": "array", "items": {"type": "string"}},
+        "timeout_seconds": {"type": "number", "minimum": 0},
+        "retries": {"type": "integer", "minimum": 0},
+        "reuse": {"type": "boolean"},
+        "reproducible": {"type": "boolean"}
+      }
+    },
+    "boundary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "module", "revision", "source", "digest", "inputs", "uses"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "module": {"type": "string", "minLength": 1},
+        "revision": {"type": "string", "minLength": 1},
+        "source": {"type": "string", "minLength": 1},
+        "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "inputs": {"type": "array", "items": {"$ref": "#/$defs/input"}},
+        "uses": {"type": "array", "items": {"$ref": "#/$defs/use"}},
+        "location": {"$ref": "#/$defs/location"},
+        "resources": {"$ref": "#/$defs/budget"},
+        "exclusive": {"type": "array", "items": {"type": "string"}},
+        "timeout_seconds": {"type": "number", "minimum": 0},
+        "retries": {"type": "integer", "minimum": 0},
+        "reuse": {"type": "boolean"}
+      }
+    },
+    "edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "source", "target"],
+      "properties": {
+        "kind": {"enum": ["data", "control"]},
+        "source": {"type": "string", "minLength": 1},
+        "target": {"type": "string", "minLength": 1},
+        "ports": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source", "target"],
+          "properties": {
+            "source": {"type": "string", "minLength": 1},
+            "target": {"type": "string", "minLength": 1}
+          }
+        },
+        "pointer": {"type": "string"},
+        "via": {"type": "string", "minLength": 1},
+        "location": {"$ref": "#/$defs/location"}
+      }
+    },
+    "outputMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["boundary", "port", "source", "source_port"],
+      "properties": {
+        "boundary": {"type": "string", "minLength": 1},
+        "port": {"type": "string", "minLength": 1},
+        "source": {"type": "string", "minLength": 1},
+        "source_port": {"type": "string", "minLength": 1}
+      }
+    },
+    "reason": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node"],
+      "properties": {
+        "node": {"type": "string", "minLength": 1},
+        "port": {"type": "string", "minLength": 1},
+        "pointer": {"type": "string"},
+        "slot": {"type": "string", "minLength": 1}
+      }
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "role", "kind", "name", "status", "reasons"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "role": {"enum": ["subject", "tool"]},
+        "kind": {"enum": ["python", "app", "package", "command", "source", "archive"]},
+        "name": {"type": "string", "minLength": 1},
+        "status": {"const": "pending"},
+        "reasons": {"type": "array", "items": {"$ref": "#/$defs/reason"}},
+        "module": {"type": "string"},
+        "entry": {"type": "string"},
+        "package": {"type": "string"},
+        "version": {"type": "string"},
+        "input": {"type": "string"}
+      }
+    },
+    "resource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "form", "kind", "content", "reasons"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "form": {"enum": ["path", "asset", "url"]},
+        "kind": {"enum": ["file", "tree"]},
+        "content": {"const": "pending"},
+        "reasons": {"type": "array", "items": {"$ref": "#/$defs/reason"}},
+        "path": {"type": "string"},
+        "asset": {"type": "string"},
+        "url": {"type": "string"},
+        "media_type": {"type": "string"},
+        "sha256": {"type": "string"},
+        "unpack": {"type": "boolean"},
+        "license": {"type": "string"},
+        "size": true
+      }
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "value", "reasons"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "value": true,
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["node"],
+            "properties": {"node": {"type": "string", "minLength": 1}}
+          }
+        }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "required": ["status", "form", "reasons"],
+      "properties": {
+        "status": {"const": "pending"},
+        "form": {"enum": ["unspecified", "recipe", "inline"]},
+        "reasons": {"type": "array", "items": {"type": "string"}},
+        "recipe": {"type": "string"},
+        "revision": {"type": "string"}
+      }
+    },
+    "pending": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "reasons"],
+      "properties": {
+        "kind": {"enum": ["implementation", "software", "resource", "environment"]},
+        "id": {"type": "string", "minLength": 1},
+        "reasons": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["require", "place", "status"],
+      "properties": {
+        "require": {"type": "string", "minLength": 1},
+        "place": {"type": "string", "minLength": 1},
+        "status": {"const": "pending"},
+        "max_concurrency": {"type": "integer", "minimum": 1},
+        "timeout_seconds": {"type": "number", "minimum": 0},
+        "retries": {"type": "integer", "minimum": 0},
+        "executors": {"type": "array"},
+        "resources": {"type": "object"}
+      }
+    },
+    "feature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "cases", "status"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "title": {"type": "string"},
+        "cases": {"type": "array", "items": {"type": "string"}},
+        "status": {"const": "pending"},
+        "required_outputs": {"type": "array", "items": {"type": "string"}},
+        "gates": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "featureSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "features", "status"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "features": {"type": "array", "items": {"type": "string"}},
+        "status": {"const": "pending"}
+      }
+    }
+  }
+}

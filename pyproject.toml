@@ -45,6 +45,9 @@ jarvis_forge = [
     "dashboard/static/*.html", "dashboard/static/*.css", "dashboard/static/*.js",
     "dashboard/static/*.json", "dashboard/static/*.ts", "dashboard/static/**/*",
 ]
+"jarvis_forge.verification" = [
+    "descriptors/*.yaml",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
