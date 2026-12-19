@@ -1,21 +1,51 @@
+# Local Python selection, builds and distribution archives
+.python-version
+.venv/
 __pycache__/
 *.py[cod]
 *.egg-info/
-.pytest_cache/
-.venv/
 build/
 dist/
+*.whl
+
+# Test, coverage and tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# Local Forge state. Keep recipes and .jarvis-pack/manifest.json tracked.
+.forge-home/
+.jforge/
+.jforge-configure.json
+.jforge-outputs.json
+.jforge-rebuild.json
+
+# Web development
+node_modules/
+.vite/
+.playwright/
+playwright-report/
+
+# Machine-specific settings and credentials
 .DS_Store
 .env
 .env.*
-.forge-home/
-
-
-# Maintainer-local publishing entry point and credentials
-/jfrel
+.envrc
+.aws/
+.ssh/
+.pypi/
+.twine/
 .pypirc
 .pypirc.*
 .twinerc
 .pypi-token*
 release.env
 twine.env
+
+# Maintainer-local publishing entry point
+/jfrel
