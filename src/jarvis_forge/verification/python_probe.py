@@ -7,6 +7,7 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
+import sysconfig
 
 
 def origin(name):
@@ -17,7 +18,12 @@ def origin(name):
 
 
 def probe(request):
-    result = {"executable": sys.executable, "prefix": sys.prefix, "version": sys.version.split()[0]}
+    result = {
+        "executable": sys.executable,
+        "prefix": sys.prefix,
+        "version": sys.version.split()[0],
+        "abi": sysconfig.get_config_var("SOABI") or "",
+    }
     for module in request["required"]:
         importlib.import_module(module)
     # The interpreter and explicitly required imports are shared. Optional

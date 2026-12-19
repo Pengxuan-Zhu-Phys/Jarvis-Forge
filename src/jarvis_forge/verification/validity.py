@@ -18,7 +18,7 @@ from .paths import contained
 from .identity import file_digest, strict_loads
 
 
-def assess(directory, *, project) -> dict:
+def assess(directory, *, project, home=None) -> dict:
     """Read one archive and compare it with the project as it is now."""
     directory = Path(directory)
     project = Path(project)
@@ -26,12 +26,12 @@ def assess(directory, *, project) -> dict:
     reasons = list(opened["reasons"])
     result = opened["result"]
     if result is not None and result.get("schema") != "jforge.playlist-result/1":
-        reasons.extend(identity_reasons(opened["plan"], project))
+        reasons.extend(identity_reasons(opened["plan"], project, home=home))
     elif result is not None:
         reasons.extend(_playlist_reasons(result, project))
         for member in result["members"]:
             if member.get("result"):
-                child = assess((directory / member["result"]).parent, project=project)
+                child = assess((directory / member["result"]).parent, project=project, home=home)
                 reasons.extend(child["reuse"]["reasons"])
     if result and result["summary"]["status"] not in {"passed", "reported"}:
         reasons.append(_reason("execution.failed", "The run was not successful."))
@@ -44,7 +44,7 @@ def assess(directory, *, project) -> dict:
     }
 
 
-def identity_reasons(plan: dict, project: Path, *, prepared=None) -> list[dict]:
+def identity_reasons(plan: dict, project: Path, *, prepared=None, home=None, stack=None) -> list[dict]:
     """Name each identity that no longer matches ``plan``. One change, one code."""
     if not isinstance(plan, dict) or "record" not in plan:
         return [_reason("identity.record", "The frozen plan has no record identity.")]
@@ -62,7 +62,24 @@ def identity_reasons(plan: dict, project: Path, *, prepared=None) -> list[dict]:
         return [_reason(reason, str(exc))]
     if current["digest"] != draft["digest"]:
         return [_reason("identity.implementation", "A module definition or its expanded plan changed.")]
-    fresh = prepare(current, project)
+    runtime = None
+    if expected := plan.get("environment", {}).get("managed"):
+        from ..storage import ForgeError
+        from .managed import reopen
+        try:
+            runtime = reopen(expected, home, stack=stack)
+        except (ForgeError, OSError, KeyError, ValueError, TypeError) as exc:
+            return [_reason("identity.environment", str(exc))]
+    executor = plan.get("environment", {}).get("executor")
+    if executor:
+        from .queue import resolve
+        from ..storage import ForgeError
+        try:
+            if resolve(home, executor["name"])[1] != executor:
+                return [_reason("identity.executor", "The executor configuration changed.")]
+        except (ForgeError, OSError, KeyError, TypeError, ValueError) as exc:
+            return [_reason("identity.executor", str(exc))]
+    fresh = prepare(current, project, runtime=runtime, executor=executor)
     if prepared is not None:
         prepared.update(fresh)
     reasons = []

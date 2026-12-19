@@ -1,0 +1,349 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: verification-preparation
+  preconditions: Use a temporary HOME, a temporary Forge home, local fixtures and a simulated environment inventory.
+definitions:
+- id: forge.verification.prepare-pure-python-needs-no-profile
+  title: Run pure Python without a profile
+  purpose: Show that a Python function and an external command need no Forge profile.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_pure_python_and_external_command_need_no_profile
+  scenario:
+    inputs:
+      closure: python.call plus one external command
+    action: Plan a closure that has no package, application or environment recipe.
+  criteria:
+  - id: contract
+    expected: The profile is unneeded, Python and the command are reused, and the environment planner is not called.
+    verification: automated
+  failure_meaning: A profile would be required for software Forge does not manage.
+  limitations:
+  - The command is resolved through a temporary PATH stand-in, not a managed prefix.
+  review:
+    status: draft
+- id: forge.verification.prepare-satisfied-native-closure-reused
+  title: Reuse a satisfied native closure
+  purpose: Reuse a package and an application only when their install paths and receipt exist.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_satisfied_native_closure_is_reused
+  scenario:
+    inputs:
+      profile: one healthy simulated profile
+    action: Plan a closure whose package prefix and application receipt already exist, then repeat it with a missing prefix and a wrong application version.
+  criteria:
+  - id: contract
+    expected: Existing proof is reused. Missing or mismatched proof is blocked as environment.damaged and the planner is not called.
+    verification: automated
+  failure_meaning: A name without an install path could be treated as installed software.
+  limitations:
+  - The inventory is simulated. It does not query Homebrew or Spack.
+  review:
+    status: draft
+- id: forge.verification.prepare-profile-resolution
+  title: Resolve absent, unique, selected and ambiguous profiles
+  purpose: Choose a profile without writing the saved selection.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_profile_resolution_covers_absent_unique_selected_and_ambiguous
+  scenario:
+    inputs:
+      homes: separate temporary Forge homes
+    action: Plan the same native closure with no profile, one compatible profile, a saved selection, and two compatible profiles.
+  criteria:
+  - id: contract
+    expected: Absence and ambiguity block every native demand. A unique or saved profile is used and selection.json is not created or changed.
+    verification: automated
+  failure_meaning: The planner could guess among profiles or change the user's selection.
+  limitations:
+  - Candidates are local fixture profiles, not installed presets.
+  review:
+    status: draft
+- id: forge.verification.prepare-explicit-profile-conflict
+  title: Reject an explicit profile that conflicts
+  purpose: Keep an explicit profile from overriding a record allow-list.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_explicit_profile_and_record_constraint_conflict
+  scenario:
+    inputs:
+      records: one record constrained to alpha, and a playlist whose members accept different profiles
+    action: Pass --profile beta for the alpha record, then plan the playlist.
+  criteria:
+  - id: contract
+    expected: Both requests are incompatible and the environment planner is not called.
+    verification: automated
+  failure_meaning: Software could be planned into a profile the record does not accept.
+  limitations:
+  - The allow-list is enforced by profile selection, not by env_service.declare.
+  review:
+    status: draft
+- id: forge.verification.prepare-cpu-abi-python-constraints
+  title: Reject an unfit CPU, ABI or Python version
+  purpose: Refuse a profile whose CPU target, Python ABI or Python version does not fit the closure.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_cpu_abi_and_python_constraints_reject_a_profile
+  scenario:
+    inputs:
+      profile: one explicit fixture profile
+    action: Change the CPU target, the probed Python version, the ABI, and a package-only closure.
+  criteria:
+  - id: contract
+    expected: CPU, version and ABI mismatches are incompatible. A package-only closure does not compare an unused ABI.
+    verification: automated
+  failure_meaning: An unfit interpreter or CPU target could be selected for installation.
+  limitations:
+  - The interpreter probe is replaced in the ABI cases. The version case uses the temporary interpreter.
+  review:
+    status: draft
+- id: forge.verification.prepare-damaged-backend-and-record
+  title: Block a damaged backend, record and activation
+  purpose: Stop planning when the profile backend, environment record or activation entry is unusable.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_damaged_backend_record_and_activation_are_blocked
+  scenario:
+    inputs:
+      profile: a fixture profile with missing backend files or a broken environment record
+    action: Remove backend files, write a damaged metadata file, and report an unusable activation entry.
+  criteria:
+  - id: contract
+    expected: Each case is blocked and the environment planner is not called.
+    verification: automated
+  failure_meaning: A broken install record could be treated as a place to install more software.
+  limitations:
+  - Damage is represented by local files and a simulated inventory.
+  review:
+    status: draft
+- id: forge.verification.prepare-command-outside-environment
+  title: Ignore a same-named command outside the environment
+  purpose: Refuse a PATH command that is not inside the selected environment.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_same_named_command_outside_the_environment_does_not_count
+  scenario:
+    inputs:
+      command: one executable name present both outside and inside a prefix
+    action: Plan the command with no proven prefix, with an injected prefix, and with an unproven version.
+  criteria:
+  - id: contract
+    expected: The outside path is blocked and does not count. The prefix path is reused. A versioned command stays unproven.
+    verification: automated
+  failure_meaning: A coincidental PATH entry could satisfy a managed tool.
+  limitations:
+  - The default inventory does not parse activation scripts, so an uninjected prefix stays blocked.
+  review:
+    status: draft
+- id: forge.verification.prepare-missing-python-module
+  title: Block a missing Python module
+  purpose: Report a missing module without installing Python or a package.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_missing_python_module_is_blocked_without_install
+  scenario:
+    inputs:
+      interpreter: the temporary process interpreter
+    action: Require a module that is not installed, then require an incompatible Python version.
+  criteria:
+  - id: contract
+    expected: The module and the version are blocked, the interpreter path remains visible, and no install action appears.
+    verification: automated
+  failure_meaning: Forge could offer to install Python or a pip package.
+  limitations:
+  - The probe uses the interpreter selected for the test process.
+  review:
+    status: draft
+- id: forge.verification.prepare-mutex-and-undeclared-visibility
+  title: Report mutex and undeclared visibility
+  purpose: Show excluded and undeclared software that is visible in the selected environment.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_mutex_and_undeclared_software_are_visible
+  scenario:
+    inputs:
+      environment: one ready simulated environment
+    action: Declare one package and one exclusion while two extra names are visible.
+  criteria:
+  - id: contract
+    expected: The plan is blocked, names the excluded application and the undeclared package, and does not call the planner.
+    verification: automated
+  failure_meaning: A leaked or excluded application could remain invisible to the user.
+  limitations:
+  - Visibility comes from the simulated inventory, not from sourcing an activation script.
+  review:
+    status: draft
+- id: forge.verification.prepare-nested-closure
+  title: Keep only the nested closure
+  purpose: Propagate a tool through nested composite modules and drop an unselected sibling.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_nested_closure_drops_unselected_modules
+  scenario:
+    inputs:
+      modules: wrap, mid and an unused sibling
+    action: Plan the check closure and the acceptance closure.
+  criteria:
+  - id: contract
+    expected: Check keeps the forwarded command and omits the unused package. Acceptance includes that package.
+    verification: automated
+  failure_meaning: An unselected module could create an install demand.
+  limitations:
+  - The composite fixture is generic and does not name a physics package.
+  review:
+    status: draft
+- id: forge.verification.prepare-check-acceptance-closures
+  title: Keep check and acceptance closures apart
+  purpose: Show that check and a full plan do not request the same software.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_check_and_acceptance_closures_differ
+  scenario:
+    inputs:
+      record: one record with a shared package and an acceptance-only application
+    action: Plan check, then plan acceptance.
+  criteria:
+  - id: contract
+    expected: Both plans include the shared package. Only acceptance requests the application.
+    verification: automated
+  failure_meaning: A fast plan could install software used only by another plan.
+  limitations:
+  - The application is bound through the generic package.inspect slot.
+  review:
+    status: draft
+- id: forge.verification.prepare-unselected-branch
+  title: Drop an unselected branch
+  purpose: Keep an unselected resource and package out of the check plan.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_unselected_branch_creates_no_install_demand
+  scenario:
+    inputs:
+      record: check reads a value, acceptance reads a URL and a package
+    action: Plan check, then plan acceptance.
+  criteria:
+  - id: contract
+    expected: Check requests neither the URL nor the package. Acceptance lists a download and an install, and performs neither.
+    verification: automated
+  failure_meaning: An unused branch could be installed before the selected plan runs.
+  limitations:
+  - The URL is not fetched. Download is only a planned action.
+  review:
+    status: draft
+- id: forge.verification.prepare-shared-dependency
+  title: Share one dependency across records
+  purpose: Collapse the same package and application demand from two records.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_shared_dependency_is_one_action
+  scenario:
+    inputs:
+      playlist: two records with the same package and application
+    action: Plan the playlist on the check plan.
+  criteria:
+  - id: contract
+    expected: One install names both records and one build names both records.
+    verification: automated
+  failure_meaning: Shared software could be planned twice or attributed to only one record.
+  limitations:
+  - Environment names stay per record and are not merged.
+  review:
+    status: draft
+- id: forge.verification.prepare-resource-actions
+  title: Reuse, block or download an input
+  purpose: Classify path, digest, URL and archive inputs without fetching them.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_resources_are_reused_blocked_or_downloaded
+  scenario:
+    inputs:
+      resources: an existing file, a missing selected path, a wrong digest, a URL and an asset
+    action: Plan each resource and reject network access.
+  criteria:
+  - id: contract
+    expected: A matching file is reused, a digest mismatch is blocked, a selected missing path fails compilation, and remote inputs are downloads that are not fetched.
+    verification: automated
+  failure_meaning: A preview could download data or accept a file with the wrong digest.
+  limitations:
+  - A selected missing path remains a Phase A compilation error.
+  review:
+    status: draft
+- id: forge.verification.prepare-fixed-env-and-distribution
+  title: Keep a fixed environment and a project distribution generic
+  purpose: Block a fixed unmet environment and reuse a project-local distribution without apt.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_fixed_env_and_source_distribution_stay_generic
+  scenario:
+    inputs:
+      targets: a project distribution, a source tool, a missing environment and an unmet environment
+    action: Plan each target with a simulated inventory.
+  criteria:
+  - id: contract
+    expected: The distribution is reused, the source tool is unsupported, and both fixed environments are blocked without calling the planner.
+    verification: automated
+  failure_meaning: A fixed environment could be rewritten, or a project distribution could be sent to apt.
+  limitations:
+  - Source builds are reported as unsupported until a later batch can build them.
+  review:
+    status: draft
+- id: forge.verification.prepare-dry-run-has-no-side-effects
+  title: Keep dry-run free of side effects
+  purpose: Show that text and JSON describe the same plan and that the preview writes nothing.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_dry_run_has_no_side_effects_and_matches_json
+  scenario:
+    inputs:
+      commands: run --dry-run, run bin/example.yaml --plan acceptance --dry-run, and check --no-install
+    action: Compare the project and Forge home before and after each preview, including validate.
+  criteria:
+  - id: contract
+    expected: JSON and text agree. No run directory or selection is written. Validate does not plan an environment.
+    verification: automated
+  failure_meaning: A preview could execute a test, install software, or change the saved selection.
+  limitations:
+  - The native example is planned through the simulated inventory.
+  review:
+    status: draft
+- id: forge.verification.prepare-real-run-keeps-phase-a
+  title: Check offline preparation before running
+  purpose: Refuse missing native software with --no-install, and still execute pure Python.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_no_install_refuses_missing_native_software_and_keeps_pure_python
+  scenario:
+    inputs:
+      commands: check without --dry-run
+    action: Request a native closure with a profile, pure Python with an unknown profile, and pure Python with a valid profile.
+  criteria:
+  - id: contract
+    expected: The native request exits before execution. The unknown profile is blocked. The valid pure-Python request runs.
+    verification: automated
+  failure_meaning: A profile flag could start an install or skip a pure-Python run.
+  limitations:
+  - Installation and real environment records are covered separately.
+  review:
+    status: draft
+- id: forge.verification.prepare-generic-planner-names
+  title: Keep planner names generic
+  purpose: Keep the preparation planner free of physics package names.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_generic_planner_names_no_physics_package
+  scenario:
+    inputs:
+      sources: preparation.py and subject.py
+    action: Read both modules as text.
+  criteria:
+  - id: contract
+    expected: Neither module names ROOT, CBS, GAMBIT or Rivet.
+    verification: automated
+  failure_meaning: A generic planner could special-case one experiment's software.
+  limitations:
+  - The check is a source scan, not a proof that every future branch stays generic.
+  review:
+    status: draft

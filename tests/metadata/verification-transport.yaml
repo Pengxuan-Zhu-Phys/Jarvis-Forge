@@ -1,0 +1,102 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: verification-transport
+  preconditions: Use an isolated project and Forge home with local fixtures.
+definitions:
+- id: forge.verification.inputs-only
+  title: "Offline input preparation"
+  purpose: "Acquire selected bytes without even asking for software and then run offline without the origin."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_transport.py::test_inputs_only_cli_and_disconnected_run
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Fetch a file URI with unavailable software, remove the source, run and edit the cache."
+  criteria:
+  - id: contract
+    expected: "The resource is reused offline and corruption invalidates evidence."
+    verification: automated
+  failure_meaning: "A regression affects offline input preparation."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.archive-entry
+  title: "Offline archive programs"
+  purpose: "Bind a program to the verified extraction and reject a missing or non-executable entry."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_transport.py::test_verified_archive_executable_offline
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Download an executable archive and then remove the origin, permissions and entry."
+  criteria:
+  - id: contract
+    expected: "Use the local verified program once present. Missing or non-executable entries block dispatch."
+    verification: automated
+  failure_meaning: "A regression affects offline archive programs."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.inputs-concurrent
+  title: "Concurrent input publication"
+  purpose: "Check digest and size before publication and serialize writers sharing one input cache."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_transport.py::test_input_digest_size_and_concurrent_publication
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Request invalid digests and sizes, then start two fetches together."
+  criteria:
+  - id: contract
+    expected: "Only one verified object is published."
+    verification: automated
+  failure_meaning: "A regression affects concurrent input publication."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.inputs-unpack
+  title: "Safe input extraction"
+  purpose: "Reject unsafe extraction and symlinked caches, then detect mutations of verified unpacked files."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_transport.py::test_extraction_and_cache_boundary
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Try an archive escape, a valid archive, changed contents and a symlinked parent."
+  criteria:
+  - id: contract
+    expected: "Only the unchanged safe tree is eligible for reuse."
+    verification: automated
+  failure_meaning: "A regression affects safe input extraction."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.inputs-manifest
+  title: "Published asset identity"
+  purpose: "Bind only manifest-listed assets and reject edited bytes before dispatch."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_transport.py::test_catalog_asset_must_match_delivery
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Pack, fetch and run a card with a published asset, then edit the asset."
+  criteria:
+  - id: contract
+    expected: "The delivery manifest authorizes only the original content."
+    verification: automated
+  failure_meaning: "A regression affects published asset identity."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft

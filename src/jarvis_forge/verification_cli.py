@@ -14,6 +14,7 @@ from typing import Optional
 import typer
 
 from .storage import ForgeError
+from .executor_cli import app as executor_app
 from .verification import commands
 
 
@@ -54,6 +55,29 @@ def _catalog(value: Optional[str]) -> str | None:
     return value or os.environ.get("JFORGE_CATALOG")
 
 
+project_app.add_typer(executor_app, name="executor")
+
+
+@project_app.command("verify")
+def verify(ctx: typer.Context,
+           target: Optional[str] = typer.Argument(None, help="Project, playlist, or record.", metavar="[target]"),
+           plan: Optional[str] = typer.Option(None, "--plan", help="Select a plan.", metavar="<name>"),
+           step: Optional[str] = typer.Option(None, "--step", help="Require a specific module.", metavar="<id>")):
+    """Recheck archived outputs, inputs and dependencies without running the project."""
+    _finish(ctx, "project verify", commands.verify_command(
+        target, cwd=Path.cwd(), home=ctx.obj.home, plan=plan, step=step,
+    ))
+
+
+@project_app.command("exec-task", hidden=True)
+def exec_task(ctx: typer.Context, job: str, index: int):
+    """Run one frozen record inside its scheduled allocation."""
+    from .verification.queue import worker
+    task = worker(ctx.obj.home, Path.cwd(), job, index)
+    _finish(ctx, "project exec-task", {"exit": 0 if task["state"] in {"passed", "reported"} else 1,
+                                       "payload": task})
+
+
 @project_app.command("create")
 def create(ctx: typer.Context,
            name: str = typer.Argument(..., help="New project directory name.", metavar="<name>")):
@@ -67,6 +91,23 @@ def fetch(ctx: typer.Context,
           catalog: Optional[str] = typer.Option(None, "--catalog", help="Local catalog directory.", metavar="<dir>")):
     """Fetch one project from a local catalog and publish it atomically."""
     _finish(ctx, "project fetch", commands.fetch_command(name, cwd=Path.cwd(), catalog=_catalog(catalog)))
+
+
+@project_app.command("install")
+def install(ctx: typer.Context,
+            target: Optional[str] = typer.Argument(None, help="Project, playlist, or record.", metavar="[target]"),
+            plan: Optional[str] = typer.Option(None, "--plan", help="Prepare this declared plan.", metavar="<name>"),
+            case: Optional[list[str]] = typer.Option(None, "--case", help="Prepare one declared case.", metavar="<id>"),
+            dry_run: bool = typer.Option(False, "--dry-run", help="Preview without installing."),
+            no_install: bool = typer.Option(False, "--no-install", help="Require local software and inputs."),
+            executor: Optional[str] = typer.Option(None, "--executor", help="Check this executor.", metavar="<name>"),
+            inputs_only: bool = typer.Option(False, "--inputs-only", help="Prepare only the selected input files."),
+            env: Optional[str] = typer.Option(None, "--env", help="Require this installed environment.", metavar="<name>")):
+    """Prepare the selected dependencies and inputs without running tests."""
+    _finish(ctx, "project install", commands.install_command(
+        target, cwd=Path.cwd(), plan=plan, cases=case, dry_run=dry_run or ctx.obj.dry_run,
+        home=ctx.obj.home, profile=ctx.obj.profile_name, env=env, no_install=no_install, inputs_only=inputs_only, executor=executor,
+    ))
 
 
 @project_app.command("list")
@@ -90,11 +131,13 @@ def validate(ctx: typer.Context,
 def check(ctx: typer.Context,
           target: Optional[str] = typer.Argument(None, help="Project, playlist, or record.", metavar="[target]"),
           dry_run: bool = typer.Option(False, "--dry-run", help="Show the check plan without running it."),
-          no_install: bool = typer.Option(False, "--no-install", help="Use only software and inputs that are already local.")):
+          no_install: bool = typer.Option(False, "--no-install", help="Use only software and inputs that are already local."),
+          env: Optional[str] = typer.Option(None, "--env", help="Require this installed environment.", metavar="<name>")):
     """Run each selected record's check plan. A missing check plan is refused."""
     dry = dry_run or ctx.obj.dry_run
     _finish(ctx, "check", commands.check_target(
         target, cwd=Path.cwd(), dry_run=dry, no_install=no_install,
+        home=ctx.obj.home, profile=ctx.obj.profile_name, env=env,
         progress=None if dry else lambda: print("check", file=sys.stderr),
     ))
 
@@ -106,11 +149,17 @@ def run(ctx: typer.Context,
         case: Optional[list[str]] = typer.Option(None, "--case", help="Run one declared case.", metavar="<id>"),
         dry_run: bool = typer.Option(False, "--dry-run", help="Show the plan without running it."),
         no_install: bool = typer.Option(False, "--no-install", help="Use only software and inputs that are already local."),
+        env: Optional[str] = typer.Option(None, "--env", help="Require this installed environment.", metavar="<name>"),
+        executor: Optional[str] = typer.Option(None, "--executor", help="Choose a stored executor.", metavar="<name>"),
+        detach: bool = typer.Option(False, "--detach", help="Return after Slurm confirms submission."),
+        redo: bool = typer.Option(False, "--redo", help="Start a new run after the previous job finishes."),
         resume: Optional[str] = typer.Option(None, "--resume", help="Continue one frozen run.", metavar="<id>")):
-    """Run a record or playlist in the prepared local environment."""
+    """Prepare and run a record or playlist."""
     dry = dry_run or ctx.obj.dry_run
     _finish(ctx, "run", commands.run_command(
         target, cwd=Path.cwd(), plan=plan, cases=case, dry_run=dry, no_install=no_install, resume=resume,
+        executor=executor, detach=detach, redo=redo,
+        home=ctx.obj.home, profile=ctx.obj.profile_name, env=env,
         progress=None if dry or resume else lambda: print("run", file=sys.stderr),
     ))
 
@@ -120,7 +169,7 @@ def status(ctx: typer.Context,
            target: Optional[str] = typer.Argument(None, help="Project, playlist, or record.", metavar="[target]"),
            plan: Optional[str] = typer.Option(None, "--plan", help="Inspect this plan instead of acceptance.", metavar="<name>")):
     """Show whether recorded evidence still satisfies the requested gate."""
-    _finish(ctx, "status", commands.status_target(target, cwd=Path.cwd(), plan=plan))
+    _finish(ctx, "status", commands.status_target(target, cwd=Path.cwd(), plan=plan, home=ctx.obj.home))
 
 
 @verification_app.command("compare", rich_help_panel="Verification")

@@ -9,7 +9,11 @@ start processes, download inputs, or write project state.
 environment. The ``validate``, ``check``, ``run``, ``status``, and
 ``compare`` commands call the same services.
 
-Jarvis-Books Docs/Jarvis-Forge/VERIFICATION_LEDGER.md batches A1 through A3.
+``plan_preparation`` is the read-only inventory shared by ``check --dry-run``,
+``run --dry-run`` and ``project install``. It does not install
+software or switch the saved profile.
+
+Jarvis-Books Docs/Jarvis-Forge/VERIFICATION_LEDGER.md batches A1 through B3.
 """
 
 from .delivery import create_project, fetch_project
@@ -17,6 +21,7 @@ from .errors import Diagnostic, Location, VerificationError
 from .evidence import read_result
 from .model import Limits
 from .planning import compile_target
+from .preparation import plan_preparation
 from .resume import resume_run
 from .run import execute_plan, run_target
 from .scaffold import create_local_project
@@ -35,6 +40,7 @@ __all__ = [
     "execute_plan",
     "execution_schema_texts",
     "fetch_project",
+    "plan_preparation",
     "read_result",
     "resume_run",
     "run_target",

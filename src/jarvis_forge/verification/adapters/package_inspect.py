@@ -48,6 +48,7 @@ class PackageInspect:
                     "interpreter": sys.executable,
                     "prefix": binding["prefix"],
                     "package": binding["name"],
+                    "native": binding if binding.get("native") else None,
                 }
             return {"diagnostic": {
                 "code": binding.get("code", "software.missing"),
@@ -70,7 +71,19 @@ class PackageInspect:
         write_json(directory / "request.json", request)
         (directory / "stdout.log").write_text("", encoding="utf-8")
         stderr_path = directory / "stderr.log"
+        stderr_path.write_text("", encoding="utf-8")
         project = Path(call["project"])
+        if native := call.get("native"):
+            prefix = Path(native["prefix"])
+            facts = {**native, "found": prefix.is_dir(), "origin": str(prefix)}
+            requested = call["inputs"].get("entry")
+            if requested:
+                from ..binding import executable
+                if executable(prefix, requested):
+                    facts["entries"] = [requested]
+            response = _judge(request, call["inputs"], facts)
+            write_json(directory / "response.json", response)
+            return {"started": True, "returncode": 0, "killed": None, "response": response}
         prefix, code = contained(project, call["prefix"])
         if code is not None or prefix is None:
             response = result_document(request, "failed", {}, [{
@@ -84,7 +97,7 @@ class PackageInspect:
                 [call.get("interpreter") or sys.executable, "-B", str(probe_path())],
                 input=json.dumps({"name": call["package"], "prefix": str(prefix)}),
                 stdout=subprocess.PIPE, stderr=stderr, text=True,
-                timeout=call.get("timeout") or 10, env=os.environ,
+                timeout=call.get("timeout") or 10, env=call.get("process") or os.environ,
             )
         if probe.returncode != 0:
             response = result_document(request, "failed", {}, [{

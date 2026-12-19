@@ -132,10 +132,12 @@ def fetch_project(name: str, destination, catalog) -> Path:
             _extract(payload, tree)
         except (OSError, tarfile.TarError, EOFError) as exc:
             _reject("invalid", f"Cannot extract project: {exc}", entry["archive"])
-        _verify_tree(tree, _load_manifest(manifest_path))
+        files = _load_manifest(manifest_path)
+        _verify_tree(tree, files)
         _validate_tree(tree, entry)
         (tree / "delivery.json").write_text(json.dumps({
             "schema": "jforge.delivery/1",
+            "assets": {row["path"]: row["sha256"] for row in files},
             "name": entry["name"],
             "revision": entry["revision"],
             "origin": entry["origin"],

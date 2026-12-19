@@ -62,7 +62,7 @@ class CommandRun:
             process = subprocess.Popen(
                 command,
                 cwd=work,
-                env={**os.environ, **(call.get("variables") or {})},
+                env={**(call.get("process") or os.environ), **(call.get("variables") or {})},
                 stdout=stdout,
                 stderr=stderr,
                 start_new_session=True,

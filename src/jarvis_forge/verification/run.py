@@ -42,19 +42,24 @@ def run_target(target, *, plan=None, cases=None, cwd=None, root=None,
     draft = compile_target(target, plan=plan, cases=cases, cwd=cwd, limits=limits)
     parent = Path(root) if root is not None else Path(tempfile.mkdtemp(prefix="jforge-run-"))
     parent = parent.absolute()
+    return run_compiled(draft, project=found.root, parent=parent, plan=plan, timeout=timeout, cancel=cancel)
+
+
+def run_compiled(draft, *, project, parent, plan=None, timeout=None, cancel=None, runtimes=None):
+    """Consume exactly the selection that was checked by the project planner."""
     if draft["schema"] == "jforge.verification.playlist-draft/1":
         return _run_playlist(
-            draft, project=found.root, parent=parent, requested=plan,
+            draft, project=project, parent=parent, requested=plan, runtimes=runtimes,
             timeout=60.0 if timeout is None else timeout, cancel=cancel,
         )
     result = execute_plan(
-        draft, project=found.root, parent=parent,
+        draft, project=project, parent=parent, runtime=(runtimes or {}).get(draft["digest"]),
         timeout=60.0 if timeout is None else timeout, cancel=cancel,
     )
     return result
 
 
-def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=None) -> dict:
+def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=None, runtime=None, deferred=None) -> dict:
     """Bind, freeze, and dispatch one plan draft. The draft is audited first."""
     if not digest_matches(draft):
         raise VerificationError([Diagnostic(
@@ -70,7 +75,7 @@ def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=
             Location(draft.get("source", {}).get("path", "plan"), 1, 1),
         )])
     project = Path(project)
-    prepared = prepare(draft, project, cancelled=cancel is not None and cancel.is_set())
+    prepared = prepare(draft, project, runtime=runtime, executor=deferred, cancelled=cancel is not None and cancel.is_set())
     if prepared["builtin"] is None:
         raise VerificationError([Diagnostic(
             "plan.internal",
@@ -93,6 +98,9 @@ def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=
             "Frozen plan failed its schema: " + problems[0],
             Location("plan.json", 1, 1),
         )])
+    if deferred and prepared["environment"]["status"] != "verified":
+        raise VerificationError([Diagnostic("execution.unprepared", prepared["environment"]["reasons"][0],
+                                             Location(draft["source"]["path"], 1, 1))])
     run_id = uuid.uuid4().hex
     run_dir = reserve(parent, "run")
     with exclusive_run(run_dir):
@@ -107,6 +115,8 @@ def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=
         })
         write_json(run_dir / "plan.json", frozen)
         events = EventLog(run_dir / "events.jsonl", run_id)
+        if deferred:
+            return {"run_id": run_id, "directory": run_dir.name, "digest": frozen["digest"]}
         graph = dispatch(
             draft, prepared, run_dir, events,
             timeout=timeout, cancel=cancel, plan_digest=frozen["digest"],
@@ -118,7 +128,7 @@ def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=
     return delivered
 
 
-def _run_playlist(draft: dict, *, project, parent, requested, timeout, cancel) -> dict:
+def _run_playlist(draft: dict, *, project, parent, requested, timeout, cancel, runtimes=None) -> dict:
     run_id = uuid.uuid4().hex
     run_dir = reserve(parent, "playlist")
     events = EventLog(run_dir / "events.jsonl", run_id)
@@ -152,7 +162,7 @@ def _run_playlist(draft: dict, *, project, parent, requested, timeout, cancel) -
             events.emit(instance=member["name"], attempt=0, status="running", origin="scheduler")
             try:
                 child = execute_plan(
-                    member["plan"], project=project,
+                    member["plan"], project=project, runtime=(runtimes or {}).get(member["plan"]["digest"]),
                     parent=run_dir / "children",
                     timeout=timeout, cancel=cancel,
                 )

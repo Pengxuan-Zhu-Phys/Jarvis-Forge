@@ -498,6 +498,10 @@ groups:
   - tests/test_verification_integrity.py
   - tests/test_verification_deliver.py
   - tests/test_verification_phase_a.py
+  - tests/test_verification_prepare.py
+  - tests/test_verification_queue.py
+  - tests/test_verification_transport.py
+  - tests/test_verification_managed.py
   inputs:
   - src/jarvis_forge/paths.py
   - src/jarvis_forge/storage.py
@@ -525,11 +529,33 @@ groups:
   - tests/test_verification_integrity.py
   - tests/test_verification_deliver.py
   - tests/test_verification_phase_a.py
+  - tests/test_verification_prepare.py
+  - tests/test_verification_queue.py
+  - tests/test_verification_transport.py
+  - tests/test_verification_managed.py
   - tests/verification_examples.py
   - tests/metadata/verification.yaml
   - tests/metadata/verification-run.yaml
   - tests/metadata/verification-deliver.yaml
   - tests/metadata/verification-phase-a.yaml
+  - tests/metadata/verification-prepare.yaml
+  - tests/metadata/verification-queue.yaml
+  - tests/metadata/verification-transport.yaml
+  - tests/metadata/verification-managed.yaml
+  - src/jarvis_forge/presentation.py
+  - src/jarvis_forge/env_*.py
+  - src/jarvis_forge/apt_profiles.py
+  - src/jarvis_forge/unified_profiles.py
+  - src/jarvis_forge/app_dependencies.py
+  - src/jarvis_forge/package_operations.py
+  - src/jarvis_forge/downloads.py
+  - src/jarvis_forge/bench_exec.py
+  - src/jarvis_forge/bench_cards.py
+  - src/jarvis_forge/executor_cli.py
+  - src/jarvis_forge/playlist_cli.py
+  - tests/env_fixtures.py
+  - tests/profile_fixtures.py
+  - tests/test_env_catalog.py
   - src/jarvis_forge/cli.py
   - src/jarvis_forge/verification_cli.py
   - tests/conftest.py

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `jforge project install`, `check` and `run` share a preparation plan. Preview software and inputs with `--dry-run`, use `--inputs-only` to stage data, or require a prepared environment with `--no-install`.
+- Records can share installed packages and builds while keeping their activation and variables separate. A fixed `--env` stays unchanged. Status and resume check the original binding.
+- `jforge project executor` registers local and Slurm settings. Submit a frozen record with `run --executor NAME --detach`, reconnect with `show JOB --watch`, and inspect its evidence with `project verify`.
+
+### Fixed
+
+- A Python interpreter without Rich or Typer can read the shared shell environment registry. Only CLI installations load the log formatter.
+
 ## 1.2.11 — 2026-12-20
 ### Added
 

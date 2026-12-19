@@ -6,9 +6,6 @@ import os
 import shlex
 import sys
 
-from rich.console import Console
-from typer import Abort, Exit
-
 from .paths import sequence
 from .storage import ForgeError, now
 
@@ -37,6 +34,8 @@ def output(data):
 
 def plan(render, values):
     if _current.get() is not None:
+        from rich.console import Console
+
         console = Console(force_terminal=False, color_system=None, width=120, highlight=False)
         with console.capture() as captured:
             render(console, values, verbose=True)
@@ -49,6 +48,8 @@ def recording(ctx, command, *, dry_run=False):
     if dry_run or ctx.obj.dry_run or _current.get() is not None:
         yield
         return
+    from typer import Abort, Exit
+
     home = ctx.obj.user_home or ctx.obj.home
     folder = home.root / "logs"
     name = sequence(folder, command.replace(" ", "-"))

@@ -1165,7 +1165,7 @@ def app_operation(console,command,values, *, verbose=False):
         error=values['error'];line(console,error.get('message','') if isinstance(error,dict) else str(error),style='red')
     if values.get('activation'):field(console,'activation',values['activation'])
     for row in values.get('needs_rebuild',[]):
-        line(console,f"{row['name']} {row['version']} still uses the previous build. Run jforge build install {row['name']}@{row['version']}.",style='yellow')
+        line(console,f"{row['name']} {row['version']} still uses the previous build. Run jforge build install {row['name']}${row['version']}.",style='yellow')
     for run in values.get('runs',[]):
         if run.get('attempt'):field(console,'log',str(Path(run['attempt'])/'build.log'))
     for plan in values.get('plans',[]):
@@ -1187,7 +1187,7 @@ def render(console, command, values, *, verbose=False):
         if row.get('workspace'):field(console,'workspace',row['workspace'])
         if row.get('requires'):field(console,'requires',', '.join(f"{app['name']} {app['version']}" for app in row['requires']))
         if row.get('required_by'):field(console,'required by',', '.join(row['required_by']))
-        if row.get('packages'):field(console,'packages',', '.join(f"{item['name']}@{item['version']}" for item in row['packages']))
+        if row.get('packages'):field(console,'packages',', '.join(f"{item['name']}${item['version']}" for item in row['packages']))
         last_attempt(console,row.get('last_attempt'))
         return
     if command=='apt show':
@@ -1363,8 +1363,32 @@ def render(console, command, values, *, verbose=False):
             if values.get(key):
                 field(console, label, values[key])
         return
+    if command in {"check", "run", "project install"} and values.get("schema") == "jforge.preparation/1":
+        verification_plan(console, command, values)
+        return
     for key, value in values.items():
         field(console, key, value, compact=command in COMPACT_COMMANDS)
+
+
+def verification_plan(console, command, values):
+    """Show the same preparation facts that ``--json`` returns."""
+    state = "dry-run" if values.get("dry_run") else "blocked" if values.get("blocked") else "ready"
+    line(console, f"{command} · {state}", style="bold")
+    profile = values.get("profile") or {}
+    line(console, f"  profile: {profile.get('name') or 'none'} · {profile.get('status')} · {profile.get('reason')}")
+    environment = values.get("environment") or {}
+    line(console, "  environment: "
+         f"{environment.get('name') or 'none'} · {environment.get('status')} · {environment.get('reason')}")
+    for record in values.get("records") or []:
+        state = "blocked" if record.get("blocked") else "ready"
+        line(console, f"  {record.get('record')} · {record.get('plan')} · {state}")
+        for action in record.get("actions") or []:
+            line(console, f"    {action['action']} {action['kind']} {action['name']} · {action['reason']}")
+            line(console, f"      source: {action['source']}")
+            binding = action.get("binding") or {}
+            shown = binding.get("path") or binding.get("executable") or binding.get("prefix") or binding.get("root") or binding.get("digest")
+            if shown:
+                line(console, f"      binding: {shown}")
 
 
 def error(console, prog, message, hint=None):

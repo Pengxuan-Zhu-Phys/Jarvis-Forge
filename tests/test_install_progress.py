@@ -129,6 +129,11 @@ def test_cmake_counters_follow_generator_output():
 
 
 def test_cmake_bar_requires_a_terminal_and_success(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "dumb")
+    with build_bar(True, console=Console(file=io.StringIO(), force_terminal=True)) as sink:
+        assert sink is None
+    monkeypatch.setenv("TERM", "xterm-256color")
     console = Console(file=io.StringIO(), force_terminal=True, width=80)
     with build_bar(False, console=console) as sink:
         assert sink is None

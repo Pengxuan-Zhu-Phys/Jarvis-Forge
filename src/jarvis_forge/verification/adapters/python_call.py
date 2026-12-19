@@ -91,7 +91,7 @@ class PythonCall:
             process = subprocess.Popen(
                 command,
                 cwd=work,
-                env={**os.environ, **call["variables"]},
+                env={**(call.get("process") or os.environ), **call["variables"]},
                 stdout=stdout,
                 stderr=stderr,
                 start_new_session=True,

@@ -257,8 +257,16 @@ def history(ctx: typer.Context,
 
 def show(ctx: typer.Context,
          run_id: str = typer.Argument(..., help="Exact run ID.", metavar="<run_id>"),
+         watch: bool = typer.Option(False, "--watch", help="Follow a submitted verification job."),
          step: Optional[str] = typer.Option(None, "--step", help="Show one step record.", metavar="<str>")):
     """Show a run or one completed step."""
+    from .verification import queue
+    if folder := queue.locate(Path.cwd(), run_id):
+        data = queue.inspect(folder, home=ctx.obj.home, watch=watch)
+        emit(ctx, "show", **data)
+        return
+    if watch:
+        raise ForgeError("Use show --watch with a verification job ID.")
     try:
         result = ctx.obj.home.show(run_id)
     except ForgeError as original:
@@ -395,16 +403,18 @@ def _globals(argv: list[str]) -> list[str]:
     while cursor<len(argv) and argv[cursor].startswith('-'):
         cursor+=2 if argv[cursor] in {'--home','--profile'} else 1
     native=cursor<len(argv) and argv[cursor] in {'apt','build','profile','env'}
+    software = native or cursor < len(argv) and (
+        argv[cursor] in {"check", "run"} or argv[cursor:cursor+2] == ["project", "install"])
     index=0
     while index<len(argv):
         arg=argv[index]
         if arg=='--':rest.extend(argv[index:]);break
         if arg in {'--json','--debug','-d','--verbose','--version','-v','-V'} or native and arg in {'--yes','-y','--dry-run'}:
             common.append('--version' if arg=='-V' else arg)
-        elif arg=='--home' or native and arg=='--profile':
+        elif arg=='--home' or software and arg=='--profile':
             if index+1>=len(argv) or argv[index+1].startswith('-'):raise ForgeError(f'{arg} requires a value.')
             common.extend(argv[index:index+2]);index+=1
-        elif arg.startswith('--home=') or native and arg.startswith('--profile='):common.append(arg)
+        elif arg.startswith('--home=') or software and arg.startswith('--profile='):common.append(arg)
         else:rest.append(arg)
         index+=1
     return common+rest

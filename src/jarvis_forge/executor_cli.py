@@ -13,6 +13,8 @@ app = typer.Typer(help="Store local and Slurm executor settings.",
 
 def _echo(ctx, command, result):
     from .cli import emit
+    if ctx.parent.parent.info_name == "project":
+        command = "project " + command
     if ctx.obj.as_json:
         emit(ctx, command, **{key: value for key, value in result.items() if key != "text"})
     else:

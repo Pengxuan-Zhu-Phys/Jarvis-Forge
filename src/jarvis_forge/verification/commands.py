@@ -8,15 +8,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .adapters import adapter_for
-from .binding import prepare
 from .delivery import create_project, fetch_project, list_catalog, list_project
 from .discovery import discover
 from .errors import Diagnostic, Diagnostics, Location, VerificationError
 from .planning import compile_target
 from .project import locate
 from .resume import resume_run
-from .run import run_target
+from .run import run_compiled
+from ..storage import ForgeError
 from .sessions import failure_details, find_run, list_runs, project_root
 from .validity import assess, compare_results
 
@@ -32,36 +31,50 @@ def validate_target(target=None, *, cwd) -> dict:
                                   "notices": draft.get("notices", []), **_draft_brief(draft)}}
 
 
-def check_target(target=None, *, cwd, dry_run=False, no_install=False, progress=None) -> dict:
+def check_target(target=None, *, cwd, dry_run=False, no_install=False, progress=None,
+                 home=None, profile=None, env=None, inventory=None) -> dict:
     return _execute(
         target, cwd=cwd, plan="check", dry_run=dry_run, no_install=no_install,
-        progress=progress,
+        progress=progress, home=home, profile=profile, env=env, inventory=inventory,
     )
 
 
-def run_command(target=None, *, cwd, plan=None, cases=None, dry_run=False, no_install=False, resume=None, progress=None) -> dict:
+def run_command(target=None, *, cwd, plan=None, cases=None, dry_run=False, no_install=False, resume=None, progress=None,
+                executor=None, detach=False, redo=False,
+                home=None, profile=None, env=None, inventory=None) -> dict:
     if resume:
-        if plan is not None or cases or dry_run or target:
+        if plan is not None or cases or dry_run or target or profile or env or executor or redo:
             return _message(2, "resume.conflict", "Resume keeps the frozen plan and selection.")
-        return _resume(cwd=cwd, resume=resume, no_install=no_install)
+        from . import queue
+        if folder := queue.locate(cwd, resume):
+            return _job_result(queue.inspect(folder, home=home, watch=not detach))
+        if detach:
+            return _message(2, "resume.conflict", "Only a scheduled job can be detached.")
+        return _resume(cwd=cwd, resume=resume, no_install=no_install, home=home)
     return _execute(
         target, cwd=cwd, plan=plan, cases=cases, dry_run=dry_run,
-        no_install=no_install, progress=progress,
+        no_install=no_install, progress=progress, home=home, profile=profile,
+        env=env, inventory=inventory, executor=executor, detach=detach, redo=redo,
     )
 
 
-def status_target(target=None, *, cwd, plan=None) -> dict:
+def _job_result(row):
+    ok = row["status"] in {"passed", "reported", "queued", "running"}
+    return {"exit": 0 if ok else 1, "payload": row}
+
+
+def status_target(target=None, *, cwd, plan=None, home=None) -> dict:
     try:
         found = _located(target, cwd)
         rows = list_runs(found.root)
         if found.kind == "record":
-            return _record_status(found.root, found.logical, rows, plan)
+            return _record_status(found.root, found.logical, rows, plan, home)
         draft = compile_target(found.path, cwd=found.root)
     except VerificationError as exc:
         return _error(exc, 2)
     if not draft["ok"] or not draft["members"]:
         return _invalid_playlist(draft)
-    checks = [_record_status(found.root, member["card"], rows, plan) for member in draft["members"]]
+    checks = [_record_status(found.root, member["card"], rows, plan, home) for member in draft["members"]]
     records = [item["payload"] for item in checks]
     passed = bool(records) and all(item["exit"] == 0 for item in checks)
     reasons = [{"card": record["card"], **reason} for record in records for reason in record["reasons"]]
@@ -74,7 +87,7 @@ def status_target(target=None, *, cwd, plan=None) -> dict:
     }}
 
 
-def _record_status(root, card, rows, plan):
+def _record_status(root, card, rows, plan, home):
     requested = plan or "acceptance"
     gate = requested in {"acceptance", "release"}
     history = [item for item in rows if item.get("record_path") == card]
@@ -91,7 +104,7 @@ def _record_status(root, card, rows, plan):
     directory = root / ".jforge" / "runs"
     if latest.get("parent"):
         directory = directory / latest["parent"] / "children"
-    view = assess(directory / latest["directory"], project=root)
+    view = assess(directory / latest["directory"], project=root, home=home)
     result = view["result"] or {}
     status = result.get("summary", {}).get("status", latest["status"])
     accepted = gate and bool(full) and view["acceptance"]["ok"]
@@ -104,6 +117,35 @@ def _record_status(root, card, rows, plan):
         "run_id": latest["run_id"], "directory": latest["directory"], "subject": latest["subject"],
         "reasons": reasons, "reuse": view["reuse"],
     }}
+
+
+def verify_command(target=None, *, cwd, home, plan=None, step=None):
+    """Independently reconstruct the last archive, including upstream and control edges."""
+    try:
+        found = _located(target, cwd)
+        draft = compile_target(found.path, plan=plan, cwd=found.root)
+    except VerificationError as exc:
+        return _error(exc, 2)
+    if draft.get("ok") is False:
+        return _invalid_playlist(draft)
+    from .preparation import _drafts
+    history = list_runs(found.root)
+    checks = []
+    for card in _drafts(draft):
+        if step and step not in card["order"]:
+            return _message(2, "select.step", f"No module {step!r} in {card['source']['name']}.")
+        matched = next((row for row in reversed(history) if not row["diagnostic"] and
+                        row["record_path"] == card["source"]["path"] and row["plan"] == card["selection"]["plan"]), None)
+        if not matched:
+            return _message(1, "evidence.missing", f"No complete selection for {card['source']['path']}.")
+        run = find_run(found.root, matched["run_id"])
+        if run is None:
+            return _message(1, "evidence.missing", "The selected archive is missing.")
+        reuse = assess(run, project=found.root, home=home)["reuse"]
+        checks.append({"record": card["source"]["name"], "run_id": matched["run_id"], **reuse})
+    passed = bool(checks) and all(row["ok"] for row in checks)
+    return {"exit": 0 if passed else 1, "payload": {
+        "verified": passed, "step": step, "records": checks, "accepted": False}}
 
 
 def compare_command(older, newer, *, cwd, check=False) -> dict:
@@ -149,7 +191,15 @@ def list_command(*, cwd, available=False, catalog=None) -> dict:
         return _error(exc, _usage_code(exc.diagnostics[0].code))
 
 
-def _execute(target, *, cwd, plan, dry_run, no_install, cases=None, progress=None) -> dict:
+def install_command(target=None, *, cwd, plan=None, cases=None, dry_run=False, no_install=False,
+                    home=None, profile=None, env=None, inputs_only=False, executor=None):
+    return _execute(target, cwd=cwd, plan=plan, cases=cases, dry_run=dry_run, no_install=no_install,
+                    home=home, profile=profile, env=env, prepare_only=True, inputs_only=inputs_only, executor=executor)
+
+
+def _execute(target, *, cwd, plan, dry_run, no_install, cases=None, progress=None, prepare_only=False, inputs_only=False,
+             executor=None, detach=False, redo=False,
+             home=None, profile=None, env=None, inventory=None) -> dict:
     try:
         draft = compile_target(_target(target, cwd), plan=plan, cases=cases, cwd=cwd)
     except VerificationError as exc:
@@ -157,15 +207,44 @@ def _execute(target, *, cwd, plan, dry_run, no_install, cases=None, progress=Non
     if "members" in draft and (not draft["ok"] or not draft["members"]):
         return _invalid_playlist(draft)
     found = _located(target, cwd)
-    if dry_run:
-        return _preview(draft, found.root, no_install=no_install)
-    if progress is not None:
-        progress()
+    from . import queue
     try:
-        result = run_target(
-            _target(target, cwd), plan=plan, cases=cases, cwd=cwd,
-            root=found.root / ".jforge" / "runs",
+        spec, public = queue.resolve(home, executor) if executor else ({"kind": "local"}, None)
+        if not prepare_only or executor:
+            queue.check(spec, draft, found.root, detach)
+    except (ForgeError, OSError) as exc:
+        return _message(2, "execution.invalid", str(exc))
+    if dry_run:
+        preview = _preview(
+            draft, found.root, no_install=no_install, home=home, profile=profile,
+            env=env, inventory=inventory, inputs_only=inputs_only,
         )
+        if public:
+            preview["payload"]["executor"] = public
+        return preview
+    from .managed import provision
+    try:
+        if not inputs_only:
+            queue._base(found.root)
+        with provision(draft, found.root, home=home, profile=profile, env=env,
+                       install=not no_install, inventory=inventory, inputs_only=inputs_only, executor=public, verify=prepare_only) as (report, runtimes):
+            if public:
+                report["executor"] = public
+            if report["blocked"] or prepare_only:
+                return {"exit": int(report["blocked"]), "payload": report}
+            if progress is not None:
+                progress()
+            if spec["kind"] == "slurm":
+                job = queue.submit(home, found.root, draft, spec, public, runtimes, redo=redo)
+            else:
+                result = run_compiled(draft, project=found.root, plan=plan, runtimes=runtimes,
+                                      parent=found.root / ".jforge" / "runs")
+        if spec["kind"] == "slurm":
+            if not detach:
+                job = queue.inspect(queue.locate(found.root, job["job_id"]), home=home, watch=True)
+            return _job_result(job)
+    except (ForgeError, OSError) as exc:
+        return _message(1, "preparation.failed", str(exc) + (f" {exc.hint}" if getattr(exc, "hint", None) else ""))
     except VerificationError as exc:
         return _error(exc, _usage_code(exc.diagnostics[0].code))
     status = result.get("summary", {}).get("status", "failed")
@@ -190,45 +269,23 @@ def _execute(target, *, cwd, plan, dry_run, no_install, cases=None, progress=Non
     return {"exit": code, "payload": payload}
 
 
-def _preview(draft, project: Path, *, no_install: bool) -> dict:
-    rows = []
-    if draft.get("schema") == "jforge.verification.playlist-draft/1":
-        plans = [member["plan"] for member in draft.get("members") or [] if member.get("status") == "planned"]
-    else:
-        plans = [draft]
-    for item in plans:
-        prepared = prepare(item, project)
-        reasons = list(prepared["environment"]["reasons"])
-        for node in item["nodes"]:
-            adapter = adapter_for(node["capability"])
-            if adapter is None:
-                reasons.append(f"No installed adapter for {node['capability']}.")
-                continue
-            implementation = adapter.implementation(node, prepared["bindings"])
-            if implementation.get("problem"):
-                reasons.append(implementation["problem"]["message"])
-        blocked = bool(reasons or prepared.get("block")) or prepared["environment"]["status"] != "verified"
-        rows.append({
-            "record": item["source"]["name"],
-            "plan": item["selection"]["plan"],
-            "cases": item["selection"]["cases"],
-            "tools": [{"name": row["name"], "status": row["status"]} for row in prepared["bindings"].values()],
-            "modules": item["order"],
-            "dependencies": [{"source": e["source"], "target": e["target"]} for e in item["edges"]],
-            "blocked": blocked,
-            "reasons": list(dict.fromkeys(reasons)),
-            "resources": [
-                {"id": row.get("id"), "status": row.get("status"), "code": row.get("code")}
-                for row in prepared["resources"]
-            ],
-        })
-    blocked = any(row["blocked"] for row in rows)
-    return {"exit": 1 if blocked else 0, "payload": {
-        "dry_run": True, "install": False if no_install else None, "records": rows,
+def _preview(draft, project: Path, *, no_install: bool, home=None, profile=None, env=None, inventory=None, inputs_only=False) -> dict:
+    from ..storage import ForgeHome
+    from .preparation import plan_preparation
+
+    if home is None:
+        home = ForgeHome.resolve()
+    planned = plan_preparation(
+        draft, project=project, home=home, profile=profile, env=env,
+        install=not no_install, inventory=inventory, inputs_only=inputs_only,
+    )
+    return {"exit": 1 if planned["blocked"] else 0, "payload": {
+        "install": False if no_install else None,
+        **planned,
     }}
 
 
-def _resume(*, cwd, resume, no_install) -> dict:
+def _resume(*, cwd, resume, no_install, home=None) -> dict:
     root = project_root(cwd)
     if root is None:
         return _message(2, "project.missing", "Resume needs the project that owns the run.")
@@ -236,7 +293,7 @@ def _resume(*, cwd, resume, no_install) -> dict:
     if directory is None:
         return _message(2, "evidence.missing", f"No verification run {resume!r}.")
     try:
-        result = resume_run(directory, project=root)
+        result = resume_run(directory, project=root, home=home)
     except VerificationError as exc:
         return _error(exc, 1 if exc.diagnostics[0].code.startswith("identity.") else _usage_code(exc.diagnostics[0].code))
     status = result.get("summary", {}).get("status", "failed")

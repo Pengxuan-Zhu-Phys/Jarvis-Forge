@@ -117,6 +117,13 @@ def plan(home, profile, targets):
     return env_transactions.install(home, profile, targets, dry_run=True)
 
 
+def prepare_many(home, profile, targets, **options):
+    """Plan project declarations together, then recheck them under the environment writer lock."""
+    from . import env_transactions
+
+    return env_transactions.install(home, profile, targets, **options)
+
+
 def prepare(home, profile, target, *, install=True, **options):
     """Make one environment ready and return its binding. A ready one is used as it is.
 

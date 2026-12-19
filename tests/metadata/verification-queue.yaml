@@ -1,0 +1,83 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: verification-queue
+  preconditions: Use an isolated project and Forge home with local fixtures.
+definitions:
+- id: forge.verification.scheduled-worker
+  title: "Scheduled record replay protection"
+  purpose: "Submit once, reconnect before the worker starts, then execute the generated script and verify the archive."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_queue.py::test_frozen_worker_and_disconnect
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Disconnect after submission, run the generated script, reconnect and request a fresh run."
+  criteria:
+  - id: contract
+    expected: "One worker processes the frozen record and the verified archive can be reopened."
+    verification: automated
+  failure_meaning: "A regression affects scheduled record replay protection."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.scheduled-drift
+  title: "Worker and executor identity"
+  purpose: "Invalidate pending work after a card edit and keep completed evidence tied to its executor."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_queue.py::test_queue_rejects_change_between_submission_and_execution
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Change the YAML after submission or the executor after the worker finishes."
+  criteria:
+  - id: contract
+    expected: "Pending work is stale and old evidence cannot satisfy verification after drift."
+    verification: automated
+  failure_meaning: "A regression affects worker and executor identity."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.scheduled-cancel
+  title: "Explicit cancellation and lost workers"
+  purpose: "Cancel through the existing playlist command and reconcile jobs without a completed result."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_queue.py::test_cancel_and_lost_job_do_not_dispatch_twice
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Cancel a queued job and reconcile a terminal scheduler state with no completion mark."
+  criteria:
+  - id: contract
+    expected: "No worker dispatches cancelled work and no missing result is accepted."
+    verification: automated
+  failure_meaning: "A regression affects explicit cancellation and lost workers."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.scheduled-waves
+  title: "Array limits and uncertain submission"
+  purpose: "Respect the site array limit and retain ambiguous receipts so retries do not duplicate a submission."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_queue.py::test_queue_waves_and_rejected_submission
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Split a playlist into bounded arrays and simulate a failed submission response."
+  criteria:
+  - id: contract
+    expected: "Wave bounds and job dependencies hold and an ambiguous job is not submitted again."
+    verification: automated
+  failure_meaning: "A regression affects array limits and uncertain submission."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft

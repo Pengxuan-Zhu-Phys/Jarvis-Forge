@@ -1,0 +1,140 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: verification-managed
+  preconditions: Use an isolated project and Forge home with local fixtures.
+definitions:
+- id: forge.verification.fixed-receipts
+  title: "Fixed environments and runtime dependencies"
+  purpose: "Reuse the actual manifest prefix, allowing linked libraries without treating them as extra roots."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_managed.py::test_fixed_environment_reads_real_receipts_and_transitive_packages
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Build a local app and load an environment with linked libraries, then corrupt the manifest."
+  criteria:
+  - id: contract
+    expected: "Only healthy receipts and real prefixes permit reuse."
+    verification: automated
+  failure_meaning: "A regression affects fixed environments and runtime dependencies."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.solver-version
+  title: "Preflight version guard"
+  purpose: "Reject a mismatched solver version and nested removal before mutating an existing profile."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_managed.py::test_guard_software_versions_and_nested_changes
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Request incompatible and then compatible package versions and simulate a nested removal."
+  criteria:
+  - id: contract
+    expected: "Block an incompatible version or a removal before any transaction and run the compatible case."
+    verification: automated
+  failure_meaning: "A regression affects preflight version guard."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.active-validation
+  title: "Selection and compiler validation"
+  purpose: "Check profile-only and fixed requests even for pure Python, refusing implicit fallback on damage."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_managed.py::test_selection_constraints_and_unhealthy_current_profile
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Select a constrained profile and invalidate its compiler while a second candidate remains."
+  criteria:
+  - id: contract
+    expected: "The damaged selection blocks the plan until an explicit valid profile is named."
+    verification: automated
+  failure_meaning: "A regression affects selection and compiler validation."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.prepare-once
+  title: "Project installation and offline execution"
+  purpose: "Use the CLI to install once, verify child activation, and invalidate stale status and resume."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_managed.py::test_install_check_run_and_resume_share_one_binding
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Preview, prepare, check and resume. Edit the managed activation file."
+  criteria:
+  - id: contract
+    expected: "Installation is idempotent, the shell stays unchanged and damaged evidence cannot pass."
+    verification: automated
+  failure_meaning: "A regression affects project installation and offline execution."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.shared-builds
+  title: "Shared build isolation"
+  purpose: "Plan shared apps once while keeping exclusions and activated variables private to each record."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_managed.py::test_playlist_isolates_variables_and_shares_builds
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Run two records sharing a dependency while excluding the second app from one environment."
+  criteria:
+  - id: contract
+    expected: "The base has one artifact ID and each child sees its own variables."
+    verification: automated
+  failure_meaning: "A regression affects shared build isolation."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.owner-refresh
+  title: "Project ownership and failed refresh"
+  purpose: "Reject another workspace and preserve a previously ready binding across an unsuccessful build."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_managed.py::test_failed_refresh_keeps_previous_entry_and_other_owners_out
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Attempt a cross-project overwrite and fail a build during a legitimate update."
+  criteria:
+  - id: contract
+    expected: "The other project is blocked and the original entry remains usable."
+    verification: automated
+  failure_meaning: "A regression affects project ownership and failed refresh."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft
+- id: forge.verification.official-recipe
+  title: "Pinned official environment revision"
+  purpose: "Check the official revision and keep repeat runs independent of the network and solver."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_managed.py::test_official_revision_and_offline_reuse
+  scenario:
+    inputs:
+      project: Local verification records and controlled dependencies
+    action: "Load a local catalog, reject a mismatched revision and reuse an installed recipe offline."
+  criteria:
+  - id: contract
+    expected: "Only the requested revision is prepared and no offline fetch or solver call occurs."
+    verification: automated
+  failure_meaning: "A regression affects pinned official environment revision."
+  limitations:
+  - Real HPC scheduling and native package installations require a separate host check.
+  review:
+    status: draft

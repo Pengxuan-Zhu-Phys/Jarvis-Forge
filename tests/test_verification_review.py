@@ -1815,6 +1815,8 @@ def test_sdist_collects_verification_tests_away_from_the_worktree(tmp_path):
         options = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
         archive.extractall(tmp_path / "unpacked", **options)
     assert "tests/verification_examples.py" in names
+    checks = sorted("tests/" + path.name for path in (source / "tests").glob("test_verification*.py"))
+    assert set(checks) <= names
     assert "tests/test_verification_plan.py" in names
     assert "tests/test_verification_deliver.py" in names
     assert "tests/metadata/verification-deliver.yaml" in names
@@ -1826,11 +1828,7 @@ def test_sdist_collects_verification_tests_away_from_the_worktree(tmp_path):
     env.pop("PYTHONSAFEPATH", None)
     run = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-         "tests/test_verification_yaml.py", "tests/test_verification_project.py",
-         "tests/test_verification_plan.py", "tests/test_verification_review.py",
-         "tests/test_verification_run.py", "tests/test_verification_integrity.py",
-         "tests/test_verification_deliver.py", "tests/test_verification_phase_a.py",
-         "-k", "not sdist"],
+         *checks, "-k", "not sdist"],
         cwd=unpacked,
         capture_output=True,
         text=True,

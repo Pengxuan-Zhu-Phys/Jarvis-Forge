@@ -24,34 +24,39 @@ from .modules.registry import Registry
 from .paths import contained
 
 
-def prepare(draft: dict, project: Path, *, cancelled=False) -> dict:
+def prepare(draft: dict, project: Path, *, cancelled=False, runtime=None, executor=None) -> dict:
     """Check explicit requirements without installing or switching any environment."""
     diagnostics = Diagnostics()
     registry = Registry.open(project, diagnostics)
     builtin = None if diagnostics or registry.builtin is None else registry.builtin
     env = draft["environment"]
-    problem = _unsupported(draft)
+    problem = _unsupported(draft, managed=runtime is not None, executor=(executor or {}).get("kind", "local"))
+    process = (runtime or {}).get("process")
     if cancelled:
         problem = {"code": "module.cancelled", "message": "Cancelled before preparation."}
     bindings = {}
     for tool in draft["tools"]:
         row = {k: tool[k] for k in ("id", "role", "kind", "name")}
-        info = problem or _bind_tool(tool, draft, project)
+        info = problem or _bind_tool(tool, draft, project, runtime=runtime)
         bindings[tool["id"]] = {**row, "status": "blocked", **info}
     resources, published = ([], {}) if problem else _bind_resources(draft, project)
     python = env.get("python", {})
     runtimes = [b for b in bindings.values() if b.get("python_version")]
     if python and not runtimes and not problem:
         # An assertion-only card can still explicitly require Python.
-        runtime = _probe_python("python3", env, set())
-        if runtime.get("status") != "verified":
-            problem = {k: runtime[k] for k in ("code", "message")}
+        interpreter = _probe_python("python3", env, set(), process=process)
+        if interpreter.get("status") != "verified":
+            problem = {k: interpreter[k] for k in ("code", "message")}
         else:
-            runtimes.append(runtime)
+            runtimes.append(interpreter)
     reasons = [row["message"] for row in [*bindings.values(), *resources] if row.get("message")]
     if problem:
         reasons.append(problem["message"])
     environment = {"status": "blocked" if reasons else "verified", "reasons": list(dict.fromkeys(reasons))}
+    if executor:
+        environment["executor"] = executor
+    if runtime:
+        environment["managed"] = runtime["binding"]
     if runtimes:
         environment["python"] = {
             "actual": runtimes[0]["python_version"],
@@ -61,14 +66,14 @@ def prepare(draft: dict, project: Path, *, cancelled=False) -> dict:
         }
     return {
         "bindings": bindings, "resources": resources, "published": published,
-        "environment": environment, "builtin": builtin, "block": problem,
+        "environment": environment, "builtin": builtin, "block": problem, "process": process,
     }
 
 
-def _unsupported(draft):
+def _unsupported(draft, *, managed=False, executor="local"):
     env = draft["environment"]
     unsupported = [key for key in ("recipe", "profiles", "apps", "packages", "exclude") if env.get(key)]
-    if unsupported:
+    if unsupported and not managed:
         return {"code": "environment.unsupported",
                 "message": "Local execution cannot verify " + ", ".join(unsupported) + "."}
     for key, value in env.get("variables", {}).items():
@@ -76,8 +81,8 @@ def _unsupported(draft):
             return {"code": "environment.unsupported",
                     "message": f"Cannot override {key} in the selected Python environment."}
     execution = draft["execution"]
-    if execution.get("executors") and "local" not in execution["executors"]:
-        return {"code": "execution.unsupported", "message": "The plan does not permit local execution."}
+    if execution.get("executors") and executor not in execution["executors"]:
+        return {"code": "execution.unsupported", "message": f"The plan does not permit {executor} execution."}
     return None
 
 
@@ -134,7 +139,28 @@ def freeze(draft: dict, prepared: dict, implementations: dict) -> dict:
     return seal(body)
 
 
-def _bind_tool(tool: dict, draft: dict, project: Path) -> dict:
+def executable(prefix, entry):
+    """Only an executable resolved within the declared tool root may run."""
+    path, error = contained(Path(prefix), entry)
+    if error or not path or not path.is_file() or not os.access(path, os.X_OK):
+        return None
+    return {"executable": str(path), "digest": file_digest(path)}
+
+
+def _entry(tool, draft, prefix, identity):
+    command = any(use["tool"] == tool["id"] and use["capability"] == "command"
+                  for node in draft["nodes"] for use in node["uses"])
+    if not tool.get("entry") and not command:
+        return identity
+    entry = tool.get("entry") or f"bin/{tool['name']}"
+    program = executable(prefix, entry)
+    if not program:
+        return {"code": "software.missing", "message": f"No executable {entry!r} inside {tool['name']}."}
+    return {**identity, "source_digest": identity["digest"], **program}
+
+
+def _bind_tool(tool: dict, draft: dict, project: Path, *, runtime=None) -> dict:
+    process = (runtime or {}).get("process")
     kind = tool["kind"]
     consumers = [node for node in draft["nodes"] if any(
         use["tool"] == tool["id"] and use["capability"] == "python-interpreter" for use in node["uses"]
@@ -154,12 +180,44 @@ def _bind_tool(tool: dict, draft: dict, project: Path) -> dict:
                 return {"code": "software.unsupported", "message": "Cannot verify a console script as a Python interpreter."}
             modules.add(tool["module"])
         command = tool["name"] if kind == "command" else "python3"
-        return _probe_python(command, draft["environment"], modules, tool)
+        return _probe_python(command, draft["environment"], modules, tool, process=process)
     if kind == "command" and not tool.get("version"):
-        path = shutil.which(tool["name"])
+        if runtime:
+            from .preparation import _command_in
+            trusted = _command_in(tool["name"], runtime["prefixes"])
+            path = shutil.which(tool["name"], path=process.get("PATH", "")) if process else trusted
+            if not trusted or not path or Path(path).resolve() != trusted.resolve():
+                return {"code": "command.outside", "message": f"Command {tool['name']} is not active in this environment."}
+            path = str(trusted)
+        else:
+            path = shutil.which(tool["name"])
         if path:
             return {"status": "verified", "path": path, "executable": path, "digest": file_digest(path)}
         return {"code": "software.missing", "message": f"Command {tool['name']!r} was not found on PATH."}
+    if kind == "archive":
+        resource = next(item for item in draft["resources"] if item["id"] == tool["input"])
+        found = _bind_resource(resource, project)
+        if found.get("status") != "verified":
+            return {"code": found["code"], "message": found["message"]}
+        prefix = project / found["artifact"]["path"]
+        return _entry(tool, draft, prefix, {"status": "verified", "digest": found["digest"],
+                                            "prefix": str(prefix)})
+    if runtime and kind in ("app", "package") and not tool.get("package"):
+        resolved = runtime["resolved"]
+        groups = [resolved["packages"], *resolved["bundles"]]
+        rows = resolved["apps"] if kind == "app" else [r for g in groups for r in g["nodes"]]
+        from .preparation import _spec_name
+        row = next((r for r in rows if r["name"] == tool["name"]), None)
+        if not row and kind == "package":
+            row = next((r for r in rows if r["name"] == _spec_name(tool["name"])), None)
+        if not row or not row.get("prefix") or not Path(row["prefix"]).is_dir():
+            return {"code": "software.missing", "message": f"{tool['name']} has no usable installation."}
+        if tool.get("version") and not _version_ok(row["version"], tool["version"]):
+            return {"code": "software.version", "message": f"{tool['name']} does not satisfy {tool['version']}."}
+        return _entry(tool, draft, row["prefix"], {
+            "status": "verified", "prefix": row["prefix"], "version": row["version"],
+            "native": True, "digest": digest_text(canonical(row)),
+        })
     if kind == "package":
         return _probe_package(tool, project)
     return {"code": "software.unsupported", "message": f"Cannot verify {tool['name']!r} locally."}
@@ -203,8 +261,9 @@ def _probe_package(tool: dict, project: Path) -> dict:
     }
 
 
-def _probe_python(command, env, modules, tool=None):
-    found = shutil.which(command)
+def _probe_python(command, env, modules, tool=None, *, process=None):
+    found = shutil.which(command) if process is None else shutil.which(command, path=process.get("PATH", os.defpath))
+    process = os.environ if process is None else process
     if not found:
         return {"code": "software.missing", "message": f"Command {command!r} was not found on PATH."}
     python = env.get("python", {})
@@ -215,7 +274,7 @@ def _probe_python(command, env, modules, tool=None):
         probe = subprocess.run(
             [found, "-B", str(Path(__file__).with_name("python_probe.py").absolute())],
             input=json.dumps(request), capture_output=True, text=True, timeout=10,
-            env={**os.environ, **env.get("variables", {})},
+            env={**process, **env.get("variables", {})},
         )
         if probe.returncode != 0:
             raise ValueError(probe.stderr.strip()[-512:] or f"probe exited {probe.returncode}")
@@ -235,7 +294,8 @@ def _probe_python(command, env, modules, tool=None):
         result = {
             "path": found, "executable": executable, "prefix": facts["prefix"],
             "version": version, "python_version": version, "interpreter_digest": digest,
-            "digest": digest, "sources": sources, "unavailable": unavailable,
+            "digest": digest, "abi": facts.get("abi") or "", "sources": sources,
+            "unavailable": unavailable,
         }
         if "distribution" in request:
             if tool["module"] in unavailable:
@@ -274,12 +334,9 @@ def _bind_resources(draft: dict, project: Path):
 def _bind_resource(resource: dict, project: Path) -> dict:
     form = resource["form"]
     body = {"id": resource["id"], "form": form, "kind": resource["kind"], "status": "blocked"}
-    if form != "path":
-        return {
-            **body,
-            "code": "resource.unsupported",
-            "message": f"Resource form {form!r} is not fetched by the local runner.",
-        }
+    if form != "path" or resource.get("unpack"):
+        from .transport import inspect
+        return inspect(resource, project)
     relative = resource.get("path")
     if not isinstance(relative, str):
         return {**body, "code": "path.invalid", "message": f"Resource {resource['id']!r} has no project path."}
@@ -296,6 +353,8 @@ def _bind_resource(resource: dict, project: Path) -> dict:
     except OSError as exc:
         return {**body, "code": "resource.missing", "message": f"Resource {resource['id']!r} could not be read: {exc}."}
     expected = resource.get("sha256")
+    if "size" in resource and size != resource["size"]:
+        return {**body, "code": "resource.size", "message": f"Size mismatch for input {resource['id']}."}
     if expected and expected != digest:
         return {
             **body,

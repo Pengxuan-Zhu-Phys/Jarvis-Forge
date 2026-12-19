@@ -9,18 +9,19 @@ from .schedule import dispatch
 from .validity import identity_reasons
 
 
-def resume_run(directory, *, project, timeout: float = 60.0, cancel=None) -> dict:
+def resume_run(directory, *, project, home=None, submitted=None, timeout: float = 60.0, cancel=None) -> dict:
     root = Path(directory).absolute()
     if not root.is_dir() or root.is_symlink() or not (root / "plan.json").is_file():
         refuse("evidence.incomplete", "Resume requires a record with a frozen plan.", root)
     try:
-        with exclusive_run(root):
-            return _continue(root, Path(project).absolute(), timeout, cancel)
+        from contextlib import ExitStack
+        with exclusive_run(root), ExitStack() as stack:
+            return _continue(root, Path(project).absolute(), timeout, cancel, home, stack, submitted)
     except (ValueError, OSError, IndexError, KeyError, TypeError, RecursionError) as exc:
         refuse("evidence.invalid", f"Cannot resume incomplete or inconsistent evidence: {exc}", root)
 
 
-def _continue(root, project, timeout, cancel):
+def _continue(root, project, timeout, cancel, home, stack, submitted):
     plan = _json(root, "plan.json")
     meta = _json(root, "metadata.json")
     if not isinstance(meta, dict) or not isinstance(meta.get("run_id"), str) or not meta["run_id"]:
@@ -34,8 +35,10 @@ def _continue(root, project, timeout, cancel):
     completed = (root / "completion.json").exists()
     if completed:
         result = read_result(root)
+    if not completed and plan["environment"].get("executor") and submitted != plan["digest"]:
+        refuse("execution.queued", "Use the submitting job ID to resume this scheduled run.", root)
     prepared = {}
-    reasons = identity_reasons(plan, project, prepared=prepared)
+    reasons = identity_reasons(plan, project, prepared=prepared, home=home, stack=None if completed else stack)
     if reasons:
         refuse(reasons[0]["code"], reasons[0]["message"], plan["record"]["path"])
     if completed:

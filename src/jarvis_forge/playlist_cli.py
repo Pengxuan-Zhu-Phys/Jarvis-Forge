@@ -218,6 +218,10 @@ def job(ctx: typer.Context, job_id: str = typer.Argument(..., metavar="<job>"),
 @app.command()
 def cancel(ctx: typer.Context, job_id: str = typer.Argument(..., metavar="<job>")):
     """Cancel a queued job or interrupt its active tasks."""
+    from .verification import queue
+    if folder := queue.locate(Path.cwd(), job_id):
+        emit(ctx, "playlist cancel", **queue.cancel(folder))
+        return
     from . import playlist_jobs
     selected = _selected(ctx)
     _job_result(ctx, "playlist cancel", selected, playlist_jobs.cancel(ctx.obj.home, selected, job_id), False)
