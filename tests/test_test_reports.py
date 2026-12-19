@@ -353,16 +353,22 @@ def test_versioned_fixtures_match_forge_schema():
         elif isinstance(value,list):
             for item in value:refs(item)
     refs(api_document)
-    # The packaged frontend consumes the producer's exact versioned contract;
-    # stale pinned copies must fail even when each copy validates on its own.
+    # Keep the frontend contract pinned without shipping duplicate schemas or sample API payloads.
     static=source/'src/jarvis_forge/dashboard/static'
-    for name in ('test-report.schema.json','test-report.openapi.json','test-metadata.schema.json'):
-        assert (static/'contracts/v1'/name).read_bytes()==(source/'src/jarvis_forge/schemas'/name).read_bytes()
-    for path in directory.rglob('*'):
-        if path.is_file():assert (static/'contracts/v1/fixtures'/path.relative_to(directory)).read_bytes()==path.read_bytes()
     assets=json.loads((static/'asset-manifest.json').read_text())
+    schemas=source/'src/jarvis_forge/schemas'
+    assert assets['contract']['schemas']=={
+        name:hashlib.sha256((schemas/name).read_bytes()).hexdigest()
+        for name in ('test-report.schema.json','test-report.openapi.json','test-metadata.schema.json')
+    }
+    assert assets['contract']['fixtures']=={
+        path.relative_to(directory).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in directory.rglob('*') if path.is_file()
+    }
     for asset in assets['files']:
-        assert hashlib.sha256((static/asset['path']).read_bytes()).hexdigest()==asset['sha256'],asset['path']
+        data=(static/asset['path']).read_bytes()
+        assert len(data)==asset['bytes']
+        assert hashlib.sha256(data).hexdigest()==asset['sha256'],asset['path']
 
 
 def test_report_rebuild_keeps_raw_facts_and_archives_presentation(tmp_path,home):

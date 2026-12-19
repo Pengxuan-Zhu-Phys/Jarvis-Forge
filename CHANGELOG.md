@@ -8,6 +8,14 @@
 - `jforge status` checks complete acceptance or release plans separately from diagnostic selections. `compare --check` pairs playlist members and cases, and exposes changes in assertions and observations. `history`, `show` and `logs` also work for standalone records.
 - `jforge run --resume ID` verifies the frozen plan, dependencies, logs and output files. Each configured retry has its own evidence. Recovery stops when the outcome of a previous command is uncertain.
 
+### Changed
+
+- The Dashboard uses smaller offline covers and renders Demo reports on demand. Existing report links, attempt selection and HTML downloads are preserved.
+
+### Fixed
+
+- The Demo loads its case catalog and displays reports inside the reader. Reports with an example plot include the image so it also works offline.
+
 ## 1.2.10
 
 ### Added
@@ -712,4 +720,3 @@
 - Preserve configuration, commands, input snapshots, stdout/stderr, exit status and output artifacts for every run.
 - Query run history and compare archived evidence without repeating tests.
 - Bundle a Python-only smoke suite and a host CLI integration entry point.
-

@@ -1,30 +1,23 @@
+# Source-only files. Runtime resources are declared in pyproject.toml.
+# Deliberately avoid recursive inclusion of the workspace, builds or recipes.
 include CHANGELOG.md
-recursive-include examples/plot-library *.yaml *.json
-recursive-include tests *.py
+include examples/plot-library/library.yaml examples/plot-library/playlists/plot-*.json
+include examples/forge-validation/jarvis.forge.yaml examples/forge-validation/bin/[a-z]*.yaml
+
+include tests/checker.yaml tests/conftest.py tests/test_*.py
 include tests/verification_examples.py
-include tests/checker.yaml
-recursive-include tests/metadata *.yaml
-recursive-include tests/acceptance *.yaml
-recursive-include tests/fixtures *.json *.yaml *.html *.svg
+include tests/env_fixtures.py tests/profile_fixtures.py tests/spack_reuse_probe.py
+include tests/metadata/[a-z]*.yaml
+include tests/acceptance/eggbox/eggbox_smoke.py tests/acceptance/eggbox/jforge-tests.yaml
+include tests/fixtures/spack_repo/forge_test/repo.yaml
+include tests/fixtures/spack_repo/forge_test/packages/forge_*/package.py
+include tests/fixtures/test_reports/v1/[a-z]*.json tests/fixtures/test_reports/v1/report.html
+include tests/fixtures/test_reports/v1/artifacts/plot.svg
+include src/jarvis_forge/dashboard/static/test-contract.d.ts
 
-# Git ignores do not control source distributions.
-exclude jfrel
+# Sources used by the development tests, separate from the local jfrel entry point.
 include jfrecipes
-prune .github
-prune .agents
-prune .codex
-prune .claude
-prune .venv
-prune .pytest_cache
-prune .aws
-prune .ssh
-prune .pypi
-prune .twine
-global-exclude .DS_Store *.py[cod] .env .env.* .envrc .pypirc .pypirc.* .twinerc .pypi-token* release.env twine.env
-
-prune recipes
 include tools/build_test_report_fixtures.py
 include tools/build_recipe_assets.py
-prune builds
 include tools/build_project_assets.py
 include tools/jforge-pyenv-setup.sh

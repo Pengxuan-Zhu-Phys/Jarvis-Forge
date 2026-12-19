@@ -1,0 +1,45 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  source: tests/test_playlist_packaging.py
+  component: dashboard
+definitions:
+- id: forge.dashboard.demo-reports
+  title: Read independent demo reports over authenticated HTTP
+  purpose: Preserve report links, relative assets and attempt selection without exposing arbitrary files.
+  binding:
+    adapter: pytest
+    selector: tests/test_playlist_packaging.py::test_demo_report_routes
+  scenario:
+    inputs:
+      server: A temporary loopback dashboard and its packaged scenarios.
+    action: Read demo inventories, embedded reports, images, and unavailable report paths.
+  criteria:
+  - id: report-routes
+    expected: Known reports embed in the reader, attempts remain distinct and unknown reports do not resolve.
+    verification: automated
+  failure_meaning: The demo may lose evidence or serve a file outside its inventory.
+  limitations:
+  - HTTP responses alone cannot confirm visual layout or browser download behavior.
+  review:
+    status: draft
+- id: forge.dashboard.distribution
+  title: Package the runtime assets from a source archive
+  purpose: Keep developer inputs separate from the files installed by pip.
+  binding:
+    adapter: pytest
+    selector: tests/test_playlist_packaging.py::test_sdist_and_wheel_resources
+  scenario:
+    inputs:
+      project: A temporary package source tree with additional local files.
+    action: Build offline and compare both archives with the Dashboard and benchmark manifests.
+  criteria:
+  - id: resources
+    expected: Required assets match their hashes and local files stay outside the distributions.
+    verification: automated
+  failure_meaning: Installed dashboards or benchmarks may be incomplete, or a local file may be published.
+  limitations:
+  - Uses the development build toolchain and synthetic local files without contacting a registry.
+  review:
+    status: draft

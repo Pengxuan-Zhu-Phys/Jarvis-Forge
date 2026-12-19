@@ -26,16 +26,24 @@ from .. import test_report_api, test_discovery, test_reports
 from .. import playlist_collections as collections, playlist_jobs as jobs, playlist_library as library
 from ..builds import file_lock
 from ..storage import ForgeError, ForgeHome, identifier, read_json, write_json
+from . import demo_reports
 
 
 def static_assets():
     root = files(__package__).joinpath("static")
-    manifest = json.loads(root.joinpath("asset-manifest.json").read_text())
-    assets = manifest.get("files", [])
-    names = [row["path"] if isinstance(row, dict) else row for row in assets]
-    return {"/": ("index.html", "text/html"), **{
-        "/"+name.lstrip("/"): (name, mimetypes.guess_type(name)[0] or "application/octet-stream")
-        for name in names if name != "asset-manifest.json"}}
+    manifest = json.loads(root.joinpath("asset-manifest.json").read_bytes())
+    routes = {}
+    for row in manifest["files"]:
+        name = row["path"]
+        kind = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        if name.endswith(".webp"):
+            kind = "image/webp"
+        routes["/" + name] = (root.joinpath(name), kind)
+    routes["/"] = routes["/index.html"]
+    schemas = files("jarvis_forge").joinpath("schemas")
+    for name in manifest["contract"]["schemas"]:
+        routes["/contracts/v1/" + name] = (schemas.joinpath(name), "application/json")
+    return routes
 
 
 STATIC = None
@@ -171,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
                              "base-uri 'none'; form-action 'none'" if artifact else
                              "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; "
                              "frame-ancestors 'self'; base-uri 'none'; form-action 'none'" if report else
-                             "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; "
+                             "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; "
                              "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
                             ("Content-Length", str(length)), *extra):
             self.send_header(name, value)
@@ -180,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _write(self, status, payload, kind="application/json"):
-        if kind == "application/json":
+        if kind == "application/json" and not isinstance(payload, bytes):
             payload = json.dumps(payload, allow_nan=False).encode("utf-8")
         self._headers(status, content_type=kind, length=len(payload))
         self.wfile.write(payload)
@@ -252,10 +260,19 @@ class Handler(BaseHTTPRequestHandler):
                 raise ForgeError("Invalid Origin.", code=403)
             global STATIC
             if STATIC is None: STATIC = static_assets()
+            if method == "GET" and url.path.startswith("/fixtures/") and url.path.endswith(".html"):
+                # Only authenticated, known demo pages may be embedded by the report reader.
+                data = demo_reports.report(url.path)
+                if data is None and url.path in STATIC:
+                    data = STATIC[url.path][0].read_bytes()
+                if data is None:
+                    raise ForgeError("Demo report not found.", code=404)
+                self._headers(200, content_type="text/html; charset=utf-8", length=len(data), report=True)
+                self.wfile.write(data)
+                return
             if method == "GET" and url.path in STATIC:
-                name, kind = STATIC[url.path]
-                asset = files(__package__).joinpath("static", name).read_bytes()
-                self._write(200, asset, kind)
+                asset, kind = STATIC[url.path]
+                self._write(200, asset.read_bytes(), kind)
                 return
             if method == "GET" and parts[:3] == ["", "api", "jobs"] and len(parts) == 7 and parts[4] == "test-cases" and parts[6] == "report.html":
                 row, directory = test_report_api.find(self.server.dashboard.home, self.server.dashboard.selected(), parts[3], parts[5])

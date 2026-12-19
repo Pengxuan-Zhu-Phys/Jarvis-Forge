@@ -129,6 +129,11 @@ groups:
   - src/jarvis_forge/testing*.py
   - src/jarvis_forge/test_*.py
   - src/jarvis_forge/schemas/test-*.json
+  - src/jarvis_forge/dashboard/**/*.py
+  - src/jarvis_forge/dashboard/demo/*.html
+  - src/jarvis_forge/dashboard/static/**/*
+  - tests/fixtures/test_reports/v1/**/*
+  - tests/metadata/reports.yaml
   - tests/test_test_reports.py
   - src/jarvis_forge/cli.py
   - src/jarvis_forge/presentation.py
@@ -380,7 +385,12 @@ groups:
   - src/jarvis_forge/testing_run.py
   - src/jarvis_forge/dashboard_cli.py
   - src/jarvis_forge/dashboard/**/*.py
-  - src/jarvis_forge/dashboard/static/*
+  - src/jarvis_forge/dashboard/static/**/*
+  - src/jarvis_forge/dashboard/demo/*.html
+  - src/jarvis_forge/schemas/test-*.json
+  - src/jarvis_forge/bench_projects/**/*
+  - tests/metadata/packaging.yaml
+  - MANIFEST.in
   - src/jarvis_forge/cli.py
   - src/jarvis_forge/presentation.py
   - src/jarvis_forge/testing.py

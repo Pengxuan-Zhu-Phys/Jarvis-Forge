@@ -20,7 +20,7 @@ classifiers = [
 dependencies = ["typer>=0.16", "click>=8.1", "rich>=13", "PyYAML>=6", "jsonschema>=4.18", "packaging>=23"]
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "build>=1", "twine>=6"]
+dev = ["pytest>=7", "build>=1", "twine>=6", "setuptools>=77", "wheel"]
 
 [project.scripts]
 jforge = "jarvis_forge.cli:main"
@@ -33,20 +33,38 @@ Documentation = "https://github.com/Pengxuan-Zhu-Phys/Jarvis-Forge#readme"
 [tool.setuptools.dynamic]
 version = {attr = "jarvis_forge.__version__"}
 
+[tool.setuptools]
+include-package-data = false
+
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["jarvis_forge", "jarvis_forge.*"]
+namespaces = false
 
 [tool.setuptools.package-data]
 jarvis_forge = [
-    "schemas/*.json", "examples/*.yaml", "card/*.yaml", "card/*.json",
+    "schemas/*.schema.json", "schemas/test-report.openapi.json", "examples/smoke.yaml",
+    "card/apt_profiles.json", "card/build_default.yaml", "card/homebrew_checks.json", "card/logging.yaml",
     "bench_projects/catalog.json", "bench_projects/*/*/jarvis.project.yaml",
-    "bench_projects/*/*/.jarvis-pack/*.json", "bench_projects/*/*/bin/*.yaml",
-    "bench_projects/*/*/data/**/*", "bench_projects/*/*/deps/**/*",
-    "dashboard/static/*.html", "dashboard/static/*.css", "dashboard/static/*.js",
-    "dashboard/static/*.json", "dashboard/static/*.ts", "dashboard/static/**/*",
+    "bench_projects/*/*/.jarvis-pack/manifest.json", "bench_projects/*/*/bin/*.yaml",
+    "bench_projects/*/*/data/*/*/*.yaml", "bench_projects/*/*/data/*/*/*.hepmc.gz",
+    "bench_projects/*/*/data/*/*/*/proc_card.dat",
+    "bench_projects/*/*/deps/scripts/*.py", "bench_projects/*/*/deps/templates/*.mg5",
 ]
 "jarvis_forge.verification" = [
     "descriptors/*.yaml",
+]
+"jarvis_forge.dashboard" = [
+    "demo/v1.html", "demo/v2.html",
+    "static/asset-manifest.json", "static/index.html", "static/app.css",
+    "static/api.js", "static/app.js", "static/components.js", "static/cover-themes.js",
+    "static/demo-data.js", "static/demo-scenarios.js", "static/demo-test-api.js",
+    "static/preview-api.js", "static/progress-model.js", "static/theme.js",
+    "static/test-api.js", "static/test-model.js", "static/test-views.js",
+    "static/assets/covers/*.webp",
+    "static/fixtures/v1/test-cases.json", "static/fixtures/v1/example-plot.svg",
+    "static/fixtures/v1/not-run.html", "static/fixtures/v1/provisional.html",
+    "static/fixtures/v2/scenarios.json",
 ]
 
 [tool.pytest.ini_options]

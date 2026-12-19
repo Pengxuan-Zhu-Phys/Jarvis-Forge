@@ -1,6 +1,6 @@
 {
   "fixture_version": 2,
-  "contract_status": "Frontend-owned target-contract fixtures; Forge schema handoff pending",
+  "contract_status": "Independent frontend Demo scenarios. The Forge contract is pinned in asset-manifest.json.",
   "scenarios": [
     {
       "id": "large",

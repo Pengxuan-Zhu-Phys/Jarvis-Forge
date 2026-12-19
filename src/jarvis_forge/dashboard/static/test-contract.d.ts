@@ -1,4 +1,4 @@
-/** Consumer types for Forge-owned contract v1 pinned in contracts/v1; sync with scripts/sync-forge-contract.py. */
+/** Consumer types for Forge-owned contract v1 pinned in asset-manifest.json; sync with scripts/sync-forge-contract.py. */
 export type State = 'queued'|'running'|'finished'|'interrupted'|'not_run';
 export type Outcome = 'passed'|'failed'|'error'|'skipped'|'xfailed'|'xpassed'|null;
 export interface AdapterCapability {adapter:string;enumeration:'exact'|'cached'|'none';progress:'case_events'|'step_events'|'final_only';logs:('case_captured'|'case_live'|'step_only'|'none')[];cancellation:'supported'|'unsupported';artifacts:('case_bound'|'step_bound')[];}

@@ -1,6 +1,6 @@
 {
   "fixture_version": 1,
-  "contract_status": "Independent frontend Demo fixture; canonical Forge contract is pinned in contracts/v1",
+  "contract_status": "Independent frontend Demo fixture; canonical Forge contract is pinned in asset-manifest.json",
   "items": [
     {
       "case_id": "fixture-01-1",

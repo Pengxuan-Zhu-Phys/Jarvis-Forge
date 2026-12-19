@@ -1,5 +1,5 @@
 // Local artwork and shelf preferences are independent of API records and interface palette.
-const asset = name => new URL(`./assets/covers/${name}.jpg`, import.meta.url).href;
+const asset = name => new URL(`./assets/covers/${name}.webp`, import.meta.url).href;
 export const coverThemes = [
   {id: 'fluid', name: 'Fluid', description: 'Sculpted lavender glass', images: ["fluid-violet", "fluid-knot", "fluid-fins", "fluid-loop", "fluid-shell", "fluid-arc", "fluid-fold", "fluid-sphere", "fluid-ribbon", "fluid-lattice"].map(asset)},
   {id: 'paper', name: 'Paper', description: 'Warm folded paper', images: ["sculpted-paper", "paper-fan", "paper-arch", "paper-spiral", "paper-terrace", "paper-petal", "paper-accordion", "paper-tower", "paper-radial", "paper-wave"].map(asset)},
