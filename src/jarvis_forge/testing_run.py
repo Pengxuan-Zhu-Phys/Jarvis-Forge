@@ -587,6 +587,10 @@ def run(home, path, *, profile=None, groups=(), batch=None, acceptance_id=None, 
     try:
         for plan in prepared["plans"]:
             for item_id in plan["selection"]["seeds"]:
+                # Only pytest groups have a separate slot per shard. A common
+                # check is serialized when reached, just like a prerequisite.
+                if count > 1 and item_id not in plan["card"]["groups"]:
+                    continue
                 step = testing.step_id(item_id, index, count) if item_id in plan["card"]["groups"] else item_id
                 locks.acquire(_step_lock(home, plan["key"], step),
                               message=f"Test step is busy: {step}")
@@ -780,13 +784,11 @@ class _CardRun:
         if self.result["status"] == "blocked":
             return
         statuses, tokens = {}, {}
-        seeds = set(self.selection["seeds"])
         for item_id in self.selection["ids"]:
             group = self.card["groups"].get(item_id)
             step = testing.step_id(item_id, self.index, self.count) if group else item_id
             lock = _step_lock(self.home, self.key, step)
-            if item_id not in seeds:
-                self.locks.acquire(lock, blocking=True)
+            self.locks.acquire(lock, blocking=True)
             step_dir = named_path(self.directory / "steps", step, create=True)
             step_dir.mkdir(parents=True, exist_ok=True)
             prerequisites = {need: (statuses[need], tokens[need]) for need in (group or self.card["checks"][item_id]).get("needs", [])}
@@ -1921,7 +1923,11 @@ def _entry(name, runs):
                 reasons.append(f"run {request['run_id']} {result['status']}")
         for step in result.get("steps", []):
             if step.get("kind") == "pytest":
-                batch = step["batch"]
+                batch = step.get("batch")
+                if (not isinstance(batch, dict) or not step.get("group_id")
+                        or not {"count", "index", "shard_set_digest"} <= batch.keys()):
+                    reasons.append(f"{step.get('id', 'pytest')}: incomplete shard evidence")
+                    continue
                 slot = groups.setdefault(step["group_id"], {"count": batch["count"], "digest": batch["shard_set_digest"],
                                                             "shards": {}})
                 if slot["count"] != batch["count"] or slot["digest"] != batch["shard_set_digest"]:

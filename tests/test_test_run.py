@@ -293,14 +293,16 @@ def test_shards_run_in_parallel_and_a_busy_step_exits_1(tmp_path, home):
     assert (home.root / "checker/index.jsonl").read_text().count('"acceptance_id": "shards"') == 4
 
 
-def test_shared_prerequisite_check_runs_once_for_concurrent_shards(tmp_path, home):
+@pytest.mark.parametrize("direct", [False, True], ids=["prerequisite", "profile-member"])
+def test_shared_prerequisite_check_runs_once_for_concurrent_shards(tmp_path, home, direct):
     counter = tmp_path / "count.txt"
     prep = {"id": "prep", "inputs": ["pyproject.toml"],
             "argv": ["${python}", "-c", f"import time; open({str(counter)!r}, 'a').write('x\\n'); time.sleep(1)"]}
     groups = [{"id": "unit", "match": ["tests/test_*.py"], "inputs": INPUTS, "needs": ["prep"]}]
     _, path = project(tmp_path, {"test_a.py": "def test_a():\n    pass\n", "test_b.py": "def test_b():\n    pass\n"},
-                      groups=groups, checks=[prep])
-    processes = [subprocess.Popen(jforge(home, "test", "run", str(path), "--group", "unit", "--batch", f"{k}/2",
+                      groups=groups, checks=[prep], profiles={"daily": ["unit", "prep"]})
+    select = ("--profile", "daily") if direct else ("--group", "unit")
+    processes = [subprocess.Popen(jforge(home, "test", "run", str(path), *select, "--batch", f"{k}/2",
                                          "--acceptance-id", "shared"), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                  for k in (1, 2)]
     assert [process.wait(timeout=120) for process in processes] == [0, 0]
@@ -324,6 +326,8 @@ def test_sigterm_interrupts_with_exit_130(tmp_path, home):
     assert process.wait(timeout=30) == 130
     request, result = next(testing_run.test_runs(home))
     assert result["status"] == "interrupted" and result["steps"][0]["status"] == "interrupted"
+    report = testing_run.summarize(home, request["acceptance_id"])
+    assert report["status"] == "failed" and not report["accepted"]
 
 
 def test_summarize_rejects_mixed_shard_sets(tmp_path, home):

@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- Parallel acceptance shards can share a check named directly in the profile. A shard interrupted before its report is ready now gives an incomplete result instead of a summary error.
 - A Python interpreter without Rich or Typer can read the shared shell environment registry. Only CLI installations load the log formatter.
 
 ## 1.2.11 — 2026-12-20
