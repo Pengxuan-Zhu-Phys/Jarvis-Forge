@@ -1,7 +1,6 @@
 # Changelog
 
-## Unreleased
-
+## 1.2.11 — 2026-12-20
 ### Added
 
 - Local verification projects use `jarvis.forge.yaml` for the playlist and independent records in `bin/`. Use `jforge project create`, `fetch` or `list` with a local catalog, then `jforge validate`, `check` and `run` with an already prepared environment.
