@@ -787,36 +787,43 @@ class _CardRun:
         for item_id in self.selection["ids"]:
             group = self.card["groups"].get(item_id)
             step = testing.step_id(item_id, self.index, self.count) if group else item_id
+            prerequisites = {need: (statuses[need], tokens[need]) for need in (group or self.card["checks"][item_id]).get("needs", [])}
             lock = _step_lock(self.home, self.key, step)
             self.locks.acquire(lock, blocking=True)
-            step_dir = named_path(self.directory / "steps", step, create=True)
-            step_dir.mkdir(parents=True, exist_ok=True)
-            prerequisites = {need: (statuses[need], tokens[need]) for need in (group or self.card["checks"][item_id]).get("needs", [])}
-            record = {"id": step, "kind": "pytest" if group else testing.check_kind(self.card["checks"][item_id]), "status": "running", "started_at": now()}
-            write_json(step_dir / "test-report-v1/execution.json", {"status": "running"})
-            carried = self._carried(group, step)
             try:
-                if carried is not None:
-                    record, token = carried
-                elif group is not None:
-                    record, token = self._group(group, step, step_dir, prerequisites)
-                else:
-                    record, token = self._check(self.card["checks"][item_id], step_dir, prerequisites)
-            except KeyboardInterrupt:
-                record.update(status="interrupted", finished_at=now())
-                self._record(step_dir, record)
-                raise
-            except (ForgeError, OSError, ValueError) as exc:
-                record.update(status="failed", reason=str(exc))
-                token = builds.fingerprint({"failed": step, "run": self.run_id})
+                record, token = self._run_step(item_id, group, step, prerequisites)
             finally:
+                # Another shard can copy the entire report as soon as we unlock.
                 self.locks.release(lock)
             statuses[item_id], tokens[item_id] = record["status"], token
-            record["finished_at"] = now()
-            self._record(step_dir, record)
             level = "ERROR" if record["status"] == "failed" else "WARNING" if record["status"] == "blocked" else "INFO"
             self.event(f"Test {step}: {record['status']}" + (f" ({record['reason']})" if record.get("reason") else ""), level)
         self.result["status"] = "passed" if all(s in PASSING for s in statuses.values()) else "failed"
+
+    def _run_step(self, item_id, group, step, prerequisites):
+        step_dir = named_path(self.directory / "steps", step, create=True)
+        step_dir.mkdir(parents=True, exist_ok=True)
+        record = {"id": step, "kind": "pytest" if group else testing.check_kind(self.card["checks"][item_id]), "status": "running", "started_at": now()}
+        write_json(step_dir / "test-report-v1/execution.json", {"status": "running"})
+        check_slot = None
+        carried = self._carried(group, step)
+        try:
+            if carried is not None:
+                record, token = carried
+            elif group is not None:
+                record, token = self._group(group, step, step_dir, prerequisites)
+            else:
+                record, token, check_slot = self._check(self.card["checks"][item_id], step_dir, prerequisites)
+        except KeyboardInterrupt:
+            record.update(status="interrupted", finished_at=now())
+            self._record(step_dir, record)
+            raise
+        except (ForgeError, OSError, ValueError) as exc:
+            record.update(status="failed", reason=str(exc))
+            token = builds.fingerprint({"failed": step, "run": self.run_id})
+        record["finished_at"] = now()
+        self._record(step_dir, record, check_slot)
+        return record, token
 
     def _shard_digest(self, group):
         return testing.shard_set_digest(testing.group_files(self.card, group), self.count, group["markers"])
@@ -853,26 +860,36 @@ class _CardRun:
                         if case.get("step") == step and case.get("outcome") in {"failed", "error"}})
         return nodes or None
 
-    def _record(self, step_dir, record):
+    def _record(self, step_dir, record, check_slot=None):
         from .test_reports import finalize_step, evidence_files
         finalize_step(self.home, step_dir, record)
-        if record.get("kind") != "pytest" and record["status"] == "passed":
-            evidence = {str(file): digest(file) for file in evidence_files(step_dir / "test-report-v1")}
-            def attach(state):
-                slot = state["checks"].get(record["id"])
-                if slot and slot.get("run_id") == self.run_id:
-                    slot["evidence"].update(evidence)
-            if self.previous is None: update_state(self.home, self.key, attach)
         write_json(step_dir / "result.json", record)
         self.result["steps"].append(record)
         write_json(self.directory / "result.json", self.result)
+        if self.previous is not None or record["kind"] == "pytest" or record["status"] == "reused":
+            return
+        if check_slot is not None:
+            check_slot["evidence"].update(
+                {str(file): digest(file) for file in evidence_files(step_dir / "test-report-v1")})
+
+        def publish(state):
+            if check_slot is not None:
+                state["checks"][record["id"]] = check_slot
+            else:
+                state["checks"].pop(record["id"], None)
+
+        update_state(self.home, self.key, publish)
 
     def _check(self, check, step_dir, prerequisites):
         from . import testing_package
         partial = self.previous is not None
         cached = None if partial else read_state(self.home, self.key)["checks"].get(check["id"])
-        if cached and (cached.get("test_metadata_digest") != self.test_metadata["digest"] or not (self.home.run_path(cached.get("run_id", "missing")) / "steps" / step_dir.name / "test-report-v1/inventory.json").exists()):
-            cached = None
+        if cached:
+            origin = self.home.run_path(cached.get("run_id", "missing")) / "steps" / step_dir.name
+            if (cached.get("test_metadata_digest") != self.test_metadata["digest"]
+                    or not (origin / "result.json").is_file()
+                    or not (origin / "test-report-v1/inventory.json").is_file()):
+                cached = None
         if self.request.get("features") and cached is not None:
             source_key = (self.request.get("source") or {}).get("source_key")
             if not source_key or cached.get("source_key") != source_key:
@@ -890,14 +907,7 @@ class _CardRun:
             if self.request.get("features"):
                 slot["source_key"] = (self.request.get("source") or {}).get("source_key")
 
-        def change(state):
-            if slot is not None:
-                state["checks"][check["id"]] = slot
-            elif record["status"] != "reused":
-                state["checks"].pop(check["id"], None)
-        if not partial:
-            update_state(self.home, self.key, change)
-        return record, token
+        return record, token, slot
 
     def _resources(self, names):
         from contextlib import ExitStack
@@ -1078,6 +1088,8 @@ class _CardRun:
                 return None
         elif gate and (not slot.get("source_key") or slot["source_key"] != source_key
                        or slot.get("acceptance") != self.request.get("evidence")):
+            return None
+        if not Path(slot["junit"]).with_name("result.json").is_file():
             return None
         for filename, sha in slot.get("evidence", {}).items():
             if not Path(filename).is_file() or digest(Path(filename)) != sha:

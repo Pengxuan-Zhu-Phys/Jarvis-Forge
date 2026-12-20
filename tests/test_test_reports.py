@@ -33,6 +33,47 @@ def bind_job(home,record):
     return selected,job
 
 
+def test_shared_check_publishes_only_finalized_evidence(tmp_path, home, monkeypatch):
+    """A concurrent shard must never copy a check while its case files are changing."""
+    from jarvis_forge import builds, testing
+
+    prep = {"id": "prep", "inputs": ["pyproject.toml"], "argv": ["${python}", "-c", "print('ready')"]}
+    _, path = project(tmp_path, groups=[], checks=[prep], profiles={"daily": ["prep"]})
+    key = testing_run.card_key(testing.load_card(path), None)
+    lock = testing_run._step_lock(home, key, "prep")
+    finalize = test_reports.finalize_step
+    attempts = []
+
+    def observe(home, step_dir, record):
+        with pytest.raises(ForgeError, match="busy"):
+            with builds.file_lock(lock, blocking=False):
+                pytest.fail("Released the check lock before the report was complete")
+        if record["status"] == "passed":
+            assert "prep" not in testing_run.read_state(home, key)["checks"]
+            attempts.append(step_dir)
+            if len(attempts) == 1:
+                raise OSError("incomplete snapshot")
+        finalize(home, step_dir, record)
+
+    monkeypatch.setattr(test_reports, "finalize_step", observe)
+    first = testing_run.run(home, path)
+    assert first["status"] == "failed" and "incomplete snapshot" in first["runs"][0]["error"]
+    assert "prep" not in testing_run.read_state(home, key)["checks"]
+    passed = testing_run.run(home, path)["runs"][0]
+    assert passed["status"] == "passed" and len(attempts) == 2
+    cached = testing_run.read_state(home, key)["checks"]["prep"]
+    evidence = cached["evidence"]
+    assert str(attempts[-1] / "test-report-v1/cases/0001-test/result.json") in evidence
+    reused = testing_run.run(home, path)["runs"][0]
+    assert reused["steps"][0]["status"] == "reused"
+    assert reused["steps"][0]["reused_from"] == passed["run_id"]
+
+    # Older controllers could publish the cache before writing the final marker.
+    monkeypatch.setattr(test_reports, "finalize_step", finalize)
+    (attempts[-1] / "result.json").unlink()
+    assert testing_run.run(home, path)["runs"][0]["steps"][0]["status"] == "passed"
+
+
 def test_real_pytest_phases_logs_and_no_output_html(tmp_path,home):
     source='''import pytest
 @pytest.fixture

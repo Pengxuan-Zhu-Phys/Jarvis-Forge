@@ -30,6 +30,7 @@
 
 ### Fixed
 
+- Keep shared checks locked until per-case reports are complete. Parallel shards can reuse finalized evidence without racing temporary writes.
 - Preserve timeout and cancellation results when macOS briefly denies the final signal to an exiting process group. Verify that the group has disappeared and propagate persistent permission failures.
 
 - Verification previews and offline installs check the same runner dependencies as execution. Selecting only ordinary Python cases still works without pytest.

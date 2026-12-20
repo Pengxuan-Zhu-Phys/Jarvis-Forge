@@ -6,6 +6,25 @@ scope:
   component: test-report-backend
   preconditions: Use the existing development Python; HTTP cases need temporary loopback sockets.
 definitions:
+- id: forge.reports.shared-check-publication
+  title: Publish only completed check snapshots to other shards
+  purpose: Keep partially written per-case reports out of shared check reuse.
+  binding:
+    adapter: pytest
+    selector: tests/test_test_reports.py::test_shared_check_publishes_only_finalized_evidence
+  scenario:
+    inputs:
+      suite: A local check with a forced report write failure.
+    action: Probe the check lock during finalization, interrupt publication, retry and reuse.
+  criteria:
+  - id: complete-before-reuse
+    expected: The lock covers report finalization and reuse starts after all evidence is recorded.
+    verification: automated
+  failure_meaning: A shard can copy incomplete evidence from a concurrent check.
+  limitations:
+  - Uses local files and an injected write failure.
+  review:
+    status: draft
 - id: forge.reports.acceptance-metadata-consistency
   title: Use identical metadata inputs for execution and acceptance status
   purpose: Keep fresh acceptance valid and invalidate it when test definitions change.
