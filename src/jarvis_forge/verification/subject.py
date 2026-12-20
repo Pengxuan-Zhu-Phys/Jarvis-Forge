@@ -107,7 +107,7 @@ def _tool(draft: dict, tool: dict, path: str, record: str) -> list[Requirement]:
     rows = []
     if kind == "python" or kind == "command" and _interprets(draft, tool["id"]):
         rows.append(Requirement("python", tool["name"], source, record, detail))
-        for module in _function_modules(draft, tool["id"]):
+        for module in python_modules(draft, tool["id"]):
             rows.append(Requirement("module", module, source, record, {"tool": tool["id"]}))
         if kind == "python" and tool.get("module"):
             rows.append(Requirement("module", tool["module"], source, record, {"tool": tool["id"]}))
@@ -132,11 +132,18 @@ def _interprets(draft: dict, tool_id: str) -> bool:
     return False
 
 
-def _function_modules(draft: dict, tool_id: str) -> list[str]:
+def python_modules(draft: dict, tool_id: str) -> list[str]:
+    """Share one module inventory across planning and binding for the selected interpreter."""
+    from .adapters import adapter_for
+
     found = []
     for node in draft.get("nodes") or []:
         if not any(use.get("tool") == tool_id and use.get("capability") == "python-interpreter" for use in node.get("uses") or []):
             continue
+        adapter = adapter_for(node["capability"])
+        for module in getattr(adapter, "python_modules", ()):
+            if module not in found:
+                found.append(module)
         for item in node.get("inputs") or []:
             if item.get("port") != "function" or not isinstance(item.get("value"), str):
                 continue

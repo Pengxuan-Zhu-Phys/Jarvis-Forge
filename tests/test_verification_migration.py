@@ -300,3 +300,29 @@ def test_archival_reports_and_history(record):
     assert not cli("history", "--record", "arithmetic")["runs"][0]["valid"]
     # A damaged input archive prevents rendering, a CLI input error.
     assert cli("show", identifier, "--report", code=2)["ok"] is False
+
+
+def test_native_dependencies_follow_the_selected_closure(record, monkeypatch, tmp_path):
+    """Preview and execution must reject a missing runner without imposing it on ordinary Python cases."""
+    import os
+    import venv
+
+    cli, path = record
+    venv.EnvBuilder(with_pip=False).create(tmp_path / "external")
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "external/bin") + os.pathsep + os.environ["PATH"])
+    tree = _native(path, "pytest", ["test_one.py::test_ok"])
+    (tree / "test_one.py").write_text("def test_ok(): pass\n")
+    data = yaml.safe_load(path.read_text())
+    plain = yaml.safe_load(ARITHMETIC_RECORD)
+    data["modules"].update(plain["modules"])
+    data["cases"]["plain"] = {"title": "No native runner", "target": "verify"}
+    data["plans"]["daily"].append("plain")
+    _write(path, data)
+    for args in [("run", path.name, "--dry-run"), ("project", "install", path.name, "--no-install")]:
+        plan = cli(*args, code=1)
+        assert plan["blocked"] and any(a["kind"] == "module" and a["name"] == "pytest"
+                                       and a["action"] == "blocked" for a in plan["actions"])
+    assert not (path.parents[1] / ".jforge/runs").exists()
+    result = cli("run", path.name, "--case", "plain", "--no-install")
+    assert result["summary"]["status"] == "passed"

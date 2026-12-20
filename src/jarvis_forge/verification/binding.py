@@ -166,17 +166,12 @@ def _bind_tool(tool: dict, draft: dict, project: Path, *, runtime=None) -> dict:
         use["tool"] == tool["id"] and use["capability"] == "python-interpreter" for use in node["uses"]
     )]
     if kind == "python" or (kind == "command" and consumers):
-        from .adapters import adapter_for
-        modules = set()
-        for node in consumers:
-            modules.update(getattr(adapter_for(node["capability"]), "python_modules", ()))
-            for item in node["inputs"]:
-                if item["port"] == "function":
-                    function = item.get("value")
-                    if not isinstance(function, str):
-                        return {"code": "software.unsupported", "message": "Cannot freeze a dynamic function name."}
-                    if "." in function and all(p.isidentifier() for p in function.split(".")):
-                        modules.add(function.rsplit(".", 1)[0])
+        from .subject import python_modules
+
+        if any(item["port"] == "function" and not isinstance(item.get("value"), str)
+               for node in consumers for item in node["inputs"]):
+            return {"code": "software.unsupported", "message": "Cannot freeze a dynamic function name."}
+        modules = set(python_modules(draft, tool["id"]))
         if kind == "python":
             if tool.get("entry"):
                 return {"code": "software.unsupported", "message": "Cannot verify a console script as a Python interpreter."}

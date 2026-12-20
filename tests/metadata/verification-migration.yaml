@@ -195,3 +195,22 @@ definitions:
   - Only local project history is queried.
   review:
     status: draft
+- id: forge.verification.native-runner-dependencies
+  title: Probe only the selected native runner
+  purpose: Preview and execution must reject a missing runner without imposing it on ordinary Python cases.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_migration.py::test_native_dependencies_follow_the_selected_closure
+  scenario:
+    inputs:
+      project: A test tree, a plain function and a clean external Python
+    action: Preview the mixed plan, check its offline requirements and run only the ordinary case.
+  criteria:
+  - id: contract
+    expected: The mixed plan identifies the unavailable runner and a plain Python case remains independent.
+    verification: automated
+  failure_meaning: Planning and binding could disagree on Python dependencies.
+  limitations:
+  - No packages are installed into the selected interpreter.
+  review:
+    status: draft
