@@ -24,8 +24,12 @@ def probe(request):
         "version": sys.version.split()[0],
         "abi": sysconfig.get_config_var("SOABI") or "",
     }
+    result["required_origins"] = {}
     for module in request["required"]:
-        importlib.import_module(module)
+        loaded = importlib.import_module(module)
+        spec = loaded.__spec__
+        if spec and spec.origin:
+            result["required_origins"][module] = spec.origin
     # The interpreter and explicitly required imports are shared. Optional
     # target modules, however, belong only to the calls that select them.
     result["origins"], result["unavailable"] = {}, {}
@@ -48,6 +52,10 @@ def probe(request):
 
 
 if __name__ == "__main__":
+    # Running this file by path must not shadow the target's stdlib queue.
+    from pathlib import Path
+    if sys.path and Path(sys.path[0]).resolve() == Path(__file__).resolve().parent:
+        sys.path.pop(0)
     try:
         print(json.dumps(probe(json.load(sys.stdin))))
     except Exception as exc:

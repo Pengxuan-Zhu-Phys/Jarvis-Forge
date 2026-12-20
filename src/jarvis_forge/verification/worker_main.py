@@ -150,6 +150,10 @@ def _write(path: str, payload: dict) -> None:
 
 
 if __name__ == "__main__":
+    # Running this file by path must not shadow the target's stdlib queue.
+    from pathlib import Path
+    if sys.path and Path(sys.path[0]).resolve() == Path(__file__).resolve().parent:
+        sys.path.pop(0)
     try:
         sys.exit(main(sys.argv))
     except BrokenPipeError:

@@ -39,7 +39,13 @@ def execute(ctx, definition, profiles):
     if gate and profile != ctx.call["plan"]:
         raise ForgeError("The checker must run the complete matching gate.")
     args = ["-B", "-m", "jarvis_forge", "--home", str(home.root), "--json", "run", str(path), "--full"]
-    if profile:
+    if isinstance(profile, list):
+        selection = testing.select(testing.load_card(path), groups=profile)
+        if selection["ids"] != profile:
+            raise ForgeError("The checker selection or its dependencies changed.")
+        for group in profile:
+            args.extend(["--case", group])
+    elif profile:
         args.extend(["--plan", profile])
     if document["env"]:
         args.extend(["--env", document["env"]])

@@ -200,15 +200,18 @@ def compare_command(older, newer, *, cwd, check=False, rules=None, strict_files=
     return {"exit": exit_code, "payload": report}
 
 
-def create_command(name, *, cwd, source=None, plan=None) -> dict:
+def create_command(name, *, cwd, source=None, plan=None, preview=False, expected=None, home=None) -> dict:
     if not isinstance(name, str) or "/" in name or "\\" in name:
         return _message(2, "project.name", f"Project name {name!r} must be one path segment.")
     try:
         if source:
-            from .migration import convert
-            path = convert(Path(cwd) / source, Path(cwd) / name, plan=plan)
-        elif plan:
-            raise ForgeError("Use --plan with --from.")
+            from .migration import migrate
+            receipt = migrate(Path(cwd) / source, Path(cwd) / name, plan=plan, home=home,
+                              preview=preview, expected=expected)
+            return {"exit": 0, "payload": {"name": name, "path": name, "dry_run": preview,
+                                           "migration": receipt}}
+        elif plan or expected is not None or preview:
+            raise ForgeError("Use --plan, --dry-run and --digest with --from.")
         else:
             path = create_project(Path(cwd) / name)
     except VerificationError as exc:

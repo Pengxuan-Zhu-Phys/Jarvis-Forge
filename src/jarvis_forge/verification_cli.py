@@ -96,13 +96,48 @@ def register_scope(ctx: typer.Context,
     _finish(ctx, "project register", {"exit": 0, "payload": row})
 
 
+def _pin(target, plan, expected):
+    from .verification.errors import VerificationError
+    from .verification.handoff import pin
+    try:
+        receipt = pin(target or ".", plan or "acceptance")
+    except VerificationError as exc:
+        raise ForgeError(str(exc)) from exc
+    if expected is not None and receipt["digest"] != expected:
+        raise ForgeError("The project does not match the approved CI digest.", code=1)
+    return receipt
+
+
+@project_app.command("audit")
+def audit(ctx: typer.Context,
+          target: Path = typer.Argument(..., help="Source checkout or external Forge project."),
+          out: Optional[Path] = typer.Option(None, "--out", help="Save a reviewed source inventory outside the checkout."),
+          expected: Optional[str] = typer.Option(None, "--digest", help="Require the reviewed inventory or project digest."),
+          plan: Optional[str] = typer.Option(None, "--plan", help="Pin a complete acceptance or release playlist.")):
+    """Inventory migration inputs or calculate a portable CI pin without running tests."""
+    from .verification.handoff import audit as inspect
+    if plan is not None:
+        if out:
+            raise ForgeError("Use --out only for a source inventory.")
+        result = _pin(target, plan, expected)
+    else:
+        if out and ctx.obj.dry_run:
+            raise ForgeError("Omit --out to preview the inventory.")
+        result = inspect(target, out=out, expected=expected)
+    _finish(ctx, "project audit", {"exit": 0, "payload": {"audit": result, "saved": str(out) if out else None}})
+
+
 @project_app.command("create")
 def create(ctx: typer.Context,
            name: str = typer.Argument(..., help="New project directory name.", metavar="<name>"),
-           source: Optional[Path] = typer.Option(None, "--from", help="Import a checker, catalog, suite or bench card."),
+           source: Optional[Path] = typer.Option(None, "--from", help="Import a checker, catalog, suite, benchmark or playlist."),
+           preview: bool = typer.Option(False, "--dry-run", help="Review the conversion without publishing files."),
+           expected: Optional[str] = typer.Option(None, "--digest", help="Require this exact preview digest."),
            plan: Optional[str] = typer.Option(None, "--plan", help="Select a benchmark plan or the default checker profile.")):
     """Create a standalone project from an example or an existing card."""
-    _finish(ctx, "project create", commands.create_command(name, cwd=Path.cwd(), source=source, plan=plan))
+    _finish(ctx, "project create", commands.create_command(
+        name, cwd=Path.cwd(), source=source, plan=plan, preview=preview or ctx.obj.dry_run,
+        expected=expected, home=ctx.obj.home))
 
 
 @project_app.command("fetch")
@@ -185,6 +220,7 @@ def check(ctx: typer.Context,
 @verification_app.command("run", rich_help_panel="Verification")
 def run(ctx: typer.Context,
         target: Optional[str] = typer.Argument(None, help="Project, playlist, or record.", metavar="[target]"),
+        expected: Optional[str] = typer.Option(None, "--digest", help="Require a complete pinned project plan."),
         plan: Optional[str] = typer.Option(None, "--plan", help="Run this declared plan.", metavar="<name>"),
         case: Optional[list[str]] = typer.Option(None, "--case", help="Run one declared case.", metavar="<id>"),
         tag: Optional[list[str]] = typer.Option(None, "--tag", help="Run cases with this tag."),
@@ -201,21 +237,40 @@ def run(ctx: typer.Context,
         resume: Optional[str] = typer.Option(None, "--resume", help="Continue one frozen run.", metavar="<id>")):
     """Prepare and run a record or playlist."""
     dry = dry_run or ctx.obj.dry_run
-    _finish(ctx, "run", commands.run_command(
+    if expected is not None:
+        if not plan or any((case, tag, feature, feature_set, batch, acceptance_id, resume, detach)):
+            raise ForgeError("Use --digest with a complete --plan acceptance or --plan release.")
+        target = str(Path(target or ".").absolute())
+        _pin(target, plan, expected)
+    result = commands.run_command(
         target, cwd=Path.cwd(), plan=plan, cases=select_cases(case, tag, feature, feature_set, batch, acceptance_id), dry_run=dry, no_install=no_install, resume=resume,
         executor=executor, detach=detach, redo=redo,
         home=ctx.obj.home, profile=ctx.obj.profile_name, env=env,
         progress=None if dry or resume else lambda: print("run", file=sys.stderr),
-    ))
+    )
+    if expected is not None and not result["exit"]:
+        _pin(target, plan, expected)
+        result["payload"]["scope_digest"] = expected
+    _finish(ctx, "run", result)
 
 
 @verification_app.command("status", rich_help_panel="Verification")
 def status(ctx: typer.Context,
            target: Optional[str] = typer.Argument(None, help="Project, playlist, or record.", metavar="[target]"),
+           expected: Optional[str] = typer.Option(None, "--digest", help="Require a complete pinned project plan."),
            acceptance_id: Optional[str] = typer.Option(None, "--acceptance-id", help="Verify one series of batches."),
            plan: Optional[str] = typer.Option(None, "--plan", help="Inspect this plan instead of acceptance.", metavar="<name>")):
     """Show whether recorded evidence still satisfies the requested gate."""
-    _finish(ctx, "status", commands.status_target(target, cwd=Path.cwd(), plan=plan, home=ctx.obj.home, acceptance_id=acceptance_id))
+    if expected is not None:
+        if acceptance_id:
+            raise ForgeError("Use --digest with the complete playlist, without --acceptance-id.")
+        target = str(Path(target or ".").absolute())
+        _pin(target, plan, expected)
+    result = commands.status_target(target, cwd=Path.cwd(), plan=plan, home=ctx.obj.home, acceptance_id=acceptance_id)
+    if expected is not None and not result["exit"]:
+        _pin(target, plan, expected)
+        result["payload"]["scope_digest"] = expected
+    _finish(ctx, "status", result)
 
 
 @verification_app.command("compare", rich_help_panel="Verification")

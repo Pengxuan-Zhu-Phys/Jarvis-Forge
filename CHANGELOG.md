@@ -4,6 +4,10 @@
 
 ### Added
 
+- Preview checker, suite, benchmark project and saved playlist imports with `project create NAME --from FILE --dry-run`. Bind a conversion to the reviewed digest and inspect original IDs with `history --legacy ID`. Historical results cannot grant acceptance.
+- Inventory tests, local inputs, fixtures and CI references with `project audit`. Copy a reviewed snapshot to an external folder or pin a full validation playlist for `run` and `status`. Build local standalone validation catalogs for the Jarvis CLIs, HEP sampling and feedback, and the optional original Eggbox archive.
+- Page large discovery inventories and completed record jobs using rebuildable indexes. Verify explicitly required Python modules by content and keep Forge's queue helper out of target imports.
+
 - Play a local `jarvis.forge.yaml` directly from the CLI or Dashboard. Preview the plan, queue a playlist or a single record, follow case progress and cancel work across restarts. Edits check the manifest revision and leave record files intact.
 - Read per-case reports, verified attachments and logs through the versioned record API and the existing Dashboard reader. Local libraries can include Forge projects and benchmark sources.
 - Export a verified result and optional comparison with `jforge show RUN_ID --report --format jplot`. Use `--format pdf` with an independent JarvisPLOT installation for print and design PDFs.

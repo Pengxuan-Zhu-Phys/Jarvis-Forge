@@ -180,7 +180,13 @@ def pack_tree(source, destination) -> dict:
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tarfile.open(destination, "w") as archive:
         for item in files:
-            archive.add(root / item["path"], arcname=item["path"], recursive=False)
+            # Make archive pins independent of the builder's uid, umask and clock.
+            path = root / item["path"]
+            info = tarfile.TarInfo(item["path"])
+            info.mode = 0o755 if path.stat().st_mode & 0o111 else 0o644
+            info.size = item["size"]
+            with path.open("rb") as stream:
+                archive.addfile(info, stream)
     manifest = destination.with_suffix(destination.suffix + ".manifest.json")
     manifest.write_text(json.dumps({"files": files}, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     return {"archive": destination.name, "manifest": manifest.name, "digest": file_digest(destination), "files": files}

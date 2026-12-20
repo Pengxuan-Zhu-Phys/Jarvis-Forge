@@ -1,0 +1,67 @@
+schema_version: 1
+kind: record
+name: product-cli
+revision: "1.0.0"
+title: Distribution and public CLI
+subject: {id: product, kind: command, name: program}
+tools:
+  runtime: {kind: command, name: python3}
+default: daily
+plans:
+  check: [version]
+  daily: [version, help]
+  acceptance: [version, help, invalid]
+modules:
+  identify:
+    type: command.run
+    uses: {program: subject}
+    inputs: {argv: [--version, --json]}
+  installed:
+    type: python.call
+    uses: {python: runtime}
+    inputs: {function: importlib.metadata.version, args: [distribution]}
+  parse:
+    type: python.call
+    uses: {python: runtime}
+    inputs: {function: json.loads, args: ["${identify.stdout}"]}
+  document:
+    type: json.select
+    inputs:
+      value: "${parse.result}"
+      pointer: ""
+      schema:
+        type: object
+        required: [ok, name, version, command]
+        properties:
+          ok: {const: true}
+          command: {const: version}
+          name: {const: product}
+          version: {type: string, minLength: 1}
+  version:
+    type: json.select
+    inputs: {value: "${document.value}", pointer: /version}
+  match:
+    type: assert.equal
+    inputs: {actual: "${version.value}", expected: "${installed.result}"}
+  help:
+    type: command.run
+    uses: {program: subject}
+    inputs: {argv: [--help]}
+  describe:
+    type: json.select
+    inputs: {value: "${help.stdout}", pointer: "", schema: {type: string, minLength: 20}}
+  help-exit:
+    type: assert.equal
+    needs: [describe]
+    inputs: {actual: "${help.exit}", expected: 0}
+  reject:
+    type: command.run
+    uses: {program: subject}
+    inputs: {argv: [__unknown__], exit_codes: [2]}
+  invalid:
+    type: assert.equal
+    inputs: {actual: "${reject.exit}", expected: 2}
+cases:
+  version: {title: CLI JSON matches the installed distribution, target: match}
+  help: {title: Help provides a usage description, target: help-exit}
+  invalid: {title: Reject a missing input or unknown command, target: invalid}

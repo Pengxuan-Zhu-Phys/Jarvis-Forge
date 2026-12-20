@@ -70,11 +70,10 @@ def decode_cursor(value):
     except (ValueError,TypeError,UnicodeError) as exc:raise ForgeError('Invalid query cursor.',code=400) from exc
 
 
-def page(rows,revision,query,*,confirmed=True):
+def window(revision,query):
     allowed={'step','file','state','outcome','execution_mode','q','component','tag','metadata','cursor','limit'}
     if query.keys()-allowed:raise ForgeError('Unknown test list filter.',code=400)
     values={name:value[0] for name,value in query.items() if name not in ('cursor','limit') and value and value[0]}
-    facets={'component':sorted({row.get('component') for row in rows if row.get('component')}),'tag':sorted({tag for row in rows for tag in row.get('tags',[])}),'metadata':sorted({row.get('metadata_status') for row in rows if row.get('metadata_status')})}
     for name, allowed in {'state':{'queued','running','finished','interrupted','not_run'},'outcome':{'passed','failed','error','skipped','xfailed','xpassed'},'execution_mode':{'executed','reused'}}.items():
         if name in values and values[name] not in allowed:raise ForgeError(f'Unknown {name} filter.',code=400)
     signature=key(values);start=0
@@ -84,21 +83,48 @@ def page(rows,revision,query,*,confirmed=True):
         start=data.get('offset')
         if type(start) is not int or start<0:raise ForgeError('Invalid cursor offset.',code=400)
     limit=_number(query,'limit',100,500)
-    def variant_family(row):
-        return (row.get('project_id'),row.get('step_id'),row.get('target_id'),row.get('adapter'),
-                row.get('definition_id') or row.get('native_id','').split('[',1)[0])
-    variants=Counter(variant_family(row) for row in rows)
-    filtered=[]
+    return values, start, limit
+
+
+def matches(row, values):
+    for field, expected in values.items():
+        if field == "file":
+            if (row.get("file") or row.get("group", {}).get("file")) != expected:
+                return False
+        elif field == "tag":
+            if expected not in row.get("tags", []):
+                return False
+        elif field == "q":
+            if expected.lower() not in " ".join(str(row.get(k) or "") for k in
+                    ("title", "definition_id", "native_id", "file")).lower():
+                return False
+        elif row.get({"step": "step_id", "metadata": "metadata_status"}.get(field, field)) != expected:
+            return False
+    return True
+
+
+def response(revision, values, following, items, total, facets, confirmed):
+    return {"api_version": 1, "facets": facets, "inventory_revision": revision, "items": items,
+            "total": total if confirmed else None, "total_confirmed": confirmed,
+            "next_cursor": cursor({"revision": revision, "query": key(values), "offset": following})
+                           if following < total else None}
+
+
+def page(rows, revision, query, *, confirmed=True):
+    from . import case_index
+    values, start, limit = window(revision, query)
+    selected, total, variants = [], 0, Counter()
+    facets = case_index.facets()
     for row in rows:
-        if any(row.get({'step':'step_id','metadata':'metadata_status'}.get(name,name))!=value for name,value in values.items() if name not in ('q','tag','file')):continue
-        if values.get('file') and (row.get('file') or row.get('group',{}).get('file'))!=values['file']:continue
-        if values.get('tag') and values['tag'] not in row.get('tags',[]):continue
-        if values.get('q') and values['q'].lower() not in ' '.join(str(row.get(name) or '') for name in ('title','definition_id','native_id','file')).lower():continue
-        filtered.append({**row,'variant_count':variants[variant_family(row)]})
-    following=start+limit
-    return {'api_version':1,'facets':facets,'inventory_revision':revision,'items':filtered[start:following],
-            'total':len(filtered) if confirmed else None,'total_confirmed':confirmed,
-            'next_cursor':cursor({'revision':revision,'query':signature,'offset':following}) if following<len(filtered) else None}
+        case_index.add_facets(facets, row)
+        variants[case_index.family(row)] += 1
+        if matches(row, values):
+            if start <= total < start + limit:
+                selected.append(row)
+            total += 1
+    items = [{**row, "variant_count": variants[case_index.family(row)]} for row in selected]
+    return response(revision, values, start + limit, items, total,
+                    {key: sorted(values) for key, values in facets.items()}, confirmed)
 
 
 def progress(home,selected,job_id):
@@ -249,8 +275,14 @@ def dispatch(home,selected,method,path,query,body):
             discovery=test_discovery.get(home,selected,parts[3])
             if len(parts)==4:return {'api_version':1,'discovery':discovery}
             if parts[4]=='test-cases':
-                inventory=read(home.root/'test-discoveries'/identifier(parts[3])/'inventory.json',{'items':[]})
-                return page(inventory['items'],inventory.get('inventory_revision',parts[3]),query,confirmed=inventory.get('confirmed',False))
+                from . import case_index
+                source = home.root / "test-discoveries" / identifier(parts[3]) / "inventory.json"
+                if not source.exists():
+                    return page([], parts[3], query, confirmed=False)
+                def load():
+                    inventory = read(source)
+                    return inventory["items"], inventory.get("inventory_revision", parts[3]), inventory.get("confirmed", False)
+                return case_index.page(source, query, load)
     if method=='POST' and parts[:3]==['','api','jobs'] and len(parts)==8 and parts[4]=='test-cases' and parts[6:]==['report','rebuild']:
         if body:raise ForgeError('Report rebuild takes an empty JSON object.',code=400)
         row,directory=find(home,selected,parts[3],parts[5])

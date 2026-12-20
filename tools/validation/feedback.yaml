@@ -1,0 +1,48 @@
+schema_version: 1
+kind: record
+name: hep-feedback
+revision: "1.0.0"
+title: Worker acknowledgement after a feedback failure
+subject: {id: hep-runtime, kind: command, name: python3}
+environment:
+  python: {modules: [jarvishep2.runtime.worker]}
+default: daily
+plans:
+  check: [feedback]
+  daily: [feedback]
+  acceptance: [feedback]
+modules:
+  inject:
+    type: command.run
+    uses: {program: subject}
+    inputs:
+      argv:
+        - -c
+        - |
+          import json
+          from types import SimpleNamespace
+          from jarvishep2.runtime.worker import Worker
+          from jarvishep2.sample import Sample
+          events = []
+          def fail(record):
+              events.append("feedback")
+              raise ConnectionError("feedback unavailable")
+          queue = SimpleNamespace(submit_result=lambda info: events.append("result"), publish_feedback=fail)
+          worker = SimpleNamespace(worker_config={"completion_feedback": True},
+                                   _inflight_submitted=True, _redis=queue)
+          try:
+              Worker._stage_and_submit(worker, Sample(uuid="A", sample_index=7))
+          except ConnectionError as exc:
+              events.append(str(exc))
+          print(json.dumps({"events": events, "ack": worker._inflight_submitted}))
+  read:
+    type: python.call
+    uses: {python: subject}
+    inputs: {function: json.loads, args: ["${inject.stdout}"]}
+  verify:
+    type: assert.equal
+    inputs:
+      actual: "${read.result}"
+      expected: {events: [result, feedback, feedback unavailable], ack: false}
+cases:
+  feedback: {title: A failed feedback publication must not acknowledge the job, target: verify}

@@ -71,13 +71,16 @@ def inventory_page(data, name, query):
     for album in data["playlists"]:
         if album.get("kind") != "forge" or inventory(album)["id"] != name:
             continue
-        rows = []
-        for entry in data["cases"]:
-            if entry["id"] in album["members"]:
-                for variant in entry["variants"]:
-                    rows.append(_row(dict(entry, case_id=entry["id"].split("/")[-1], variant=variant,
-                                          instance_id=str(len(rows)+1))))
-        return api.page(rows, name, query)
+        members = set(album["members"])
+        def instances():
+            index = 0
+            for entry in data["cases"]:
+                if entry["id"] in members:
+                    for variant in entry["variants"]:
+                        index += 1
+                        yield _row(dict(entry, case_id=entry["id"].split("/")[-1], variant=variant,
+                                        instance_id=str(index)))
+        return api.page(instances(), name, query)
     raise ForgeError("The playlist changed. Refresh the inventory.", code=409)
 
 
@@ -214,10 +217,22 @@ def _events(directory, job, query):
 
 
 def read(home, selected, job_id, tail, query):
+    if tail == ["test-cases"]:
+        from .. import case_index
+        source = jobs._directory(home, selected, job_id) / "state.json"
+        # Only finished jobs have a stable case table. The first read builds a disposable index.
+        if (source.parent / "pages.json").exists() or read_json(source)["status"] not in playback.ACTIVE:
+            def load():
+                job = read_json(source)
+                if job.get("schema") != playback.SCHEMA or job["status"] in playback.ACTIVE:
+                    raise ForgeError("Expected a finished record job.", code=409)
+                return ([_row(case, job_id) for case in job["cases"]],
+                        api.key([job_id, job["request_digest"]]), True)
+            return case_index.page(source, query, load)
     job = jobs.get(home, selected, job_id)
     if job.get("schema") != playback.SCHEMA:
         raise ForgeError("This archive uses the original job API.", code=409)
-    rows = [_row(case, job_id) for case in job["cases"]]
+    rows = [_row(case, job_id) for case in job["cases"]] if tail and tail[0] in {"test-cases", "progress", "log"} else []
     revision = api.key([job_id, job["request_digest"]])
     if not tail:
         return {"job": job}

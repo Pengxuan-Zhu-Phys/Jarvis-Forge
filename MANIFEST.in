@@ -24,6 +24,7 @@ include src/jarvis_forge/dashboard/static/test-contract.d.ts
 # Sources used by the development tests, separate from the local jfrel entry point.
 include jfrecipes
 include tools/build_test_report_fixtures.py
+include tools/build_validation_catalog.py tools/validation/*.yaml
 include tools/build_recipe_assets.py
 include tools/build_project_assets.py
 include tools/jforge-pyenv-setup.sh

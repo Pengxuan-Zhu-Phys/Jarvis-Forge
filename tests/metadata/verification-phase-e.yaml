@@ -1,0 +1,216 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: verification-phase-e
+  preconditions: A local Forge controller and isolated test directories.
+definitions:
+- id: forge.verification.reviewed-migration
+  title: Reviewed migration
+  purpose: Preview stable input and variant identities, refuse drift and never overwrite either tree.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_handoff.py::test_reviewed_migration
+  scenario:
+    inputs:
+      project: Temporary source, catalog and evidence fixtures
+    action: Preview stable input and variant identities, refuse drift and never overwrite either tree.
+  criteria:
+  - id: contract
+    expected: Preview stable input and variant identities, refuse drift and never overwrite either tree.
+    verification: automated
+  failure_meaning: Inspect the handoff and validation evidence for Reviewed migration.
+  limitations:
+  - Uses isolated local fixtures. External product releases and HPC services require separate checks.
+  review:
+    status: draft
+- id: forge.verification.unsafe-migration-inputs
+  title: Unsafe migration inputs
+  purpose: Reject foreign projects, extra configuration, link escapes and in-place imports.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_handoff.py::test_unsafe_migration_inputs
+  scenario:
+    inputs:
+      project: Temporary source, catalog and evidence fixtures
+    action: Reject foreign projects, extra configuration, link escapes and in-place imports.
+  criteria:
+  - id: contract
+    expected: Reject foreign projects, extra configuration, link escapes and in-place imports.
+    verification: automated
+  failure_meaning: Inspect the handoff and validation evidence for Unsafe migration inputs.
+  limitations:
+  - Uses isolated local fixtures. External product releases and HPC services require separate checks.
+  review:
+    status: draft
+- id: forge.verification.benchmark-project-migration
+  title: Benchmark project migration
+  purpose: Keep named bench entry points independent and reject slug collisions before publication.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_handoff.py::test_benchmark_project_migration
+  scenario:
+    inputs:
+      project: Temporary source, catalog and evidence fixtures
+    action: Keep named bench entry points independent and reject slug collisions before publication.
+  criteria:
+  - id: contract
+    expected: Keep named bench entry points independent and reject slug collisions before publication.
+    verification: automated
+  failure_meaning: Inspect the handoff and validation evidence for Benchmark project migration.
+  limitations:
+  - Uses isolated local fixtures. External product releases and HPC services require separate checks.
+  review:
+    status: draft
+- id: forge.verification.original-evidence-is-read-only
+  title: Original evidence is read only
+  purpose: Link old runs and mapped cases without promoting an old verdict or trusting an edited map.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_handoff.py::test_original_evidence_is_read_only
+  scenario:
+    inputs:
+      project: Temporary source, catalog and evidence fixtures
+    action: Link old runs and mapped cases without promoting an old verdict or trusting an edited map.
+  criteria:
+  - id: contract
+    expected: Link old runs and mapped cases without promoting an old verdict or trusting an edited map.
+    verification: automated
+  failure_meaning: Inspect the handoff and validation evidence for Original evidence is read only.
+  limitations:
+  - Uses isolated local fixtures. External product releases and HPC services require separate checks.
+  review:
+    status: draft
+- id: forge.verification.partial-library-handoff
+  title: Partial library handoff
+  purpose: An ordered saved subset has no full gate and cannot silently acquire more tests.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_handoff.py::test_partial_library_handoff
+  scenario:
+    inputs:
+      project: Temporary source, catalog and evidence fixtures
+    action: An ordered saved subset has no full gate and cannot silently acquire more tests.
+  criteria:
+  - id: contract
+    expected: An ordered saved subset has no full gate and cannot silently acquire more tests.
+    verification: automated
+  failure_meaning: Inspect the handoff and validation evidence for Partial library handoff.
+  limitations:
+  - Uses isolated local fixtures. External product releases and HPC services require separate checks.
+  review:
+    status: draft
+- id: forge.verification.handoff-inventory-and-copy
+  title: Handoff inventory and copy
+  purpose: Include local data and modified assertions without importing code or leaking environment values.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_handoff.py::test_handoff_inventory_and_copy
+  scenario:
+    inputs:
+      project: Temporary source, catalog and evidence fixtures
+    action: Include local data and modified assertions without importing code or leaking environment values.
+  criteria:
+  - id: contract
+    expected: Include local data and modified assertions without importing code or leaking environment values.
+    verification: automated
+  failure_meaning: Inspect the handoff and validation evidence for Handoff inventory and copy.
+  limitations:
+  - Uses isolated local fixtures. External product releases and HPC services require separate checks.
+  review:
+    status: draft
+- id: forge.verification.ci-pin-requires-complete-scope
+  title: Ci pin requires complete scope
+  purpose: Bind a portable gate to its inputs and plan and reject subsets, changed files and links.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_handoff.py::test_ci_pin_requires_complete_scope
+  scenario:
+    inputs:
+      project: Temporary source, catalog and evidence fixtures
+    action: Bind a portable gate to its inputs and plan and reject subsets, changed files and links.
+  criteria:
+  - id: contract
+    expected: Bind a portable gate to its inputs and plan and reject subsets, changed files and links.
+    verification: automated
+  failure_meaning: Inspect the handoff and validation evidence for Ci pin requires complete scope.
+  limitations:
+  - Uses isolated local fixtures. External product releases and HPC services require separate checks.
+  review:
+    status: draft
+- id: forge.verification.declared-python-source-changes
+  title: Declared python source changes
+  purpose: Use stdlib queue and expire evidence when a declared worker changes in place.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_handoff.py::test_declared_python_source_changes
+  scenario:
+    inputs:
+      project: Temporary source, catalog and evidence fixtures
+    action: Use stdlib queue and expire evidence when a declared worker changes in place.
+  criteria:
+  - id: contract
+    expected: Use stdlib queue and expire evidence when a declared worker changes in place.
+    verification: automated
+  failure_meaning: Inspect the handoff and validation evidence for Declared python source changes.
+  limitations:
+  - Uses isolated local fixtures. External product releases and HPC services require separate checks.
+  review:
+    status: draft
+- id: forge.verification.large-case-pages
+  title: Large case pages
+  purpose: Seek across blocks, stream filters and recover lost or damaged indexes without altering evidence.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_handoff.py::test_large_case_pages
+  scenario:
+    inputs:
+      project: Temporary source, catalog and evidence fixtures
+    action: Seek across blocks, stream filters and recover lost or damaged indexes without altering evidence.
+  criteria:
+  - id: contract
+    expected: Seek across blocks, stream filters and recover lost or damaged indexes without altering evidence.
+    verification: automated
+  failure_meaning: Inspect the handoff and validation evidence for Large case pages.
+  limitations:
+  - Uses isolated local fixtures. External product releases and HPC services require separate checks.
+  review:
+    status: draft
+- id: forge.verification.repeated-local-sync
+  title: Repeated local sync
+  purpose: Sync the same playlist repeatedly and restore its discarded inventory from the project.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_handoff.py::test_repeated_local_sync
+  scenario:
+    inputs:
+      project: Temporary source, catalog and evidence fixtures
+    action: Sync the same playlist repeatedly and restore its discarded inventory from the project.
+  criteria:
+  - id: contract
+    expected: Sync the same playlist repeatedly and restore its discarded inventory from the project.
+    verification: automated
+  failure_meaning: Inspect the handoff and validation evidence for Repeated local sync.
+  limitations:
+  - Uses isolated local fixtures. External product releases and HPC services require separate checks.
+  review:
+    status: draft
+- id: forge.verification.catalog-roundtrip
+  title: Catalog roundtrip
+  purpose: Deliver reproducible archives without checkout references and reject damaged or unapproved data.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_handoff.py::test_catalog_roundtrip
+  scenario:
+    inputs:
+      project: Temporary source, catalog and evidence fixtures
+    action: Deliver reproducible archives without checkout references and reject damaged or unapproved data.
+  criteria:
+  - id: contract
+    expected: Deliver reproducible archives without checkout references and reject damaged or unapproved data.
+    verification: automated
+  failure_meaning: Inspect the handoff and validation evidence for Catalog roundtrip.
+  limitations:
+  - Uses isolated local fixtures. External product releases and HPC services require separate checks.
+  review:
+    status: draft

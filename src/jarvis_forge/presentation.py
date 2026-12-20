@@ -1188,6 +1188,37 @@ def app_operation(console,command,values, *, verbose=False):
 
 
 def render(console, command, values, *, verbose=False):
+    if command == "project audit":
+        report = values["audit"]
+        if "cards" in report:
+            line(console, f"{report['source']} · {len(report['files'])} files · {len(report['cards'])} checkers")
+            for note in report["review"]:
+                line(console, note)
+            for path, info in report["files"].items():
+                if info["state"] in {"modified", "local"}:
+                    line(console, f"  {info['state']} · {path}")
+        else:
+            line(console, f"{report['plan']} · {len(report['members'])} records")
+        if values.get("saved"):
+            line(console, values["saved"])
+        line(console, report["digest"])
+        return
+    if command == "history" and "legacy_id" in values:
+        line(console, f"Original evidence · {values['legacy_id']} · historical only")
+        for original in values["evidence"]:
+            line(console, original["path"])
+        for mapping in values["mapping"]:
+            line(console, f"  {mapping['record']} · {mapping['card']}")
+        return
+    if command == "project create" and values.get("migration"):
+        receipt = values["migration"]
+        line(console, ("Preview " if values["dry_run"] else "Created ") + values["name"])
+        for row in receipt["records"]:
+            note = " · needs original checker" if row["requires_original"] else ""
+            line(console, f"  {row['source']} → {row['card']} · {len(row['cases'])} mappings{note}")
+        line(console, "Conversion digest")
+        line(console, receipt["digest"])
+        return
     if command=='profile export':
         field(console,'profile export',values.get('path',values.get('output','stdout')))
         return

@@ -1,0 +1,64 @@
+schema_version: 1
+kind: record
+name: hep-sampling
+revision: "1.0.0"
+title: Adaptive Bridson bounds
+subject: {id: hep-runtime, kind: command, name: python3}
+environment:
+  python: {modules: [jarvishep2.sampling.adaptive_bridson]}
+default: daily
+plans:
+  check: [clip]
+  daily: [clip, ball]
+  acceptance: [clip, ball]
+modules:
+  sample:
+    type: command.run
+    uses: {program: subject}
+    inputs:
+      argv:
+        - -c
+        - |
+          import json
+          import numpy as np
+          from jarvishep2.sampling.adaptive_bridson import clip_unit_cube, sample_ball
+          rng = np.random.default_rng(1)
+          center = np.array([0.5, 0.5])
+          distances = [float(np.linalg.norm(sample_ball(center, 0.1, rng, 2) - center)) for _ in range(20)]
+          clipped = clip_unit_cube(np.array([-1.0, 2.0]))
+          print(json.dumps({"distances": distances, "clipped": clipped.tolist()}, allow_nan=False))
+  read:
+    type: python.call
+    uses: {python: subject}
+    inputs: {function: json.loads, args: ["${sample.stdout}"]}
+  bounds:
+    type: json.select
+    inputs:
+      value: "${read.result}"
+      pointer: /clipped
+      schema:
+        type: array
+        minItems: 2
+        maxItems: 2
+        items: {type: number, exclusiveMinimum: 0, exclusiveMaximum: 1}
+  radius:
+    type: json.select
+    inputs:
+      value: "${read.result}"
+      pointer: /distances
+      schema:
+        type: array
+        minItems: 20
+        maxItems: 20
+        items: {type: number, minimum: 0, maximum: 0.100000001}
+  check-bounds:
+    type: assert.equal
+    needs: [bounds]
+    inputs: {actual: "${sample.exit}", expected: 0}
+  check-radius:
+    type: assert.equal
+    needs: [radius]
+    inputs: {actual: "${sample.exit}", expected: 0}
+cases:
+  clip: {title: Clipping keeps coordinates inside the open unit cube, target: check-bounds}
+  ball: {title: Every seeded sample stays within the requested radius, target: check-radius}

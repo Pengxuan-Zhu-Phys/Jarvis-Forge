@@ -165,6 +165,27 @@ Use `${project_python}` to run `python3` from the activated suite environment. `
 Every run has a new ID and saves configuration, environment observations, actual commands, activation details, logs, exit status, elapsed time, and declared output files. Source code and arbitrary undeclared outputs are not archived automatically. These records support comparison; they are not a complete machine image or automatic source backup. Failed prerequisites block dependent steps; independent steps continue. Foreground execution does not promise survival after SSH disconnection.
 
 
+## Independent validation projects
+
+A project uses `jarvis.forge.yaml` for the playlist and `bin/*.yaml` for individual records. From the Forge source tree, build a local catalog outside the checkout. Add `--eggbox PATH` to the catalog command to include a verified copy of the official archive.
+
+```bash
+work=$(mktemp -d)
+python3 tools/build_validation_catalog.py --output "$work/catalog"
+cd "$work"
+jforge project fetch hep-validation --catalog ./catalog
+jforge project audit ./hep-validation --plan acceptance
+```
+
+Review the scope and keep its digest with your CI configuration. Run the installed product against that fixed selection. Use `jforge run ./hep-validation/bin/feedback.yaml` to exercise only the worker failure path.
+
+```bash
+jforge run ./hep-validation --plan acceptance --digest "$APPROVED_DIGEST"
+jforge status ./hep-validation --plan acceptance --digest "$APPROVED_DIGEST"
+```
+
+To preview an existing checker, use `jforge project create trial --from "$CARD" --dry-run` outside the source repository. Repeat with `--digest "$REVIEWED_DIGEST"` in place of `--dry-run`. Imported checker records still need their original checkout. Inside the resulting project, `jforge history --legacy ID` looks up original evidence. These independent checks can run alongside the existing development gate.
+
 ## Development
 
 ```bash

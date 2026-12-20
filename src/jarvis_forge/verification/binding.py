@@ -61,8 +61,9 @@ def prepare(draft: dict, project: Path, *, cancelled=False, runtime=None, execut
         environment["python"] = {
             "actual": runtimes[0]["python_version"],
             "matched": all(row.get("status") == "verified" for row in runtimes),
-            "interpreters": [{key: row[key] for key in ("executable", "python_version", "interpreter_digest")}
-                             for row in runtimes],
+            "interpreters": [{key: row[key] for key in (
+                "executable", "python_version", "interpreter_digest", "required_sources"
+            ) if key in row} for row in runtimes],
         }
     return {
         "bindings": bindings, "resources": resources, "published": published,
@@ -310,6 +311,13 @@ def _probe_python(command, env, modules, tool=None, *, process=None):
             "digest": digest, "abi": facts.get("abi") or "", "sources": sources,
             "unavailable": unavailable,
         }
+        # Reinstalling the same version can change a worker without changing
+        # the interpreter or its console script. Keep the actual import origins.
+        if facts["required_origins"]:
+            result["required_sources"] = {
+                module: {"origin": path, "digest": digest if path in ("built-in", "frozen") else file_digest(path)}
+                for module, path in facts["required_origins"].items()
+            }
         if "distribution" in request:
             if tool["module"] in unavailable:
                 raise ValueError(unavailable[tool["module"]])

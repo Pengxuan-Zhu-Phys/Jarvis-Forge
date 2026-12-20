@@ -248,6 +248,7 @@ def run(ctx: typer.Context,
 
 
 def history(ctx: typer.Context,
+            legacy: Optional[str] = typer.Option(None, "--legacy", help="Look up an original ID without granting acceptance."),
             record: Optional[str] = typer.Option(None, "--record", help="Filter verification runs by record name."),
             step: Optional[str] = typer.Option(None, "--step", help="Read metrics for one module instance."),
             projects: Optional[list[Path]] = typer.Option(None, "--project", help="Include a local project. Repeat to combine histories."),
@@ -256,6 +257,12 @@ def history(ctx: typer.Context,
             item: Optional[str] = typer.Option(None, "--item", help="Show the history of one observation."),
             suite: Optional[str] = typer.Option(None, "--suite", help="Filter by stable suite ID.", metavar="<str>")):
     """List all runs, including failed or unfinished runs."""
+    if legacy is not None:
+        if any(v is not None for v in (suite, record, plan, case, item, step, projects)):
+            raise ForgeError("Use --legacy ID separately from current result filters.")
+        from .verification.legacy import lookup
+        emit(ctx, "history", **lookup(ctx.obj.home, Path.cwd(), legacy))
+        return
     if any(arg is not None for arg in (record, plan, case, item, step, projects)):
         if suite is not None:
             raise ForgeError("Use verification filters separately from --suite.")

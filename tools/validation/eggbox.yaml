@@ -1,0 +1,22 @@
+schema_version: 1
+id: eggbox
+inputs:
+  archive: eggbox.tar.gz
+  probe: eggbox_smoke.py
+steps:
+  - id: bridson
+    timeout_seconds: 180
+    argv:
+      - "${python}"
+      - -c
+      - |
+        import hashlib, pathlib, subprocess, sys, tarfile
+        archive, probe, expected = sys.argv[1:]
+        if hashlib.sha256(pathlib.Path(archive).read_bytes()).hexdigest() != expected:
+            raise SystemExit("Eggbox input changed")
+        with tarfile.open(archive) as bundle:
+            bundle.extractall("input", filter="data")
+        subprocess.run([sys.executable, probe, "input/Eggbox", "."], check=True)
+      - "${input:archive}"
+      - "${input:probe}"
+    artifacts: [eggbox-smoke.json]

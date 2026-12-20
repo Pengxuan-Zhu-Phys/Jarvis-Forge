@@ -1794,9 +1794,10 @@ def test_sdist_collects_verification_tests_away_from_the_worktree(tmp_path):
     source = Path(__file__).resolve().parents[1]
     root = tmp_path / "package"
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.egg-info", ".DS_Store")
-    for folder in ("src", "tests", "examples/cbs-test-atlas"):
+    for folder in ("src", "tests", "examples/cbs-test-atlas", "examples/forge-validation", "tools/validation"):
         shutil.copytree(source / folder, root / folder, ignore=ignore)
-    for name in ("pyproject.toml", "MANIFEST.in", "LICENSE", "README.md", "CHANGELOG.md"):
+    for name in ("pyproject.toml", "MANIFEST.in", "LICENSE", "README.md", "CHANGELOG.md",
+                 "tools/build_validation_catalog.py"):
         origin = source / name
         if origin.exists():
             shutil.copyfile(origin, root / name)
@@ -1814,6 +1815,9 @@ def test_sdist_collects_verification_tests_away_from_the_worktree(tmp_path):
         # Early Python 3.10 releases lack extraction filters.
         options = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
         archive.extractall(tmp_path / "unpacked", **options)
+    assert {"tools/build_validation_catalog.py", "tools/validation/cli.yaml",
+            "tools/validation/sampling.yaml", "tools/validation/feedback.yaml", "tools/validation/eggbox.yaml",
+            "examples/forge-validation/bin/cli.yaml", "tests/metadata/verification-phase-e.yaml"} <= names
     assert "tests/verification_examples.py" in names
     checks = sorted("tests/" + path.name for path in (source / "tests").glob("test_verification*.py"))
     assert set(checks) <= names
@@ -1842,6 +1846,9 @@ def test_sdist_collects_verification_tests_away_from_the_worktree(tmp_path):
         wheel.extractall(wheel_tree)
         assert "jarvis_forge/verification/__init__.py" in packaged
         assert "jarvis_forge/verification/plan_links.py" in packaged
+        assert {"jarvis_forge/verification/legacy.py", "jarvis_forge/verification/handoff.py",
+                "jarvis_forge/case_index.py"} <= packaged
+        assert not any(name.startswith(("examples/", "tools/")) for name in packaged)
         assert "compile_target" in wheel.read("jarvis_forge/verification/__init__.py").decode()
         descriptor = wheel.read("jarvis_forge/verification/descriptors/forge.yaml").decode()
         assert "python.call" in descriptor
