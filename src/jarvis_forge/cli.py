@@ -246,8 +246,18 @@ def run(ctx: typer.Context,
 
 
 def history(ctx: typer.Context,
+            record: Optional[str] = typer.Option(None, "--record", help="Filter verification runs by record name."),
+            plan: Optional[str] = typer.Option(None, "--plan", help="Filter verification runs by plan."),
+            case: Optional[str] = typer.Option(None, "--case", help="Select one recorded case."),
+            item: Optional[str] = typer.Option(None, "--item", help="Show the history of one observation."),
             suite: Optional[str] = typer.Option(None, "--suite", help="Filter by stable suite ID.", metavar="<str>")):
     """List all runs, including failed or unfinished runs."""
+    if any(arg is not None for arg in (record, plan, case, item)):
+        if suite is not None:
+            raise ForgeError("Use verification filters separately from --suite.")
+        from .verification import library
+        emit(ctx, "history", runs=library.history(Path.cwd(), record=record, plan=plan, case=case, item=item))
+        return
     runs = ctx.obj.home.history(suite)
     if suite is None:
         from .verification.sessions import list_runs
@@ -257,9 +267,24 @@ def history(ctx: typer.Context,
 
 def show(ctx: typer.Context,
          run_id: str = typer.Argument(..., help="Exact run ID.", metavar="<run_id>"),
+         report: bool = typer.Option(False, "--report", help="Read and verify the archived case results."),
+         case: Optional[str] = typer.Option(None, "--case", help="Filter the report to this case."),
+         fmt: Optional[str] = typer.Option(None, "--format", help="Report format: json, md or csv."),
          watch: bool = typer.Option(False, "--watch", help="Follow a submitted verification job."),
          step: Optional[str] = typer.Option(None, "--step", help="Show one step record.", metavar="<str>")):
     """Show a run or one completed step."""
+    if report:
+        if watch or step or ctx.obj.as_json and fmt not in (None, "json"):
+            raise ForgeError("Use --report without --watch or --step. Use JSON output with --json.")
+        from .verification import library
+        view = library.report(Path.cwd(), run_id, case=case)
+        if ctx.obj.as_json:
+            emit(ctx, "show", report=view)
+        else:
+            typer.echo(library.render(view, fmt or "md"))
+        return
+    if case is not None or fmt is not None:
+        raise ForgeError("Select --report to use --case or --format.")
     from .verification import queue
     if folder := queue.locate(Path.cwd(), run_id):
         data = queue.inspect(folder, home=ctx.obj.home, watch=watch)

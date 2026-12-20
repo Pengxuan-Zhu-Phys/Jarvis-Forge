@@ -4,6 +4,9 @@
 
 ### Added
 
+- `jforge project list --cases CARD` lists the selected cases. Add `--discover` to check a prepared CTest or pytest inventory without running its tests.
+- Local records can opt into reusing deterministic upstream results with `reuse: true`. Reuse preserves the source run and copies verified outputs. `run --full` requests fresh execution.
+- `compare --rules FILE` checks two archived records against explicit measurement bounds. `--bytes` checks declared output files. Use `history --record NAME` for measurements and `show ID --report` for a verified Markdown, CSV or JSON report.
 - Select verification cases by tag or feature. Split an acceptance plan with `--batch K/N --acceptance-id ID` and verify all its evidence with `status CARD --acceptance-id ID`.
 - Verification records can pass a checked JSON file between commands, collect individual CTest and pytest outcomes, and compare aligned observations. The Forge validation example now uses these modules.
 

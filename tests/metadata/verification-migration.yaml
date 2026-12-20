@@ -138,3 +138,60 @@ definitions:
   - Real HPC scheduling and native package installations require a separate host check.
   review:
     status: draft
+- id: forge.verification.producer-reuse
+  title: Check the source of reused files
+  purpose: Preserve an original sample across downstream edits and rerun when bytes or seed change.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_migration.py::test_producer_reuse_keeps_source_and_invalidates_corruption
+  scenario:
+    inputs:
+      project: An explicitly reusable producer and a counter
+    action: Change the reader, damage a sample, change its seed and request fresh results.
+  criteria:
+  - id: contract
+    expected: Only verified matching producers may be reused, with a link to the original run and a separate copy.
+    verification: automated
+  failure_meaning: A result could be attributed to the wrong invocation.
+  limitations:
+  - Local producers only.
+  review:
+    status: draft
+- id: forge.verification.offline-rules
+  title: Compare declared output bytes and observations
+  purpose: Reassess numbers and file bytes without rerunning either command or editing its evidence.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_migration.py::test_offline_rules_and_byte_comparison
+  scenario:
+    inputs:
+      project: A command that records a live measurement
+    action: Compare archived measurements with changed whitespace, units and thresholds.
+  criteria:
+  - id: contract
+    expected: Byte changes are explicit, only compatible units can pass and the unmodified observations remain available.
+    verification: automated
+  failure_meaning: An offline comparison could change the original conclusion or hide a file difference.
+  limitations:
+  - Checks scalar thresholds and local archives.
+  review:
+    status: draft
+- id: forge.verification.archival-reports
+  title: Verify evidence before rendering historical reports
+  purpose: Render a stable case history and refuse to display corrupted runs as valid evidence.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_migration.py::test_archival_reports_and_history
+  scenario:
+    inputs:
+      project: An archived record with a numeric observation
+    action: Filter history and render the same report after changing the card and then a log.
+  criteria:
+  - id: contract
+    expected: Reports preserve the archived context and refuse to trust changed evidence.
+    verification: automated
+  failure_meaning: A later edit could misrepresent a previous run.
+  limitations:
+  - Only local project history is queried.
+  review:
+    status: draft

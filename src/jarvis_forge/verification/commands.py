@@ -153,13 +153,24 @@ def verify_command(target=None, *, cwd, home, plan=None, step=None):
         "verified": passed, "step": step, "records": checks, "accepted": False}}
 
 
-def compare_command(older, newer, *, cwd, check=False) -> dict:
+def compare_command(older, newer, *, cwd, check=False, rules=None, strict_files=False) -> dict:
     try:
         left, right = _resolve_run(cwd, older), _resolve_run(cwd, newer)
+        policies = None
+        if rules is not None:
+            from .comparison import policies as parse_policies
+            from .yamlutil import load_yaml
+            document = load_yaml(Path(cwd) / rules)
+            policies = parse_policies(document)
+    except ValueError as exc:
+        return _message(2, "comparison.policy", str(exc))
     except VerificationError as exc:
         return _error(exc, 2)
-    report = compare_results(left, right)
+    report = compare_results(left, right, policies=policies, strict_files=strict_files)
+    if rules is not None:
+        report["rules_digest"] = document.digest
     failed = any(item.get("old") == "failed" or item.get("new") == "failed" for item in report["cases"])
+    failed |= any(not entry["same"] for entry in report["files"])
     failed |= any(measure["verdict"] not in {"passed", "recorded"}
                   for case in report["cases"] for measure in case["observations"].values())
     incomplete = not report["cases"] or any((report[k] or {}).get("status") not in {"passed", "reported"} for k in ("old", "new"))
@@ -185,6 +196,41 @@ def fetch_command(name, *, cwd, catalog) -> dict:
     except VerificationError as exc:
         return _error(exc, _usage_code(exc.diagnostics[0].code))
     return {"exit": 0, "payload": {"name": path.name, "path": path.name, "catalog": Path(catalog).name}}
+
+
+def list_cases(target, *, cwd, plan, collect, home, profile, env) -> dict:
+    """List selected cases or explicitly collect an already prepared native suite."""
+    from .discovery import native_inventory
+    from .managed import provision
+    from .preparation import _drafts
+    from .queue import check
+
+    try:
+        draft = compile_target(target, cwd=cwd, plan=plan)
+        if draft.get("ok") is False:
+            return _invalid_playlist(draft)
+        members = _drafts(draft)
+        records = [{"record": card["source"]["name"], "plan": card["selection"]["plan"],
+                    "cases": [{"id": case["id"], "variants": [v["key"] for v in case["variants"]]}
+                              for case in card["cases"]]} for card in members]
+        if not collect:
+            return {"exit": 0, "payload": {"records": records}}
+        root = _located(target, cwd).root
+        check({"kind": "local"}, draft, root, False)
+        with provision(draft, root, home=home, profile=profile, env=env, install=False) as (report, runtimes):
+            if report["blocked"]:
+                return {"exit": 1, "payload": report}
+            for card, row in zip(members, records):
+                row["native"] = native_inventory(card, root, runtimes.get(card["digest"]))
+        items = [item for row in records for item in row["native"]]
+        if not items:
+            return _message(2, "discover.unavailable", "No native discoverer for this selection. Omit --discover.")
+        exact = all(not item["missing"] and not item["unexpected"] for item in items)
+        return {"exit": int(not exact), "payload": {"records": records, "status": "matched" if exact else "mismatch"}}
+    except VerificationError as exc:
+        return _error(exc, 2)
+    except (ForgeError, OSError, ValueError, TypeError, KeyError) as exc:
+        return _message(1, "discover.failed", str(exc))
 
 
 def list_command(*, cwd, available=False, catalog=None) -> dict:
@@ -244,7 +290,7 @@ def _execute(target, *, cwd, plan, dry_run, no_install, cases=None, progress=Non
             if spec["kind"] == "slurm":
                 job = queue.submit(home, found.root, draft, spec, public, runtimes, redo=redo)
             else:
-                result = run_compiled(draft, project=found.root, plan=plan, runtimes=runtimes,
+                result = run_compiled(draft, project=found.root, plan=plan, runtimes=runtimes, force=redo,
                                       parent=found.root / ".jforge" / "runs")
         if spec["kind"] == "slurm":
             if not detach:

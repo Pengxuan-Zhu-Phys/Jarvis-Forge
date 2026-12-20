@@ -93,15 +93,50 @@ def identity_reasons(plan: dict, project: Path, *, prepared=None, home=None, sta
     return _unique(reasons)
 
 
-def compare_results(older, newer) -> dict:
+def _declared_files(directory, run, plan):
+    from .checkpoint import checked_file
+    from .layout import attempt_path
+
+    # Collect only declared files from successful command receipts. Controller
+    # timestamps, generated protocol ids and unrelated working files are excluded.
+    root = Path(directory)
+    artifacts = set(run["artifacts"])
+    outputs = {}
+    for module in plan["modules"]:
+        if module["capability"] not in {"command.run", "command.json"}:
+            continue
+        number = 1
+        while True:
+            path = attempt_path(module["directory"], number)
+            if (path / "outcome.json").as_posix() not in artifacts:
+                break
+            name = (path / "response.json").as_posix()
+            number += 1
+            if name not in artifacts:
+                continue
+            response = strict_loads(checked_file(root, name).read_text(encoding="utf-8"))
+            if response["status"] != "succeeded":
+                continue
+            for item, info in response["outputs"]["files"].items():
+                filename = (path / "work" / item).as_posix()
+                if filename not in artifacts or file_digest(checked_file(root, filename)) != info["sha256"]:
+                    raise ValueError(f"File {item!r} no longer matches its declared digest.")
+                outputs[(module["instance"], item)] = info["sha256"]
+    return outputs
+
+
+def compare_results(older, newer, *, policies=None, strict_files=False) -> dict:
     """Compare two archives without executing either one."""
     left, right = _open(older), _open(newer)
     reasons = [*left["reasons"], *right["reasons"]]
     cases = []
+    files = []
     a, b = left["result"], right["result"]
     if a and b and a["schema"] != b["schema"]:
         reasons.append(_reason("identity.record", "Select two records or two playlists."))
     elif a and b and "members" in a:
+        if policies:
+            reasons.append(_reason("comparison.scope", "Choose a pair of record runs to apply measurement rules."))
         by_card = {m["card"]: m for m in b["members"]}
         if {m["card"] for m in a["members"]} != set(by_card):
             reasons.append(_reason("identity.selection", "The playlists select different cards."))
@@ -111,9 +146,10 @@ def compare_results(older, newer) -> dict:
             if not member.get("result") or not other.get("result"):
                 reasons.append(_reason("evidence.incomplete", f"Missing result for {card}."))
                 continue
-            pair = compare_results((Path(older) / member["result"]).parent, (Path(newer) / other["result"]).parent)
+            pair = compare_results((Path(older) / member["result"]).parent, (Path(newer) / other["result"]).parent, strict_files=strict_files)
             reasons.extend({**item, "card": card} for item in pair["reasons"])
             cases.extend({**item, "card": card} for item in pair["cases"])
+            files.extend({**item, "card": card} for item in pair["files"])
     elif a and b:
         before, after = left["plan"], right["plan"]
         if before["record"]["digest"] != after["record"]["digest"]:
@@ -131,10 +167,22 @@ def compare_results(older, newer) -> dict:
         first, second = ({(c["case"], c["variant"]): c for c in r["cases"]} for r in (a, b))
         if first.keys() != second.keys():
             reasons.append(_reason("identity.selection", "The case or variant sets differ."))
+        if strict_files:
+            try:
+                x = _declared_files(older, a, before)
+                y = _declared_files(newer, b, after)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                reasons.append(_reason("evidence.invalid", str(exc)))
+            else:
+                for key in sorted(x.keys() | y.keys()):
+                    files.append({"module": key[0], "path": key[1], "old": x.get(key), "new": y.get(key),
+                                  "same": x.get(key) == y.get(key)})
+        for unknown in sorted(set(policies or {}) - {k[0] for k in first}):
+            reasons.append(_reason("comparison.scope", f"No such case in the reference run: {unknown}."))
         for key in dict.fromkeys([*first, *second]):
             old, new = first.get(key, {}), second.get(key, {})
             x, y = old.get("observations", {}), new.get("observations", {})
-            measurements = align(x, y, reference=a["run_id"])
+            measurements = align(x, y, reference=a["run_id"], policies=(policies or {}).get(key[0]))
             for name, item in measurements.items():
                 if item["verdict"] in ("incomparable", "missing"):
                     reasons.append(_reason("identity.observation", f"{key[0]}/{key[1]}/{name}: {item['reason']}"))
@@ -144,12 +192,15 @@ def compare_results(older, newer) -> dict:
                 "observations": measurements,
                 "assertions": {"old": old.get("assertions"), "new": new.get("assertions")},
             })
+    if strict_files and not files:
+        reasons.append(_reason("evidence.missing", "No declared command outputs for byte comparison."))
     if not cases and not reasons:
         reasons.append(_reason("evidence.incomplete", "No comparable cases were recorded."))
     return {
         "schema": "jforge.comparison/1",
         "comparable": not reasons,
-        "review": bool(reasons) or any(c["new"] == "failed" or
+        "files": files,
+        "review": bool(reasons) or any(not f["same"] for f in files) or any(c["new"] == "failed" or
                    any(v["review"] for v in c["observations"].values()) for c in cases),
         "reasons": _unique(reasons),
         "cases": cases,

@@ -13,6 +13,7 @@ import time
 from .adapters import adapter_for
 from .adapters.protocol import invocation, request_document, verify_response
 from .checkpoint import load_outcome, refuse, save_outcome
+from .reuse import key_for, restore, stamp
 from .layout import attempt_name, attempt_path
 from .plan_links import boundary_members
 from .values import input_problems, output_problems, resolve_inputs
@@ -161,7 +162,13 @@ def _dispatch_one(attempt_dir, deadline, node, draft, prepared, preds, states, b
         outcome = load_outcome(attempt_dir, request)
     else:
         try:
-            outcome = adapter.execute(call)
+            key = key_for(call, node, draft, prepared, preds)
+            outcome = None
+            if key and not pending and not prepared.get("force"):
+                outcome = restore(call, request, draft, key)
+            if outcome is None:
+                outcome = adapter.execute(call)
+                stamp(outcome, attempt_dir, key)
         except OSError as exc:
             if attempt_dir.exists():
                 refuse("resume.uncertain", f"Cannot confirm whether the command finished: {exc}", attempt_dir)

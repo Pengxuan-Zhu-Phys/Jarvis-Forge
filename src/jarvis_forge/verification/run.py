@@ -45,21 +45,21 @@ def run_target(target, *, plan=None, cases=None, cwd=None, root=None,
     return run_compiled(draft, project=found.root, parent=parent, plan=plan, timeout=timeout, cancel=cancel)
 
 
-def run_compiled(draft, *, project, parent, plan=None, timeout=None, cancel=None, runtimes=None):
+def run_compiled(draft, *, project, parent, plan=None, timeout=None, cancel=None, runtimes=None, force=False):
     """Consume exactly the selection that was checked by the project planner."""
     if draft["schema"] == "jforge.verification.playlist-draft/1":
         return _run_playlist(
-            draft, project=project, parent=parent, requested=plan, runtimes=runtimes,
+            draft, project=project, parent=parent, requested=plan, runtimes=runtimes, force=force,
             timeout=60.0 if timeout is None else timeout, cancel=cancel,
         )
     result = execute_plan(
-        draft, project=project, parent=parent, runtime=(runtimes or {}).get(draft["digest"]),
+        draft, project=project, parent=parent, force=force, runtime=(runtimes or {}).get(draft["digest"]),
         timeout=60.0 if timeout is None else timeout, cancel=cancel,
     )
     return result
 
 
-def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=None, runtime=None, deferred=None) -> dict:
+def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=None, runtime=None, deferred=None, force=False) -> dict:
     """Bind, freeze, and dispatch one plan draft. The draft is audited first."""
     if not digest_matches(draft):
         raise VerificationError([Diagnostic(
@@ -89,6 +89,7 @@ def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=
             adapter.implementation(node, prepared["bindings"]) if adapter is not None else {"id": "unsupported"}
         )
     prepared["implementations"] = implementations
+    prepared["force"] = force
     prepared["project"] = str(project)
     frozen = freeze(draft, prepared, implementations)
     problems = validate_execution(frozen, "execution-plan")
@@ -128,7 +129,7 @@ def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=
     return delivered
 
 
-def _run_playlist(draft: dict, *, project, parent, requested, timeout, cancel, runtimes=None) -> dict:
+def _run_playlist(draft: dict, *, project, parent, requested, timeout, cancel, runtimes=None, force=False) -> dict:
     run_id = uuid.uuid4().hex
     run_dir = reserve(parent, "playlist")
     events = EventLog(run_dir / "events.jsonl", run_id)
@@ -162,7 +163,7 @@ def _run_playlist(draft: dict, *, project, parent, requested, timeout, cancel, r
             events.emit(instance=member["name"], attempt=0, status="running", origin="scheduler")
             try:
                 child = execute_plan(
-                    member["plan"], project=project, runtime=(runtimes or {}).get(member["plan"]["digest"]),
+                    member["plan"], project=project, force=force, runtime=(runtimes or {}).get(member["plan"]["digest"]),
                     parent=run_dir / "children",
                     timeout=timeout, cancel=cancel,
                 )

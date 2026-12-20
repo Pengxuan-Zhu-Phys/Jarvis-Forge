@@ -161,6 +161,10 @@ def _case(case: dict, variant: dict, graph: dict, require: str, plan_digest: str
         },
         "native": state.get("status", "failed"),
     }
+    reused = {name: item["origin"] for name, item in graph["nodes"].items()
+              if name in selected and item.get("origin", "").startswith("jforge-reuse:")}
+    if reused:
+        body["origin"]["reused"] = reused
     if verdict == "failed":
         diagnostic = problem or (state.get("diagnostics") or [{}])[0]
         error = {

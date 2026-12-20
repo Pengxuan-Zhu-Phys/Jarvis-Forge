@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import time
+import tempfile
 from xml.etree import ElementTree
 
 from ..identity import file_digest, strict_loads
@@ -116,9 +117,44 @@ class CTest:
             p["name"] == "DISABLED" and p["value"] is True for p in test.get("properties", []))}
         return junit_cases(payload, expected, disabled)
 
-    def execute(self, call):
+    @staticmethod
+    def _stage(call, work):
         from ..binding import _content_identity
 
+        tree = call["inputs"]["tree"]
+        source, error = contained(Path(call["project"]), tree["path"])
+        if error or not source or not source.is_dir() or work.resolve().is_relative_to(source.resolve()):
+            raise ValueError("Expected a separate, bound native test directory.")
+        shutil.copytree(source, work, symlinks=True)
+        if _content_identity(work, "tree") != (tree["sha256"], tree["size"]):
+            raise ValueError("Native test input changed before dispatch.")
+
+    def _launch(self, call, path, work, stdout, stderr, deadline, *, discover):
+        if path.exists() or path.is_symlink():
+            raise ValueError("A native report already exists before dispatch.")
+        argv = [call["program"], *self.command(path, discover)]
+        if time.monotonic() >= deadline:
+            raise ValueError("Time limit reached before native execution.")
+        with stdout.open("ab") as out, stderr.open("ab") as err:
+            proc = subprocess.Popen(argv, cwd=work, stdout=out, stderr=err, start_new_session=True,
+                                    env={**(call.get("process") or os.environ), **call["variables"]})
+            return wait_for(proc, deadline - time.monotonic(), call.get("cancel"))
+
+    def inventory(self, call):
+        """Run just the native collection command in an isolated copy."""
+        with tempfile.TemporaryDirectory(prefix="forge-discovery-") as scratch:
+            directory = Path(scratch)
+            path, work = directory / "discovery.json", directory / "work"
+            stdout, stderr = directory / "stdout.log", directory / "stderr.log"
+            deadline = time.monotonic() + call["timeout"]
+            self._stage(call, work)
+            outcome = self._launch(call, path, work, stdout, stderr, deadline, discover=True)
+            if outcome["killed"] or outcome["returncode"]:
+                detail = stderr.read_text(encoding="utf-8", errors="replace").strip()[-512:]
+                raise ValueError(f"Native discovery failed ({outcome['returncode']}). {detail}")
+            return _unique(self.discover(path, stdout))
+
+    def execute(self, call):
         directory = Path(call["directory"])
         directory.mkdir(parents=True, exist_ok=True)
         request = request_document(call)
@@ -133,23 +169,9 @@ class CTest:
         try:
             inputs = call["inputs"]
             expected = _unique(inputs["tests"])
-            tree = inputs["tree"]
-            source, error = contained(Path(call["project"]), tree["path"])
-            if error or not source or not source.is_dir() or work.resolve().is_relative_to(source.resolve()):
-                raise ValueError("Expected a separate, bound native test directory.")
-            shutil.copytree(source, work, symlinks=True)
-            if _content_identity(work, "tree") != (tree["sha256"], tree["size"]):
-                raise ValueError("Native test input changed before dispatch.")
+            self._stage(call, work)
             for path in (discovery, report):
-                if path.exists() or path.is_symlink():
-                    raise ValueError("A native report already exists before dispatch.")
-                argv = [call["program"], *self.command(path, path == discovery)]
-                if time.monotonic() >= deadline:
-                    raise ValueError("Time limit reached before native execution.")
-                with stdout.open("ab") as out, stderr.open("ab") as err:
-                    proc = subprocess.Popen(argv, cwd=work, stdout=out, stderr=err, start_new_session=True,
-                                            env={**(call.get("process") or os.environ), **call["variables"]})
-                    outcome = wait_for(proc, deadline - time.monotonic(), call.get("cancel"))
+                outcome = self._launch(call, path, work, stdout, stderr, deadline, discover=path == discovery)
                 if outcome["killed"]:
                     return {**outcome, "artifacts": files}
                 code = outcome["returncode"]

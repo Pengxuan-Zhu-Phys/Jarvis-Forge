@@ -39,6 +39,8 @@ def compare_value(old, new, *, reference=None, policy=None):
     if rule == "record":
         changed = (type(a) != type(b) and not numeric) or a != b or old.get("uncertainty") != new.get("uncertainty")
         return dict(row, changed=changed, review=changed, verdict="recorded")
+    if isinstance(rule, dict) and "unit" in rule and rule["unit"] != new.get("unit"):
+        return dict(row, verdict="incomparable", reason="The rule uses a different measurement unit.")
     if not isinstance(rule, dict) or not numeric or not {"abs", "rel"}.intersection(rule):
         return dict(row, verdict="incomparable", reason="A tolerance needs a numeric pair and a bound.")
     if any(not _numeric(v) or v < 0 for k, v in rule.items() if k in {"abs", "rel"}):
@@ -60,3 +62,23 @@ def align(old, new, *, reference=None, policies=None):
         rows[name] = compare_value(old.get(name), new.get(name), reference=reference,
                                    policy=(policies or {}).get(name))
     return rows
+
+
+def policies(document):
+    """Bind external thresholds to explicit cases, measurements and units."""
+    body = document.data
+    if (not isinstance(body, dict) or set(body) != {"schema_version", "kind", "cases"}
+            or type(body["schema_version"]) is not int or body["schema_version"] != 1
+            or body["kind"] != "comparison" or not isinstance(body["cases"], dict)
+            or not body["cases"]):
+        raise ValueError("Expected a comparison document with schema_version 1 and cases.")
+    for case, items in body["cases"].items():
+        if not isinstance(items, dict) or not items:
+            raise ValueError(f"No measurement rules for {case!r}.")
+        for name, rule in items.items():
+            if (not isinstance(rule, dict) or set(rule) - {"unit", "abs", "rel"}
+                    or not set(rule).intersection({"abs", "rel"}) or not isinstance(rule.get("unit"), str)
+                    or not rule["unit"]
+                    or any(not _numeric(v) or v < 0 for k, v in rule.items() if k != "unit")):
+                raise ValueError(f"Specify a unit and a finite, nonnegative bound for {case}/{name}.")
+    return body["cases"]

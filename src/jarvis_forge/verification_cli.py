@@ -118,9 +118,24 @@ def install(ctx: typer.Context,
 
 @project_app.command("list")
 def list_projects(ctx: typer.Context,
+                  cases: Optional[str] = typer.Option(None, "--cases", help="List cases in a record or playlist."),
+                  plan: Optional[str] = typer.Option(None, "--plan", help="Select the plan to list."),
+                  discover: bool = typer.Option(False, "--discover", help="Collect native tests without running them."),
+                  env: Optional[str] = typer.Option(None, "--env", help="Use a prepared environment for discovery."),
                   available: bool = typer.Option(False, "--available", help="List the local official catalog."),
                   catalog: Optional[str] = typer.Option(None, "--catalog", help="Local catalog directory.", metavar="<dir>")):
     """List records in the current project, or projects in a local catalog."""
+    if cases is not None:
+        if catalog or available or (env and not discover):
+            raise ForgeError("Use --cases separately from catalog options. --env requires --discover.")
+        if discover and ctx.obj.dry_run:
+            raise ForgeError("Omit --discover for static inspection.")
+        _finish(ctx, "project list", commands.list_cases(
+            cases, cwd=Path.cwd(), plan=plan, collect=discover, home=ctx.obj.home,
+            profile=ctx.obj.profile_name, env=env))
+        return
+    if discover or plan or env:
+        raise ForgeError("Select a verification target with --cases.")
     _finish(ctx, "project list", commands.list_command(
         cwd=Path.cwd(), available=available, catalog=_catalog(catalog),
     ))
@@ -163,7 +178,7 @@ def run(ctx: typer.Context,
         env: Optional[str] = typer.Option(None, "--env", help="Require this installed environment.", metavar="<name>"),
         executor: Optional[str] = typer.Option(None, "--executor", help="Choose a stored executor.", metavar="<name>"),
         detach: bool = typer.Option(False, "--detach", help="Return after Slurm confirms submission."),
-        redo: bool = typer.Option(False, "--redo", help="Start a new run after the previous job finishes."),
+        redo: bool = typer.Option(False, "--redo", "--full", help="Execute producers again instead of reusing previous results."),
         resume: Optional[str] = typer.Option(None, "--resume", help="Continue one frozen run.", metavar="<id>")):
     """Prepare and run a record or playlist."""
     dry = dry_run or ctx.obj.dry_run
@@ -188,6 +203,9 @@ def status(ctx: typer.Context,
 def compare(ctx: typer.Context,
             older: str = typer.Argument(..., help="Older run id or directory.", metavar="<old>"),
             newer: str = typer.Argument(..., help="Newer run id or directory.", metavar="<new>"),
+            rules: Optional[Path] = typer.Option(None, "--rules", help="Apply a comparison YAML to two record runs."),
+            strict_files: bool = typer.Option(False, "--bytes", help="Compare declared output files byte for byte."),
             check: bool = typer.Option(False, "--check", help="Fail unless the runs are comparable and passed.")):
     """Compare two archived runs without executing them again."""
-    _finish(ctx, "compare", commands.compare_command(older, newer, cwd=Path.cwd(), check=check))
+    _finish(ctx, "compare", commands.compare_command(older, newer, cwd=Path.cwd(), check=check,
+                                                      rules=rules, strict_files=strict_files))

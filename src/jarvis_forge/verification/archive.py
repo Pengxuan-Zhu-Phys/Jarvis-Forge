@@ -222,6 +222,11 @@ def _check_attempt(root, module, node, published, run, plan_digest, state, retry
            and state["returncode"] == 0 and not verify_response(response, expected)
            and response["status"] == "succeeded" and set(response["outputs"]) == set(node["outputs"]),
            "Success does not match the worker receipt.")
+    if response.get("origin", "").startswith("jforge-reuse:"):
+        proof = _json(root, (directory / "reuse.json").as_posix())
+        _check(proof.get("origin") == response["origin"] and proof.get("schema") == "jforge.reuse/1"
+               and node.get("reuse") is True, "Invalid reuse provenance.")
+        state["origin"] = response["origin"]
     state["outputs"] = response["outputs"]
     for port, value in response["outputs"].items():
         published[node["path"], port] = value

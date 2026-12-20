@@ -45,7 +45,9 @@ def _continue(root, project, timeout, cancel, home, stack, submitted):
         return {**result, "directory": str(root), "resumed": False}
 
     prefix = _reconstruct(root, plan, read_events(root, run_id), run_id, partial=True)
-    prepared.update(project=str(project), published=prefix["published"],
+    # A resumed run may only recover work from its own confirmed prefix.
+    # Never import a new producer into a previously frozen --full run.
+    prepared.update(project=str(project), published=prefix["published"], force=True,
                     implementations={m["instance"]: m["implementation"] for m in plan["modules"]})
     graph = dispatch(
         draft, prepared, root, EventLog(root / "events.jsonl", run_id, resume=True),

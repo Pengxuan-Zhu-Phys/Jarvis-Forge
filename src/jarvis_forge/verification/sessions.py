@@ -39,16 +39,19 @@ def find_run(cwd, identifier: str) -> Path | None:
     base = root / ".jforge" / "runs"
     if not base.is_dir() or base.is_symlink() or base.parent.is_symlink():
         return None
+    hits = []
     for path in _dirs(base):
-        if path.name == identifier or _run_id(path) == identifier:
-            return path
+        choices = [path]
         children = path / "children"
-        if not children.is_dir() or children.is_symlink():
-            continue
-        for child in _dirs(children):
-            if child.name == identifier or _run_id(child) == identifier:
-                return child
-    return None
+        if children.is_dir() and not children.is_symlink():
+            choices.extend(_dirs(children))
+        for candidate in choices:
+            if candidate.name == identifier or _run_id(candidate) == identifier:
+                hits.append(candidate)
+    if len(hits) > 1:
+        raise VerificationError([Diagnostic("evidence.ambiguous",
+            "More than one run matches. Use the full run id.", Location(identifier, 1, 1))])
+    return hits[0] if hits else None
 
 
 def show_run(cwd, identifier: str, step: str | None = None) -> dict | None:

@@ -149,6 +149,10 @@ def test_pytest_native_status_and_inventory(record):
     tree = _native(path, "pytest", ids)
     source = tree / "test_math.py"
     source.write_text("import pytest\ndef test_ok(): pass\ndef test_bad(): assert False\ndef test_skip(): pytest.skip('why')\n")
+    listing = ("project", "list", "--cases", path.name)
+    assert cli(*listing)["records"][0]["cases"][0]["id"] == "addition"
+    assert cli(*listing, "--discover")["records"][0]["native"][0]["discovered"] == ids
+    assert not (path.parents[1] / ".jforge/runs").exists()
     result = cli("run", path.name, code=1)
     assert "directory" in result, str(result)
     raw = json.loads((Path(result["directory"]) / "result.json").read_text())
@@ -156,6 +160,8 @@ def test_pytest_native_status_and_inventory(record):
     assert {a["id"]: a["actual"] for a in case["assertions"]} == dict(zip(ids, ["passed", "failed", "skipped"])), case
     assert not list(tree.glob(".*cache*"))
     _native(path, "pytest", ids[:1])
+    mismatch = cli(*listing, "--discover", code=1)
+    assert mismatch["records"][0]["native"][0]["unexpected"] == ids[1:]
     assert cli("run", path.name, code=1)["summary"]["status"] == "failed"
     source.write_text("def test_ok(): pass\n")
     assert cli("run", path.name)["summary"]["status"] == "passed"
@@ -181,6 +187,8 @@ def test_ctest_native_status_and_junit_integrity(record):
     config.write_text('add_test(ok "/usr/bin/true")\nadd_test(bad "/usr/bin/false")\n'
                       'add_test(off "/usr/bin/true")\nset_tests_properties(off PROPERTIES DISABLED TRUE)\n'
                       'add_test(skip "/usr/bin/false")\nset_tests_properties(skip PROPERTIES SKIP_RETURN_CODE 1)\n')
+    inventory = cli("project", "list", "--cases", path.name, "--discover")
+    assert inventory["records"][0]["native"][0]["discovered"] == names
     result = cli("run", path.name, code=1)
     assert "directory" in result, str(result)
     raw = json.loads((Path(result["directory"]) / "result.json").read_text())
@@ -190,3 +198,105 @@ def test_ctest_native_status_and_junit_integrity(record):
     config.write_text('add_test(ok "/usr/bin/true")\n')
     _native(path, "ctest", ["ok"])
     assert cli("run", path.name)["summary"]["status"] == "passed"
+
+
+def test_producer_reuse_keeps_source_and_invalidates_corruption(record, tmp_path):
+    """Preserve an original sample across downstream edits and rerun when bytes or seed change."""
+    cli, path = record
+    counter = tmp_path / "generations"
+    data = yaml.safe_load(ARITHMETIC_RECORD.replace("sum.result", "sum.value"))
+    data["parameters"]["seed"] = "1"
+    data["modules"]["generate"] = {
+        "type": "command.json", "uses": {"program": "subject"}, "reuse": True,
+        "inputs": {"argv": ["-c", "from pathlib import Path; import sys; "
+                            "Path('sample.json').write_text(sys.argv[1]); "
+                            "open(sys.argv[2],'a').write(sys.argv[1])",
+                            "${parameters.seed}", str(counter)], "output": "sample.json"}}
+    data["modules"]["sum"] = {"type": "json.select", "inputs": {
+        "document": "${generate.document}", "pointer": ""}}
+    data["parameters"]["expected"] = 1
+
+    def run(*args):
+        _write(path, data)
+        report = cli("run", path.name, *args)
+        folder = Path(report["directory"])
+        result = json.loads((folder / "result.json").read_text())
+        return folder, result["cases"][0]["origin"].get("reused", {}), result["run_id"]
+
+    original, previous, source_id = run()
+    assert not previous and counter.read_text() == "1"
+    data["modules"]["sum"]["inputs"]["schema"] = {"type": "integer"}
+    copy, origins, _ = run()
+    assert source_id in origins["generate"] and counter.read_text() == "1"
+    assert not next(original.rglob("sample.json")).samefile(next(copy.rglob("sample.json")))
+    next(original.rglob("sample.json")).write_text("0")
+    assert not run()[1] and counter.read_text() == "11"
+    data["parameters"].update(seed="2", expected=2)
+    assert not run()[1] and counter.read_text() == "112"
+    assert not run("--full")[1] and counter.read_text() == "1122"
+    data["modules"]["generate"]["reuse"] = False
+    assert not run()[1] and counter.read_text() == "11222"
+
+
+def test_offline_rules_and_byte_comparison(record, tmp_path):
+    """Reassess numbers and file bytes without rerunning either command or editing its evidence."""
+    cli, path = record
+    data = yaml.safe_load(ARITHMETIC_RECORD.replace("sum.result", "sum.value"))
+    data["modules"]["generate"] = {
+        "type": "command.json", "uses": {"program": "subject"},
+        "inputs": {"argv": ["-c", "from pathlib import Path; import sys; "
+                            "Path('sample.json').write_bytes(Path(sys.argv[1]).read_bytes())",
+                            str(tmp_path / "live")], "output": "sample.json"}}
+    data["modules"]["sum"] = {"type": "json.select", "inputs": {
+        "document": "${generate.document}", "pointer": "/value"}}
+    data["modules"]["verify"]["needs"] = ["sum"]
+    data["modules"]["verify"]["inputs"].update(actual="${generate.exit}", expected=0)
+    _write(path, data)
+    runs = []
+    for sample in ('{"value": 10}', '{"value":10}', '{"value":11}'):
+        (tmp_path / "live").write_text(sample)
+        runs.append(cli("run", path.name))
+    (tmp_path / "live").unlink()
+    start, same, changed = [r["run_id"] for r in runs]
+    args = ("compare", start, changed, "--check")
+    assert cli(*args)["review"]
+    assert not cli("compare", start, same, "--check")["review"]
+    failed = cli("compare", start, same, "--bytes", "--check", code=1)
+    assert not failed["files"][0]["same"]
+    rules = tmp_path / "rules.yaml"
+
+    def evaluate(rule, code):
+        _write(rules, {"schema_version": 1, "kind": "comparison",
+                       "cases": {"addition": {"value": rule}}})
+        return cli(*args, "--rules", str(rules), code=code)
+    old = evaluate({"unit": "1", "abs": 0.9}, 1)
+    fresh = evaluate({"unit": "1", "rel": 0.1}, 0)
+    assert old["rules_digest"] != fresh["rules_digest"]
+    assert fresh["cases"][0]["observations"]["value"]["verdict"] == "passed"
+    assert not evaluate({"unit": "events", "abs": 2}, 1)["comparable"]
+    evaluate({"unit": "1", "abs": -1}, 2)
+    assert cli(*args)["cases"][0]["observations"]["value"]["verdict"] == "recorded"
+
+
+def test_archival_reports_and_history(record):
+    """Render a stable case history and refuse to display corrupted runs as valid evidence."""
+    cli, path = record
+    daily = cli("run", path.name)
+    identifier = daily["run_id"]
+    history = cli("history", "--record", "arithmetic", "--plan", "daily",
+                  "--case", "addition", "--item", "value")["runs"]
+    assert len(history) == 1 and history[0]["valid"] is True
+    assert history[0]["measurements"][0]["observations"]["value"]["value"] == 3
+    assert not cli("history", "--record", "other")["runs"]
+    view = cli("show", identifier, "--report", "--case", "addition")["report"]
+    assert view["cases"][0]["verdict"] == "passed"
+    from jarvis_forge.verification.library import render
+    assert "addition" in render(view, "md")
+    assert "addition," in render(view, "csv")
+    assert json.loads(render(view, "json")) == view
+    path.write_text("invalid record changed since execution")
+    assert cli("show", identifier, "--report")["report"]["source_digest"] == view["source_digest"]
+    next(Path(daily["directory"]).rglob("stdout.log")).write_text("edited")
+    assert not cli("history", "--record", "arithmetic")["runs"][0]["valid"]
+    # A damaged input archive prevents rendering, a CLI input error.
+    assert cli("show", identifier, "--report", code=2)["ok"] is False
