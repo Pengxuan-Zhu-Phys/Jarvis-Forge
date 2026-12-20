@@ -45,21 +45,21 @@ def run_target(target, *, plan=None, cases=None, cwd=None, root=None,
     return run_compiled(draft, project=found.root, parent=parent, plan=plan, timeout=timeout, cancel=cancel)
 
 
-def run_compiled(draft, *, project, parent, plan=None, timeout=None, cancel=None, runtimes=None, force=False, home=None):
+def run_compiled(draft, *, project, parent, plan=None, timeout=None, cancel=None, runtimes=None, force=False, home=None, notify=None):
     """Consume exactly the selection that was checked by the project planner."""
     if draft["schema"] == "jforge.verification.playlist-draft/1":
         return _run_playlist(
-            draft, project=project, parent=parent, requested=plan, runtimes=runtimes, force=force, home=home,
+            draft, project=project, parent=parent, requested=plan, notify=notify, runtimes=runtimes, force=force, home=home,
             timeout=60.0 if timeout is None else timeout, cancel=cancel,
         )
     result = execute_plan(
-        draft, project=project, parent=parent, force=force, home=home, runtime=(runtimes or {}).get(draft["digest"]),
+        draft, project=project, parent=parent, notify=notify, force=force, home=home, runtime=(runtimes or {}).get(draft["digest"]),
         timeout=60.0 if timeout is None else timeout, cancel=cancel,
     )
     return result
 
 
-def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=None, runtime=None, deferred=None, force=False, home=None) -> dict:
+def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=None, runtime=None, deferred=None, force=False, home=None, notify=None) -> dict:
     """Bind, freeze, and dispatch one plan draft. The draft is audited first."""
     if not digest_matches(draft):
         raise VerificationError([Diagnostic(
@@ -125,6 +125,8 @@ def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=
         events = EventLog(run_dir / "events.jsonl", run_id)
         if deferred:
             return {"run_id": run_id, "directory": run_dir.name, "digest": frozen["digest"]}
+        if notify:
+            notify(draft, run_id, run_dir, None)
         graph = dispatch(
             draft, prepared, run_dir, events,
             timeout=timeout, cancel=cancel, plan_digest=frozen["digest"],
@@ -132,15 +134,19 @@ def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=
         result = build_result(draft, frozen, graph, run_id=run_id, run_dir=run_dir)
         commit_result(run_dir, result, frozen["digest"])
         finalize(project, run_dir, frozen, result)
+        if notify:
+            notify(draft, run_id, run_dir, result)
     delivered = dict(result)
     delivered["directory"] = str(run_dir)
     return delivered
 
 
-def _run_playlist(draft: dict, *, project, parent, requested, timeout, cancel, runtimes=None, force=False, home=None) -> dict:
+def _run_playlist(draft: dict, *, project, parent, requested, timeout, cancel, runtimes=None, force=False, home=None, notify=None) -> dict:
     run_id = uuid.uuid4().hex
     run_dir = reserve(parent, "playlist")
     events = EventLog(run_dir / "events.jsonl", run_id)
+    if notify:
+        notify(draft, run_id, run_dir, None)
     members = []
     explicit = requested is not None
     refused = (not draft.get("members")) or (explicit and not draft.get("ok"))
@@ -172,7 +178,7 @@ def _run_playlist(draft: dict, *, project, parent, requested, timeout, cancel, r
             try:
                 child = execute_plan(
                     member["plan"], project=project, force=force, home=home, runtime=(runtimes or {}).get(member["plan"]["digest"]),
-                    parent=run_dir / "children",
+                    parent=run_dir / "children", notify=notify,
                     timeout=timeout, cancel=cancel,
                 )
             except VerificationError as exc:

@@ -280,6 +280,23 @@ def install_command(target=None, *, cwd, plan=None, cases=None, dry_run=False, n
                     home=home, profile=profile, env=env, prepare_only=True, inputs_only=inputs_only, executor=executor)
 
 
+def _run_local(draft, **kwargs):
+    # Keep workers alive long enough to stop each child process group and seal evidence.
+    import signal
+    import threading
+    if threading.current_thread() is not threading.main_thread():
+        return run_compiled(draft, **kwargs)
+    cancelled = threading.Event()
+    previous = signal.signal(signal.SIGINT, lambda *_: cancelled.set())
+    try:
+        result = run_compiled(draft, cancel=cancelled, **kwargs)
+        if cancelled.is_set() and result["summary"]["status"] not in {"cancelled", "interrupted"}:
+            raise KeyboardInterrupt
+        return result
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
 def _execute(target, *, cwd, plan, dry_run, no_install, cases=None, progress=None, prepare_only=False, inputs_only=False,
              executor=None, detach=False, redo=False,
              home=None, profile=None, env=None, inventory=None) -> dict:
@@ -323,7 +340,7 @@ def _execute(target, *, cwd, plan, dry_run, no_install, cases=None, progress=Non
             if spec["kind"] == "slurm":
                 job = queue.submit(home, found.root, draft, spec, public, runtimes, redo=redo)
             else:
-                result = run_compiled(draft, project=found.root, plan=plan, runtimes=runtimes, force=redo, home=home,
+                result = _run_local(draft, project=found.root, plan=plan, runtimes=runtimes, force=redo, home=home,
                                       parent=found.root / ".jforge" / "runs")
         if spec["kind"] == "slurm":
             if not detach:

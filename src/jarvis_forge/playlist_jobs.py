@@ -35,16 +35,38 @@ def _directory(home, selected, job):
 
 
 def get(home, selected, job):
-    return read_json(_directory(home, selected, job) / "state.json")
+    from .verification.playback import live
+    directory = _directory(home, selected, job)
+    return live(directory, read_json(directory / "state.json"))
 
 
 def list_jobs(home, selected, limit=None):
     paths = sorted(_base(home, selected).glob("*/state.json"), reverse=True)
-    rows = sorted((read_json(path) for path in paths), key=lambda row: row["submitted_at"], reverse=True)
+    from .verification.playback import live
+    rows = sorted((live(path.parent, read_json(path)) for path in paths), key=lambda row: row["submitted_at"], reverse=True)
     return rows if limit is None else rows[:limit]
 
 
-def submit(home, selected, *, name=None, cases=(), jobs=1, environment=None, fresh=False):
+def submit(home, selected, *, name=None, cases=(), jobs=1, environment=None, fresh=False,
+           card=None, plan=None, expected=None, request_id=None, no_install=False, profile=None):
+    from .verification import playback, playlists
+    if type(jobs) is not int or not 1 <= jobs <= 8 or type(fresh) is not bool:
+        raise ForgeError("Jobs must be an integer from 1 to 8 and fresh must be a boolean.")
+    if environment is not None:
+        env_runtime.validate_reference(library._text(environment, "Job environment"))
+    if not name and cases and "/" in cases[0] and not selected.get("standalone"):
+        prefix = "/".join(cases[0].split("/")[:2])
+        if playlists.select(home, selected, prefix):
+            name = prefix
+    if playlists.select(home, selected, name):
+        if jobs != 1:
+            raise ForgeError("Forge playlists run in order. Declare concurrency on each record.")
+        with file_lock(library._state(home, selected, create=True) / "submissions.lock", blocking=True):
+            return playback.submit(home, selected, _base(home, selected), name, card=card, cases=cases or None,
+                                   plan=plan, expected=expected, request_id=request_id, fresh=fresh,
+                                   env=environment, no_install=no_install, profile=profile)
+    if card or plan or request_id or expected or no_install or profile:
+        raise ForgeError("Select a Forge project to use record options.")
     with file_lock(library._state(home, selected, create=True) / "submissions.lock", blocking=True):
         if name and any(row.get("playlist") == name and row["status"] in ACTIVE
                         for row in list_jobs(home, selected)):
@@ -56,10 +78,6 @@ def _submit(home, selected, *, name=None, cases=(), jobs=1, environment=None, fr
     home.require_initialized()
     if bool(name) == bool(cases):
         raise ForgeError("Choose one playlist or a selection of cases.")
-    if type(jobs) is not int or not 1 <= jobs <= 8 or type(fresh) is not bool:
-        raise ForgeError("Jobs must be an integer from 1 to 8 and fresh must be a boolean.")
-    if environment is not None:
-        env_runtime.validate_reference(library._text(environment, "Job environment"))
     inventory = library.inventory(home, selected)
     by_id = {case["id"]: case for case in inventory["cases"]}
     item = None
@@ -95,6 +113,11 @@ def _submit(home, selected, *, name=None, cases=(), jobs=1, environment=None, fr
     write_json(directory / "state.json", initial)
     from .test_report_commands import prepare
     prepare(home, directory, initial, units)
+    _launch(home, directory, initial)
+    return initial
+
+
+def _launch(home, directory, initial):
     try:
         with (directory / "runner.log").open("wb") as log:
             subprocess.Popen([sys.executable, "-m", "jarvis_forge.playlist_jobs", str(directory.parent.parent), str(home.root)],
@@ -119,6 +142,11 @@ def _units(home, inventory, by_id, members, environment):
                 "environment": environment or source.get("env") or project.get("environment"), "cases": ids}
         config = {}
         card_dir = None
+        if source["kind"] == "bench":
+            from . import playlist_bench
+            unit.update(playlist_bench.freeze(unit))
+            if unit["sha256"] != by_id[ids[0]]["sha256"]:
+                raise ForgeError("Benchmark card changed during submission.")
         if source["kind"] == "test":
             card = (Path(project["root"]) / source["path"]).resolve()
             if not card.is_relative_to(project["root"]):
@@ -157,7 +185,7 @@ def cancel(home, selected, job, *, only_if_queued=False):
         if only_if_queued and state["status"] != "queued":
             raise ForgeError("This album has started. Open its run to stop it.", code=409)
         if state["status"] == "queued":
-            _finish(directory, state, "interrupted", "Cancelled in queue.")
+            _finish(directory, state, "cancelled" if state.get("schema") else "interrupted", "Cancelled in queue.")
         elif state["status"] == "running":
             (directory / "cancel").touch(mode=0o600)
         return state
@@ -206,6 +234,9 @@ def _tail_bytes(stream):
 def _artifact_roots(home, selected, job):
     directory = _directory(home, selected, job)
     state = read_json(directory / "state.json")
+    from .verification import playback
+    if state.get("schema") == playback.SCHEMA:
+        return []  # Record evidence is scoped to the verified case report.
     result = []
     for row in state["cases"]:
         root = directory / f"unit-{row['unit']}"
@@ -265,6 +296,9 @@ def artifacts(home, selected, job):
 
 
 def _finish(directory, state, status, reason=None):
+    from .verification import playback
+    if state.get("schema") == playback.SCHEMA:
+        return playback.finish(directory, state, status, reason)
     for item in state["cases"]:
         if item["status"] in ACTIVE:
             item.update(status="interrupted" if status == "interrupted" else "not_run", reason=reason)
@@ -348,6 +382,9 @@ def _observe_test(home, work, unit, acceptance_id):
 
 def _steps(home, directory, unit, fresh, jobs):
     source = unit["source"]
+    if source["kind"] == "bench":
+        from . import playlist_bench
+        return playlist_bench.run(home, directory, unit, jobs, _invoke)
     test = source["kind"] == "test"
     env = {**os.environ, "JFORGE_PLAYLIST_JOB": directory.parent.name} if test else None
     ids = [case.rsplit("/", 1)[1] for case in unit["cases"]]
@@ -428,6 +465,9 @@ def _run_unit(home, directory, index, unit, request):
 
 
 def _run(home, directory, state):
+    from .verification import playback
+    if state.get("schema") == playback.SCHEMA:
+        return playback.run(home, directory, state)
     request = read_json(directory / "request.json")
     pending = dict(enumerate(request["units"]))
     running = {}

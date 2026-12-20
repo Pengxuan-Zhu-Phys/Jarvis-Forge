@@ -28,7 +28,7 @@ def roots(home,selected,job_id):
     for step in job['cases']:
         if step.get('run_id') and step['kind']!='command':
             root=test_reports.directory(home,step['run_id'],step['id'].rsplit('/',1)[1])
-        elif step['kind']=='command':
+        elif step['kind'] in ('command', 'bench'):
             root=jobs._directory(home,selected,job_id)/f"unit-{step['unit']}"/'reports'/identifier('step-'+str(job['cases'].index(step)+1))/test_reports.ROOT
         else:root=None
         result.append((step,root))
@@ -106,7 +106,7 @@ def progress(home,selected,job_id):
     for step,root in entries:
         context=read(root/'context.json',{}) if root else {}
         collection=read(root/'collection.json',{}) if root else {}
-        adapter='pytest' if step['kind']=='pytest' else 'command'
+        adapter=step['kind'] if step['kind'] in ('pytest', 'bench') else 'command'
         grouping=(step['project'],context.get('target_id','local'),'test_case' if adapter=='pytest' else 'check',adapter)
         source=progress_snapshot(root) if root and root.exists() else {}
         groups[grouping].extend(source.get('summaries') or [count([],False)])

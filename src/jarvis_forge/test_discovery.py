@@ -246,7 +246,7 @@ def execute(home,ident):
                 identities[unit['project']]=testing_run.Source(unit['root']).identity();digests[unit['project']]=metadata['digest']
                 context={'project_id':metadata.get('project_id') or unit['project'],'project':unit['root'],'run_id':ident,'job_id':None,'step_id':'','target_id':unit['environment'] or 'local'}
                 for step in unit['cases']:
-                    row=make_row(step,{**context,'step_id':step},metadata,len(rows),adapter='command');row['instance_id']=None;rows.append(row)
+                    row=make_row(step,{**context,'step_id':step},metadata,len(rows),adapter=unit['source']['kind']);row['instance_id']=None;rows.append(row)
         revision=key([(row['case_id'],row['step_id'],row['metadata_digest']) for row in rows],identities,input_checks)
         write_json(work/'inventory.json',{'items':rows,'confirmed':not errors,'inventory_revision':revision})
         state.update(status='failed' if errors else 'completed',inventory_revision=revision,source='Explicit adapter discovery',discovered_at=utc(),

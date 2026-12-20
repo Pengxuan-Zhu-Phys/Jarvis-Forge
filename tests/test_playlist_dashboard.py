@@ -89,6 +89,9 @@ def test_frozen_edit_has_reason_and_history(sample):
 def test_dashboard_dispatches_and_reads_real_jobs(sample):
     home, directory, selected = sample
     app = Dashboard(home, directory, "local-token")
+    initial = app.dispatch("GET", "/api/catalog", {}, {})
+    assert {row["kind"] for row in initial["cases"]} == {"check"}
+    app.dispatch("POST", "/api/sync", {}, {})
     inventory = app.dispatch("GET", "/api/catalog", {}, {})
     assert len(inventory["cases"]) == 3
     result = app.dispatch("POST", "/api/playlists", {}, {

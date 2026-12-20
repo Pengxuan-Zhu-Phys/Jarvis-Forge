@@ -376,6 +376,12 @@ groups:
   - tests/test_playlist*.py
   inputs:
   - src/jarvis_forge/playlist*.py
+  - src/jarvis_forge/verification/*.py
+  - src/jarvis_forge/verification/modules/*.py
+  - tests/metadata/verification-phase-d.yaml
+  - tests/test_verification_collider.py
+  - examples/cbs-test-atlas/**/*.yaml
+  - examples/cbs-test-atlas/**/*.hepmc.gz
   - src/jarvis_forge/env_runtime.py
   - src/jarvis_forge/environment_registry.py
   - src/jarvis_forge/env_instances.py
@@ -506,6 +512,7 @@ groups:
   - tests/test_verification_collider.py
   - tests/test_verification_compat.py
   - tests/test_verification_regression.py
+  - tests/test_verification_playback.py
   inputs:
   - src/jarvis_forge/paths.py
   - src/jarvis_forge/storage.py
@@ -541,6 +548,7 @@ groups:
   - tests/test_verification_collider.py
   - tests/test_verification_compat.py
   - tests/test_verification_regression.py
+  - tests/test_verification_playback.py
   - tests/verification_examples.py
   - tests/metadata/verification.yaml
   - tests/metadata/verification-run.yaml
@@ -552,6 +560,12 @@ groups:
   - tests/metadata/verification-transport.yaml
   - tests/metadata/verification-managed.yaml
   - tests/metadata/verification-phase-c.yaml
+  - tests/metadata/verification-phase-d.yaml
+  - tests/test_bench.py
+  - src/jarvis_forge/playlist*.py
+  - src/jarvis_forge/dashboard/*.py
+  - src/jarvis_forge/test_report*.py
+  - src/jarvis_forge/test_discovery.py
   - src/jarvis_forge/comparison.py
   - tests/test_workflow.py
   - tests/test_checker.py

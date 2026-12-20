@@ -109,7 +109,7 @@ def cases(ctx: typer.Context,
 
 @app.command("list")
 def list_playlists(ctx: typer.Context):
-    """List derived profiles and saved playlists."""
+    """List the current project records or the selected library albums."""
     from . import playlist_collections as collections
     selected = _selected(ctx)
     rows, errors = collections.catalog(ctx.obj.home, selected)
@@ -117,10 +117,13 @@ def list_playlists(ctx: typer.Context):
 
 
 @app.command()
-def show(ctx: typer.Context, name: str = typer.Argument(..., metavar="<id>")):
+def show(ctx: typer.Context, name: Optional[str] = typer.Argument(None, metavar="<id>")):
     """Show a playlist and its resolved members."""
     from . import playlist_collections as collections
     selected = _selected(ctx)
+    from .verification.playlists import select, album_id
+    if found := select(ctx.obj.home, selected, name):
+        name = album_id(*found[:2])
     emit(ctx, "playlist show", library=selected["id"], playlist=collections.show(ctx.obj.home, selected, name))
 
 
@@ -139,15 +142,29 @@ def create(ctx: typer.Context, name: str = typer.Argument(..., metavar="<id>"),
     """Save a new playlist of cases and live profile references."""
     from . import playlist_collections as collections
     selected = _selected(ctx)
+    if selected.get("standalone"):
+        raise ForgeError("Use jforge project create NAME to start another playlist.")
     item = collections.create(ctx.obj.home, selected, name, title=title, goal=goal, shelf=shelf,
                               environment=env, entries=_entries(case, profile))
     emit(ctx, "playlist create", library=selected["id"], playlist=item)
 
 
-def _edit(ctx, operation, name, case, profile, reason):
+def _edit(ctx, operation, name, case, profile, reason, expected, plan=None):
     from . import playlist_collections as collections
     selected = _selected(ctx)
-    item = collections.edit(ctx.obj.home, selected, name, operation, _entries(case, profile), reason=reason)
+    if selected.get("standalone"):
+        from .verification import playlists
+        if case or profile or reason:
+            raise ForgeError("Select one bin/NAME.yaml record.")
+        root = Path(selected["path"]).parent
+        card = name if "/" in name else "bin/" + name.removesuffix(".yaml") + ".yaml"
+        playlists.edit(root, operation, card, plan=plan, expected=expected)
+        project, source, _ = playlists.select(ctx.obj.home, selected)
+        item = playlists.inventory(project, source)[0]
+    else:
+        if plan or expected:
+            raise ForgeError("Edit a Forge project with --library DIR.")
+        item = collections.edit(ctx.obj.home, selected, name, operation, _entries(case, profile), reason=reason)
     emit(ctx, f"playlist {operation}", library=selected["id"], playlist=item)
 
 
@@ -155,9 +172,11 @@ def _edit(ctx, operation, name, case, profile, reason):
 def add(ctx: typer.Context, name: str = typer.Argument(..., metavar="<id>"),
         case: list[str] = typer.Option([], "--case"),
         profile: list[str] = typer.Option([], "--profile"),
+        plan: Optional[str] = typer.Option(None, "--plan"),
+        expected: Optional[str] = typer.Option(None, "--digest"),
         reason: Optional[str] = typer.Option(None, "--reason")):
-    """Append cases or profiles to a saved playlist."""
-    _edit(ctx, "add", name, case, profile, reason)
+    """Append bin/NAME.yaml to a project or add cases to a library playlist."""
+    _edit(ctx, "add", name, case, profile, reason, expected, plan)
 
 
 @app.command()
@@ -165,17 +184,19 @@ def remove(ctx: typer.Context, name: str = typer.Argument(..., metavar="<id>"),
            case: list[str] = typer.Option([], "--case"),
            profile: list[str] = typer.Option([], "--profile"),
            reason: Optional[str] = typer.Option(None, "--reason"),
+           expected: Optional[str] = typer.Option(None, "--digest"),
            yes: bool = typer.Option(False, "--yes", help="Confirm removing the selected entries.")):
     """Remove entries from a saved playlist."""
     if not yes:
         from .storage import ForgeError
         raise ForgeError("Pass --yes to remove the selected playlist entries.")
-    _edit(ctx, "remove", name, case, profile, reason)
+    _edit(ctx, "remove", name, case, profile, reason, expected)
 
 
 def _job_result(ctx, command, selected, state, waited):
-    ok = not waited or state["status"] == "passed"
-    emit(ctx, command, ok=ok, library=selected["id"], job=state)
+    ok = not waited or state["status"] in {"passed", "reported"}
+    emit(ctx, command, ok=ok, library=selected["id"], job=state,
+         **({"error": state["reason"]} if not ok and state.get("reason") else {}))
     if not ok:
         raise typer.Exit(130 if state["status"] == "interrupted" else 1)
 
@@ -186,14 +207,31 @@ def run(ctx: typer.Context, name: Optional[str] = typer.Argument(None, metavar="
         env: Optional[str] = typer.Option(None, "--env"),
         jobs: int = typer.Option(1, "--jobs", "-j", min=1, max=8),
         fresh: bool = typer.Option(False, "--fresh"),
+        plan: Optional[str] = typer.Option(None, "--plan"),
+        request_id: Optional[str] = typer.Option(None, "--request-id"),
+        no_install: bool = typer.Option(False, "--no-install"),
+        preview: bool = typer.Option(False, "--dry-run"),
         wait: bool = typer.Option(False, "--wait", help="Wait for the final result.")):
-    """Queue a playlist or a selection of cases for verification."""
+    """Queue this playlist, a single record or a library selection."""
     from . import playlist_jobs
     selected = _selected(ctx)
-    state = playlist_jobs.submit(ctx.obj.home, selected, name=name, cases=case, jobs=jobs,
-                                 environment=env, fresh=fresh)
+    card = None
+    if selected.get("standalone") and name and name not in (".", selected["id"], "jarvis.forge.yaml"):
+        card, name = (name if "/" in name else "bin/" + name.removesuffix(".yaml") + ".yaml"), None
+    if preview or ctx.obj.dry_run:
+        from .verification import playback
+        result = playback.preview(ctx.obj.home, selected, name, card=card, cases=case or None, plan=plan)
+        emit(ctx, "playlist run", library=selected["id"], preview=result)
+        return
+    state = playlist_jobs.submit(ctx.obj.home, selected, name=name, cases=case, jobs=jobs, card=card,
+                                 environment=env, fresh=fresh, plan=plan, request_id=request_id,
+                                 no_install=no_install, profile=ctx.obj.profile_name)
     if wait:
-        state = playlist_jobs.wait_job(ctx.obj.home, selected, state["id"])
+        try:
+            state = playlist_jobs.wait_job(ctx.obj.home, selected, state["id"])
+        except KeyboardInterrupt:
+            playlist_jobs.cancel(ctx.obj.home, selected, state["id"])
+            raise
     _job_result(ctx, "playlist run", selected, state, wait)
 
 

@@ -1,0 +1,330 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: verification-phase-d
+  preconditions: A local Forge controller and isolated test directories.
+definitions:
+- id: forge.verification.standalone-album
+  title: Standalone album
+  purpose: List from a child directory, edit only the root and refuse a stale writer.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_standalone_album
+  scenario:
+    inputs:
+      project: verification_playback fixtures in a private workspace
+    action: List from a child directory, edit only the root and refuse a stale writer.
+  criteria:
+  - id: contract
+    expected: List from a child directory, edit only the root and refuse a stale writer.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Standalone album.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.bad-playlist-member
+  title: Bad playlist member
+  purpose: Reject invalid record paths and the whole malformed selection before starting.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_bad_playlist_member
+  scenario:
+    inputs:
+      project: verification_playback fixtures in a private workspace
+    action: Reject invalid record paths and the whole malformed selection before starting.
+  criteria:
+  - id: contract
+    expected: Reject invalid record paths and the whole malformed selection before starting.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Bad playlist member.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.web-record-picker
+  title: Web record picker
+  purpose: Add an unlisted card, preview its cases and remove the entry without deleting the file.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_web_record_picker
+  scenario:
+    inputs:
+      project: verification_playback fixtures in a private workspace
+    action: Add an unlisted card, preview its cases and remove the entry without deleting the file.
+  criteria:
+  - id: contract
+    expected: Add an unlisted card, preview its cases and remove the entry without deleting the file.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Web record picker.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.static-preview-and-versions
+  title: Static preview and versions
+  purpose: The web and CLI agree about the selection without preparing software or executing discovery.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_static_preview_and_versions
+  scenario:
+    inputs:
+      project: verification_playback fixtures in a private workspace
+    action: The web and CLI agree about the selection without preparing software or executing discovery.
+  criteria:
+  - id: contract
+    expected: The web and CLI agree about the selection without preparing software or executing discovery.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Static preview and versions.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.identical-projects-and-library
+  title: Identical projects and library
+  purpose: Equal names and bytes in separate checkouts have independent jobs and inventories.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_identical_projects_and_library
+  scenario:
+    inputs:
+      project: verification_playback fixtures in a private workspace
+    action: Equal names and bytes in separate checkouts have independent jobs and inventories.
+  criteria:
+  - id: contract
+    expected: Equal names and bytes in separate checkouts have independent jobs and inventories.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Identical projects and library.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.frozen-queue-and-replay
+  title: Frozen queue and replay
+  purpose: Retain member order and continue independent records after an assertion failure.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_frozen_queue_and_replay
+  scenario:
+    inputs:
+      project: verification_playback fixtures in a private workspace
+    action: Retain member order and continue independent records after an assertion failure.
+  criteria:
+  - id: contract
+    expected: Retain member order and continue independent records after an assertion failure.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Frozen queue and replay.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.cancel-and-changed-card
+  title: Cancel and changed card
+  purpose: Do not start cancelled work or silently substitute a different record.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_cancel_and_changed_card
+  scenario:
+    inputs:
+      project: verification_playback fixtures in a private workspace
+    action: Do not start cancelled work or silently substitute a different record.
+  criteria:
+  - id: contract
+    expected: Do not start cancelled work or silently substitute a different record.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Cancel and changed card.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.api-reports-and-pagination
+  title: Api reports and pagination
+  purpose: Reopen a two-record job and restrict reports, logs and cursors to their original cases.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_api_reports_and_pagination
+  scenario:
+    inputs:
+      project: verification_playback fixtures in a private workspace
+    action: Reopen a two-record job and restrict reports, logs and cursors to their original cases.
+  criteria:
+  - id: contract
+    expected: Reopen a two-record job and restrict reports, logs and cursors to their original cases.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Api reports and pagination.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.bench-album
+  title: Bench album
+  purpose: A real bench source goes through bench run and retains the policy and receipt.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_bench_album
+  scenario:
+    inputs:
+      project: verification_playback fixtures in a private workspace
+    action: A real bench source goes through bench run and retains the policy and receipt.
+  criteria:
+  - id: contract
+    expected: A real bench source goes through bench run and retains the policy and receipt.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Bench album.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.running-cancel
+  title: Running cancel
+  purpose: Stop the current worker and do not start the next record.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_running_cancel
+  scenario:
+    inputs:
+      project: verification_playback fixtures in a private workspace
+    action: Stop the current worker and do not start the next record.
+  criteria:
+  - id: contract
+    expected: Stop the current worker and do not start the next record.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Running cancel.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.single-card-and-versioned-job
+  title: Single card and versioned job
+  purpose: Direct selection never requires inclusion in a parent and duplicate requests replay a receipt.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_single_card_and_versioned_job
+  scenario:
+    inputs:
+      project: verification_playback fixtures in a private workspace
+    action: Direct selection never requires inclusion in a parent and duplicate requests replay a receipt.
+  criteria:
+  - id: contract
+    expected: Direct selection never requires inclusion in a parent and duplicate requests replay a receipt.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Single card and versioned job.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.export-json-without-renderer
+  title: Export json without renderer
+  purpose: Keep units, uncertainty, template identity and values without importing a plotting library.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_export_json_without_renderer
+  scenario:
+    inputs:
+      project: verification_playback fixtures in a private workspace
+    action: Keep units, uncertainty, template identity and values without importing a plotting library.
+  criteria:
+  - id: contract
+    expected: Keep units, uncertainty, template identity and values without importing a plotting library.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Export json without renderer.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.export-pdf-transaction
+  title: Export pdf transaction
+  purpose: Run external validation before rendering and keep the last good output after an error.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_export_pdf_transaction
+  scenario:
+    inputs:
+      project: verification_playback fixtures in a private workspace
+    action: Run external validation before rendering and keep the last good output after an error.
+  criteria:
+  - id: contract
+    expected: Run external validation before rendering and keep the last good output after an error.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Export pdf transaction.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.comparison-export
+  title: Comparison export
+  purpose: Only export comparisons for this run, retaining the explanation for incomparable data.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_comparison_export
+  scenario:
+    inputs:
+      project: verification_playback fixtures in a private workspace
+    action: Only export comparisons for this run, retaining the explanation for incomparable data.
+  criteria:
+  - id: contract
+    expected: Only export comparisons for this run, retaining the explanation for incomparable data.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Comparison export.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.independent-process
+  title: Independent process
+  purpose: Keep standalone argv, paths, streams and the HEP project boundary distinct.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_independent_process
+  scenario:
+    inputs:
+      project: verification_playback fixtures in a private workspace
+    action: Keep standalone argv, paths, streams and the HEP project boundary distinct.
+  criteria:
+  - id: contract
+    expected: Keep standalone argv, paths, streams and the HEP project boundary distinct.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Independent process.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.interrupt-json
+  title: Interrupt json
+  purpose: A real SIGINT stops the child process and returns one JSON response with exit code 130.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_interrupt_json
+  scenario:
+    inputs:
+      project: verification_playback fixtures in a private workspace
+    action: A real SIGINT stops the child process and returns one JSON response with exit code 130.
+  criteria:
+  - id: contract
+    expected: A real SIGINT stops the child process and returns one JSON response with exit code 130.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Interrupt json.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.cbs-dashboard-smoke
+  title: CBS dashboard smoke
+  purpose: Submit the shipped ATLAS check through a registered checkout and read its case evidence.
+  binding:
+    adapter: pytest
+    selector: tests/test_playlist_cbs.py::test_cbs_dashboard_smoke
+  scenario:
+    inputs:
+      project: playlist_cbs fixtures in a private workspace
+    action: Submit the shipped ATLAS check through a registered checkout and read its case evidence.
+  criteria:
+  - id: contract
+    expected: Submit the shipped ATLAS check through a registered checkout and read its case evidence.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for CBS dashboard smoke.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft

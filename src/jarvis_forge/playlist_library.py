@@ -68,7 +68,11 @@ def _validate_source(source, project, projects):
     label = f"Source {project}/{source['id']}"
     common = ("id", "kind")
     kind = source.get("kind")
-    if kind == "test":
+    if kind == "forge":
+        _fields(source, label, (*common, "path"))
+        if Path(_text(source["path"], label)).name != "jarvis.forge.yaml":
+            raise ForgeError(f"{label} must point to jarvis.forge.yaml.")
+    elif kind == "test":
         _fields(source, label, (*common, "path"), ("env", "subjects"))
     elif kind == "bench":
         _fields(source, label, (*common, "path"), ("env", "subjects", "profile", "executor"))
@@ -80,7 +84,7 @@ def _validate_source(source, project, projects):
             if source["run"].count(value) != 1:
                 raise ForgeError(f"{label}.run must pass {value} as a separate argument.")
     else:
-        raise ForgeError(f"{label} has invalid kind {kind!r}; use test, bench or command.")
+        raise ForgeError(f"{label} has invalid kind {kind!r}; use forge, test, bench or command.")
     if "path" in source:
         _relative(source["path"], f"{label}.path")
     if "env" in source:
@@ -98,6 +102,9 @@ def _validate_source(source, project, projects):
 
 def load(directory):
     directory = Path(directory).expanduser().resolve()
+    if (directory / "jarvis.forge.yaml").is_file():
+        from .verification.playlists import standalone
+        return standalone(directory)
     path = directory / "library.yaml"
     try:
         data = yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueLoader)
@@ -174,7 +181,8 @@ def _directory(record, label):
 
 
 def selected(home, explicit=None):
-    directory = explicit if explicit is not None else os.environ.get("JFORGE_LIBRARY")
+    from .verification.playlists import current
+    directory = explicit if explicit is not None else current() or os.environ.get("JFORGE_LIBRARY")
     if directory:
         return load(directory)
     selection = home.root / "playlists/selection.json"
@@ -190,6 +198,9 @@ def use(home, directory):
 
 
 def _state(home, library, *, create=False):
+    if library.get("standalone"):
+        from .verification.playlists import state_root
+        return state_root(home, library, create)
     return named_path(home.root / "playlists", library["id"], create=create)
 
 
@@ -198,6 +209,8 @@ def _roots(path):
 
 
 def register_root(home, library, name, directory):
+    if library.get("standalone"):
+        raise ForgeError("Register checkout paths in a library.")
     if not any(project["id"] == name for project in library["projects"]):
         raise ForgeError(f"Unknown playlist project {name!r}.", hint="jforge playlist project list")
     path = Path(directory).expanduser().resolve()
@@ -210,7 +223,7 @@ def register_root(home, library, name, directory):
 
 
 def projects(home, library):
-    registered = _roots(_state(home, library) / "roots.json")
+    registered = {} if library.get("standalone") else _roots(_state(home, library) / "roots.json")
     directory = Path(library["path"]).parent
     result = []
     for project in library["projects"]:
@@ -260,7 +273,7 @@ def _test_cases(project, source):
     return cases, warnings
 
 
-def inventory(home, library, *, shelf=None, project=None):
+def inventory(home, library, *, shelf=None, project=None, discover=True):
     entries = projects(home, library)
     if shelf is not None and not any(row["id"] == shelf for row in library["shelves"]):
         raise ForgeError(f"Unknown playlist shelf {shelf!r}.")
@@ -268,7 +281,7 @@ def inventory(home, library, *, shelf=None, project=None):
         raise ForgeError(f"Unknown playlist project {project!r}.", hint="jforge playlist project list")
     entries = [row for row in entries if (shelf is None or row["shelf"] == shelf)
                and (project is None or row["id"] == project)]
-    cases, warnings, errors = [], [], []
+    cases, warnings, errors, albums = [], [], [], []
     for row in entries:
         name = row["id"]
         if not row["available"]:
@@ -276,12 +289,31 @@ def inventory(home, library, *, shelf=None, project=None):
             continue
         for source in row["sources"]:
             label = f"{name}/{source['id']}"
-            if source["kind"] == "bench":
-                warnings.append(f"{label}: bench sources are not supported yet.")
+            if source["kind"] == "forge":
+                from .verification import playlists
+                try:
+                    item, found, issues = playlists.inventory(row, source)
+                    albums.append(item)
+                    cases.extend(found)
+                    errors.extend(issues)
+                except (ForgeError, OSError) as exc:
+                    errors.append(f"{label}: {exc}")
                 continue
             try:
-                if source["kind"] == "command":
-                    found, notices = playlist_commands.inventory(row, source), []
+                if source["kind"] == "bench":
+                    from . import playlist_bench
+                    found, notices = playlist_bench.inventory(row, source)
+                elif source["kind"] == "command":
+                    if discover:
+                        found, notices = playlist_commands.inventory(row, source), []
+                    else:
+                        cache = _state(home, library) / "inventory.json"
+                        old = read_json(cache) if cache.is_file() else {}
+                        if old.get("path") != library["path"] or row not in old.get("projects", []):
+                            warnings.append(f"{label}: use jforge playlist sync to refresh command cases.")
+                            continue
+                        found, notices = [item for item in old["cases"] if item["kind"] == "command"
+                                          and item["project"] == name and item["source"] == source["id"]], []
                 else:
                     found, notices = _test_cases(row, source)
             except ForgeError as exc:
@@ -290,7 +322,7 @@ def inventory(home, library, *, shelf=None, project=None):
                 cases.extend(found)
                 warnings.extend(f"{label}: {notice}" for notice in notices)
     return {"schema_version": 1, "library": library["id"], "path": library["path"],
-            "projects": entries, "cases": cases, "warnings": warnings, "errors": errors}
+            "projects": entries, "cases": cases, "albums": albums, "warnings": warnings, "errors": errors}
 
 
 def sync(home, library):

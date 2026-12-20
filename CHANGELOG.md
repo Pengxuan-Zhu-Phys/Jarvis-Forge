@@ -4,6 +4,11 @@
 
 ### Added
 
+- Play a local `jarvis.forge.yaml` directly from the CLI or Dashboard. Preview the plan, queue a playlist or a single record, follow case progress and cancel work across restarts. Edits check the manifest revision and leave record files intact.
+- Read per-case reports, verified attachments and logs through the versioned record API and the existing Dashboard reader. Local libraries can include Forge projects and benchmark sources.
+- Export a verified result and optional comparison with `jforge show RUN_ID --report --format jplot`. Use `--format pdf` with an independent JarvisPLOT installation for print and design PDFs.
+- Support standalone JSON help and machine-readable interruption handling without a Jarvis-HEP installation.
+
 - Import checker, catalog, suite and benchmark definitions with `jforge project create NAME --from FILE`. Keep the original checker evidence and protect a required selection with `jforge project register TARGET`.
 - Run the independent `examples/cbs-test-atlas` project with a fixed HepMC smoke check or two separately seeded generator channels. The physics plan records yields and efficiencies without an implicit tolerance.
 - Keep verified golden and daily references, compare keyed tables and inspect per-step trends across local projects. Changing a comparison rule leaves historical acceptance unchanged.

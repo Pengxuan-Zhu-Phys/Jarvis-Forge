@@ -125,6 +125,8 @@ def resolve(spec, selected, inventory, derived):
                 raise ForgeError(f"Unknown or unavailable playlist profile: {key}")
             members.extend(derived[key]["members"])
     members = _closure(members, cases)
+    if any(cases[key]["kind"] == "record" for key in members):
+        raise ForgeError("Edit the Forge playlist to include whole records.")
     subjects = _ids(subject for key in members for subject in cases[key]["subjects"])
     combined = len(subjects) > 1
     if combined and not (spec.get("goal") and spec.get("environment")):
@@ -157,7 +159,9 @@ def catalog(home, selected, *, inventory=None):
     if inventory is None:
         inventory = library.inventory(home, selected)
     derived = derive(selected, inventory)
-    result, errors = list(derived.values()), []
+    result, errors = list(inventory.get("albums", ())) + list(derived.values()), []
+    if selected.get("standalone"):
+        return result, inventory["errors"]
     for path in sorted(_directory(selected).glob("*.json")):
         try:
             path = _path(selected, path.stem)

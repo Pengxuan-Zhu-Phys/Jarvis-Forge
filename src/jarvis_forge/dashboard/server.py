@@ -26,7 +26,7 @@ from .. import test_report_api, test_discovery, test_reports
 from .. import playlist_collections as collections, playlist_jobs as jobs, playlist_library as library
 from ..builds import file_lock
 from ..storage import ForgeError, ForgeHome, identifier, read_json, write_json
-from . import demo_reports
+from . import demo_reports, records
 
 
 def static_assets():
@@ -81,7 +81,7 @@ class Dashboard:
 
     def catalog(self, selected):
         if self.expires <= time.monotonic():
-            self.inventory = library.inventory(self.home, selected)
+            self.inventory = library.inventory(self.home, selected, discover=False)
             self.expires = time.monotonic() + 3
         inventory = self.inventory
         playlists, errors = collections.catalog(self.home, selected, inventory=inventory)
@@ -107,17 +107,21 @@ class Dashboard:
         with self.lock:
             selected = self.selected()
             parts = path.split("/")
-            report_data = test_report_api.dispatch(self.home, selected, method, path, query, body)
+            report_data = records.dispatch(self, selected, method, path, query, body)
+            if report_data is None:
+                report_data = test_report_api.dispatch(self.home, selected, method, path, query, body)
             if report_data is not None:
                 if isinstance(report_data.get("report"), dict) and report_data["report"].get("html_href"):
                     base = report_data["report"]["html_href"].removesuffix("report.html")
-                    report_data["report"]["html_href"] = base+"report-view/"+self.report_token(parts[3],parts[5])+"/report.html"
+                    target = base.split("/")
+                    token = self.report_token(target[3], target[5])
+                    report_data["report"]["html_href"] = base + "report-view/" + token + "/report.html"
                     if report_data["report"].get("reused_from"):
-                        report_data["report"]["original_html_href"] = base+"report-view/"+self.report_token(parts[3],parts[5])+"/original/report.html"
+                        report_data["report"]["original_html_href"] = base + "report-view/" + token + "/original/report.html"
                 return report_data
             if method == "GET":
                 if path == "/api/catalog":
-                    return self.catalog(selected)
+                    return records.editor_catalog(self.catalog(selected), self.home, selected)
                 if path == "/api/jobs":
                     return {"jobs": jobs.list_jobs(self.home, selected, 100)}
                 if parts[:3] == ["", "api", "jobs"] and len(parts) in (4, 5):
@@ -129,8 +133,10 @@ class Dashboard:
                     if parts[4] == "artifacts":
                         return {"artifacts": self.artifacts(selected, parts[3])}
             elif method == "POST" and path == "/api/sync":
+                if not selected.get("standalone"):
+                    library.sync(self.home, selected)
                 self.invalidate()
-                return self.catalog(selected)
+                return records.editor_catalog(self.catalog(selected), self.home, selected)
             elif method == "POST" and path == "/api/jobs":
                 library._fields(body, "Job", (), ("playlist", "cases", "jobs", "env", "fresh"))
                 name = library._text(body["playlist"], "Playlist ID") if "playlist" in body else None
@@ -144,6 +150,24 @@ class Dashboard:
                     raise ForgeError("only_if_queued must be a boolean.")
                 return {"job": jobs.cancel(self.home, selected, parts[3],
                                           only_if_queued=body.get("only_if_queued", False))}
+            elif method == "PUT" and path.startswith("/api/playlists/") and "/" in path.removeprefix("/api/playlists/"):
+                from ..verification import playlists
+                name = path.removeprefix("/api/playlists/")
+                found = playlists.select(self.home, selected, name)
+                if not found:
+                    raise ForgeError("Unknown verification playlist.", code=404)
+                library._fields(body, "Playlist edit", ("op", "entries", "digest"))
+                entries = body["entries"]
+                if not isinstance(entries, list) or len(entries) != 1:
+                    raise ForgeError("Select one complete record at a time.")
+                library._fields(entries[0], "Record", ("case",))
+                card = library._text(entries[0]["case"], "Record").removeprefix(name + "/")
+                playlists.edit(found[2], body["op"], card,
+                               expected=library._text(body["digest"], "Playlist digest"))
+                self.invalidate()
+                return {"playlist": playlists.inventory(*found[:2])[0]}
+            elif selected.get("standalone") and path.startswith("/api/playlists"):
+                raise ForgeError("Edit Forge playlists through the record API.", code=409)
             elif path == "/api/playlists" and method == "POST":
                 library._fields(body, "Playlist", ("id", "title", "entries"), ("goal", "shelf", "environment"))
                 self._idle(selected)
@@ -195,7 +219,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _error(self, exc):
         self._write(exc.code if 400 <= exc.code < 600 else 400,
-                    {"ok": False, "api_version": 1, "error": {"type": type(exc).__name__, "message": str(exc), "hint": exc.hint}})
+                    {"ok": False, "api_version": 2 if self.path.startswith("/api/v2/") else 1, "error": {"type": type(exc).__name__, "message": str(exc), "hint": exc.hint}})
 
     def _cookie(self):
         cookie = SimpleCookie()
@@ -275,13 +299,30 @@ class Handler(BaseHTTPRequestHandler):
                 self._write(200, asset.read_bytes(), kind)
                 return
             if method == "GET" and parts[:3] == ["", "api", "jobs"] and len(parts) == 7 and parts[4] == "test-cases" and parts[6] == "report.html":
-                row, directory = test_report_api.find(self.server.dashboard.home, self.server.dashboard.selected(), parts[3], parts[5])
+                if not parts[3].endswith("-play"):
+                    test_report_api.find(self.server.dashboard.home, self.server.dashboard.selected(), parts[3], parts[5])
                 target = "/".join(parts[:6])+"/report-view/"+self.server.dashboard.report_token(parts[3], parts[5])+"/report.html"
                 self._headers(303, extra=(("Location", target),))
                 return
             if report_request:
                 if not report_authorized: raise ForgeError("Invalid report capability.", code=403)
                 dashboard = self.server.dashboard
+                if parts[3].endswith("-play"):
+                    selected = dashboard.selected()
+                    job = jobs.get(dashboard.home, selected, parts[3])
+                    report, root = records.details(jobs._directory(dashboard.home, selected, parts[3]), job, parts[5])
+                    if parts[8:] == ["report.html"]:
+                        data = records.html(report)
+                        self._headers(200, content_type="text/html; charset=utf-8", length=len(data), report=True)
+                    elif len(parts) == 10 and parts[8] == "attachments":
+                        path = records.attachment(report, root, parts[9])
+                        data = path.read_bytes()
+                        self._headers(200, content_type="application/octet-stream", length=len(data),
+                                      extra=(("Content-Disposition", "attachment"),), artifact=True)
+                    else:
+                        raise ForgeError("Unknown report asset.", code=404)
+                    self.wfile.write(data)
+                    return
                 row, directory = test_report_api.find(dashboard.home, dashboard.selected(), parts[3], parts[5])
                 relative = "/".join(parts[8:])
                 if relative.startswith("original/"):

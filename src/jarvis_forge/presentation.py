@@ -1054,6 +1054,10 @@ def test_history(console, values):
 
 def playlist(console, command, values):
     library = values["library"]
+    if "preview" in values:
+        for record in values["preview"]["records"]:
+            line(console, f"{record['card']}  {record['plan']} · {len(record['cases'])} cases")
+        return
     if command == "playlist project list":
         projects = values["projects"]
         line(console, f"{library} · {len(projects)} projects", style="bold")
@@ -1077,6 +1081,11 @@ def playlist(console, command, values):
             line(console, "Inventory updated." if command == "playlist sync" else "Library verified.")
     elif command == "playlist list":
         for item in values["playlists"]:
+            if item.get("kind") == "forge":
+                line(console, f"{item['title']} · {item['id']}", style="bold")
+                for entry in item["records"]:
+                    line(console, f"  {entry['card']}  {entry.get('plan') or entry.get('problem')}")
+                continue
             kind = "saved" if item["stored"] else "profile"
             detail = item.get("problem") or f"{len(item['members'])} cases"
             line(console, f"{item['id']}  {kind} · {detail}")
@@ -1088,6 +1097,10 @@ def playlist(console, command, values):
         line(console, item["id"])
         if item.get("problem"):
             line(console, item["problem"])
+        if item.get("kind") == "forge":
+            for record in item["records"]:
+                line(console, f"  {record['card']}  {record.get('plan') or record.get('problem')}")
+            return
         for case in item["members"]:
             line(console, f"  {case}")
     elif "jobs" in values:
@@ -1099,6 +1112,8 @@ def playlist(console, command, values):
         job = values["job"]
         line(console, f"{job['label']} · {job['status']}", style="bold")
         line(console, job["id"])
+        if job.get("reason"):
+            line(console, job["reason"])
         for row in job["cases"]:
             line(console, f"  {row['id']}  {row['status']}")
             if row.get("reason"):

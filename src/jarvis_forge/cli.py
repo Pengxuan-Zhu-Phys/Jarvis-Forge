@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 from contextvars import ContextVar
+from io import StringIO
 from dataclasses import dataclass
 from difflib import get_close_matches
 from functools import cached_property
@@ -275,16 +277,31 @@ def show(ctx: typer.Context,
          run_id: str = typer.Argument(..., help="Exact run ID.", metavar="<run_id>"),
          report: bool = typer.Option(False, "--report", help="Read and verify the archived case results."),
          case: Optional[str] = typer.Option(None, "--case", help="Filter the report to this case."),
-         fmt: Optional[str] = typer.Option(None, "--format", help="Report format: json, md or csv."),
+         fmt: Optional[str] = typer.Option(None, "--format", help="Report format: json, md, csv, jplot or pdf."),
+         out: Optional[Path] = typer.Option(None, "--out", help="Parent directory for new report exports."),
+         template: Optional[Path] = typer.Option(None, "--template", help="Select an export template."),
+         comparison: Optional[Path] = typer.Option(None, "--comparison", help="Add a comparison JSON file."),
          watch: bool = typer.Option(False, "--watch", help="Follow a submitted verification job."),
          step: Optional[str] = typer.Option(None, "--step", help="Show one step record.", metavar="<str>")):
     """Show a run or one completed step."""
+    export = fmt in ("jplot", "pdf")
+    if any((out, template, comparison)) and not (report and export):
+        raise ForgeError("Use export options with --report --format jplot or pdf.")
     if report:
-        if watch or step or ctx.obj.as_json and fmt not in (None, "json"):
+        if watch or step or ctx.obj.as_json and fmt not in (None, "json", "pdf", "jplot"):
             raise ForgeError("Use --report without --watch or --step. Use JSON output with --json.")
         from .verification import library
         view = library.report(Path.cwd(), run_id, case=case)
-        if ctx.obj.as_json:
+        if export:
+            from .verification import plot_report
+            receipt = plot_report.export(Path.cwd(), view, render=fmt == "pdf", out=out,
+                                         template_path=template, comparison=comparison)
+            if ctx.obj.as_json:
+                emit(ctx, "show", export=receipt)
+            else:
+                for name in receipt["files"]:
+                    typer.echo(str(Path(receipt["directory"]) / name))
+        elif ctx.obj.as_json:
             emit(ctx, "show", report=view)
         else:
             typer.echo(library.render(view, fmt or "md"))
@@ -494,8 +511,24 @@ def main(argv: Optional[list[str]] = None, prog: str = "jforge") -> int:
         token = help_requested.set(any(flag in options for flag in ("-h", "--help")))
         try:
             resolved=_globals(args)
-            _reject_replaced(resolved)
-            result = app(args=resolved, prog_name=prog, standalone_mode=False)
+            _reject_replaced(resolved[:resolved.index("--")] if "--" in resolved else resolved)
+            if as_json:
+                # Some Typer versions print implicit group help before raising a usage error.
+                # Keep one machine-readable response even for help and parser failures.
+                with redirect_stdout(StringIO()) as output:
+                    try:
+                        result = app(args=resolved, prog_name=prog, standalone_mode=False)
+                    except ClickException:
+                        if not output.getvalue().strip().startswith("Usage:"):
+                            raise
+                        result = 0
+                text = output.getvalue()
+                if text.strip().startswith("Usage:"):
+                    print(json.dumps({"ok": True, "command": "help", "help": text.strip()}))
+                else:
+                    sys.stdout.write(text)
+            else:
+                result = app(args=resolved, prog_name=prog, standalone_mode=False)
         finally:
             help_requested.reset(token)
         return result if isinstance(result, int) else 0
@@ -518,14 +551,14 @@ def main(argv: Optional[list[str]] = None, prog: str = "jforge") -> int:
             "type": type(exc).__name__, "message": str(exc), "hint": exc.hint, **exc.details}}, indent=2))
     else:
         render_error(_console(stderr=True), prog, str(exc), exc.hint)
-    return exc.code
+    return 2 if 400 <= exc.code < 500 else 1 if 500 <= exc.code < 600 else exc.code
 
 
 def _usage_error(error, prog):
     """Own unknown-command suggestions; some Typer versions append theirs twice."""
     import re
 
-    message = error.format_message()
+    message = error.format_message() or "Choose a subcommand."
     unknown = re.match(r"No such command ['\"](.+?)['\"]\.", message)
     if not unknown:
         return ForgeError(message, hint=f"{prog} -h")

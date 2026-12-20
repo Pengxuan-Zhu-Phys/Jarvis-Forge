@@ -48,7 +48,8 @@ def configure(home, *, library=None, port=None):
 
 def resolve(home, *, library=None, port=None):
     value = load(home)
-    directory = library if library is not None else value["library_path"]
+    from ..verification.playlists import current
+    directory = library if library is not None else current() or value["library_path"]
     try:
         selected = playlist_library.selected(home, directory)
     except ForgeError as exc:
