@@ -314,6 +314,7 @@ groups:
   match:
   - tests/test_workflow.py
   inputs:
+  - src/jarvis_forge/process_groups.py
   - src/jarvis_forge/runner.py
   - src/jarvis_forge/suite.py
   - src/jarvis_forge/comparison.py

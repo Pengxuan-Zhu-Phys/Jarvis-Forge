@@ -214,3 +214,22 @@ definitions:
   - Uses isolated local fixtures. External product releases and HPC services require separate checks.
   review:
     status: draft
+- id: forge.verification.process-group-exit-race
+  title: Process group exit race
+  purpose: Preserve cancellation during process reaping and propagate real permission failures.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_handoff.py::test_process_group_exit_race
+  scenario:
+    inputs:
+      project: Temporary source, catalog and evidence fixtures
+    action: Preserve cancellation during process reaping and propagate real permission failures.
+  criteria:
+  - id: contract
+    expected: Preserve cancellation during process reaping and propagate real permission failures.
+    verification: automated
+  failure_meaning: Inspect the handoff and validation evidence for Process group exit race.
+  limitations:
+  - Uses isolated local fixtures. External product releases and HPC services require separate checks.
+  review:
+    status: draft

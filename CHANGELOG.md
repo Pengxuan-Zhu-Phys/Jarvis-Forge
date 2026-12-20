@@ -30,6 +30,8 @@
 
 ### Fixed
 
+- Preserve timeout and cancellation results when macOS briefly denies the final signal to an exiting process group. Verify that the group has disappeared and propagate persistent permission failures.
+
 - Verification previews and offline installs check the same runner dependencies as execution. Selecting only ordinary Python cases still works without pytest.
 
 - Parallel acceptance shards can share a check named directly in the profile. A shard interrupted before its report is ready now gives an incomplete result instead of a summary error.

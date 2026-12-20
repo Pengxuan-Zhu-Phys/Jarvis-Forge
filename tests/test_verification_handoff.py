@@ -408,3 +408,53 @@ def test_catalog_roundtrip(tmp_path):
     with pytest.raises(ValueError, match="original Eggbox"):
         builder(tmp_path / "bad", eggbox=archive)
     assert not (tmp_path / "bad").exists()
+
+
+def test_process_group_exit_race(monkeypatch):
+    """Preserve cancellation during process reaping and propagate real permission failures."""
+    import signal
+    import subprocess
+    from types import SimpleNamespace
+    from jarvis_forge import process_groups
+    from jarvis_forge.verification.adapters.process import wait_for
+
+    process = SimpleNamespace(pid=123, returncode=None, poll=lambda: process.returncode)
+    signals = []
+    responses = []
+
+    def wait(timeout=None):
+        process.returncode = -signal.SIGTERM
+        return process.returncode
+
+    def deliver(pid, sig):
+        assert pid == process.pid
+        signals.append(sig)
+        if sig == signal.SIGKILL:
+            raise PermissionError("final signal")
+        if sig == 0:
+            raise responses.pop(0)
+
+    process.wait = wait
+    monkeypatch.setattr(process_groups, "os", SimpleNamespace(killpg=deliver))
+    monkeypatch.setattr(process_groups, "time", SimpleNamespace(sleep=lambda _: None))
+    responses.extend([PermissionError(), ProcessLookupError()])
+    result = wait_for(process, None, SimpleNamespace(is_set=lambda: True))
+    assert result["killed"] == "cancelled" and result["returncode"] == -signal.SIGTERM
+    assert signals == [signal.SIGTERM, signal.SIGKILL, 0, 0]
+
+    signals.clear()
+    process.returncode = None
+    responses.extend([PermissionError()] * 10)
+    with pytest.raises(PermissionError, match="final signal"):
+        process_groups.stop(process)
+    assert signals.count(signal.SIGKILL) == 1 and 0 in signals
+
+    def still_running(timeout=None):
+        raise subprocess.TimeoutExpired("worker", timeout)
+
+    signals.clear()
+    process.returncode = None
+    process.wait = still_running
+    with pytest.raises(PermissionError, match="final signal"):
+        process_groups.stop(process)
+    assert signals == [signal.SIGTERM, signal.SIGKILL]
