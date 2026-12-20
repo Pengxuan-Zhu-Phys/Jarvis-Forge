@@ -1,42 +1,32 @@
 # Changelog
 
-## Unreleased
+## 1.2.12 — 2026-12-20
 
 ### Added
 
-- Preview checker, suite, benchmark project and saved playlist imports with `project create NAME --from FILE --dry-run`. Bind a conversion to the reviewed digest and inspect original IDs with `history --legacy ID`. Historical results cannot grant acceptance.
-- Inventory tests, local inputs, fixtures and CI references with `project audit`. Copy a reviewed snapshot to an external folder or pin a full validation playlist for `run` and `status`. Build local standalone validation catalogs for the Jarvis CLIs, HEP sampling and feedback, and the optional original Eggbox archive.
-- Page large discovery inventories and completed record jobs using rebuildable indexes. Verify explicitly required Python modules by content and keep Forge's queue helper out of target imports.
+- Play a local `jarvis.forge.yaml` from the CLI or Dashboard. Preview a plan, queue a playlist or one record, follow individual cases and cancel work after reconnecting. Dashboard edits check the manifest revision and preserve the record files.
+- Prepare software and data with `jforge project install`. The same plan powers `check` and `run`. Preview changes with `--dry-run`, stage data with `--inputs-only` or require a prepared environment with `--no-install`. Records can share installed software while keeping their activation and variables separate.
+- Register local and Slurm executors with `jforge project executor`. Submit a frozen record with `run --executor NAME --detach`, reconnect with `show JOB --watch` and verify the returned evidence with `project verify`.
+- List selected cases with `project list --cases CARD`. Add `--discover` to inspect a prepared CTest or pytest inventory without running its tests. Select by tag or feature, split an acceptance plan with `--batch K/N --acceptance-id ID` and check the complete set with `status CARD --acceptance-id ID`.
+- Pass verified JSON files between modules, run independent modules concurrently within declared limits and reuse deterministic upstream results with `reuse: true`. Use `run --full` for a fresh execution. Reports preserve native per-test results, skip reasons, runtime, child memory and module provider versions.
+- Inspect measurements with `history --record NAME`, compare keyed tables and track trends against daily or golden references. Use `compare --rules FILE` for explicit bounds and `--bytes` for declared output files. New rules leave earlier acceptance decisions intact.
+- Read per-case logs, reports and verified attachments in the Dashboard or through the record API. Export verified reports with `show RUN_ID --report` in Markdown, CSV, JSON or JarvisPLOT format. PDF export requires a separate JarvisPLOT installation.
+- Preview imports from checkers, catalogs, suites, benchmark projects and saved playlists with `project create NAME --from FILE --dry-run`. Apply a reviewed conversion with `--digest`, protect a required selection with `project register TARGET` and inspect original evidence with `history --legacy ID`. Imported checkers still require the original source tree.
+- Use `project audit` to inventory tests, fixtures, inputs and CI references, copy a reviewed snapshot outside the source tree or pin a complete playlist for CI. The source distribution includes tools for building independent validation catalogs for Jarvis projects and the original Eggbox archive.
+- The standalone `examples/cbs-test-atlas` project includes a fixed HepMC smoke check and a physics plan with separately seeded W and Z channels. The physics plan records yields and efficiencies without applying a default tolerance.
 
-- Play a local `jarvis.forge.yaml` directly from the CLI or Dashboard. Preview the plan, queue a playlist or a single record, follow case progress and cancel work across restarts. Edits check the manifest revision and leave record files intact.
-- Read per-case reports, verified attachments and logs through the versioned record API and the existing Dashboard reader. Local libraries can include Forge projects and benchmark sources.
-- Export a verified result and optional comparison with `jforge show RUN_ID --report --format jplot`. Use `--format pdf` with an independent JarvisPLOT installation for print and design PDFs.
-- Support standalone JSON help and machine-readable interruption handling without a Jarvis-HEP installation.
+### Changed
 
-- Import checker, catalog, suite and benchmark definitions with `jforge project create NAME --from FILE`. Keep the original checker evidence and protect a required selection with `jforge project register TARGET`.
-- Run the independent `examples/cbs-test-atlas` project with a fixed HepMC smoke check or two separately seeded generator channels. The physics plan records yields and efficiencies without an implicit tolerance.
-- Keep verified golden and daily references, compare keyed tables and inspect per-step trends across local projects. Changing a comparison rule leaves historical acceptance unchanged.
-- Archive native per-test results, support explicit skip reasons, measure runtime and child memory, and register versioned module providers. Independent modules can run concurrently within declared limits.
-
-- `jforge project list --cases CARD` lists the selected cases. Add `--discover` to check a prepared CTest or pytest inventory without running its tests.
-- Local records can opt into reusing deterministic upstream results with `reuse: true`. Reuse preserves the source run and copies verified outputs. `run --full` requests fresh execution.
-- `compare --rules FILE` checks two archived records against explicit measurement bounds. `--bytes` checks declared output files. Use `history --record NAME` for measurements and `show ID --report` for a verified Markdown, CSV or JSON report.
-- Select verification cases by tag or feature. Split an acceptance plan with `--batch K/N --acceptance-id ID` and verify all its evidence with `status CARD --acceptance-id ID`.
-- Verification records can pass a checked JSON file between commands, collect individual CTest and pytest outcomes, and compare aligned observations. The Forge validation example now uses these modules.
-
-- `jforge project install`, `check` and `run` share a preparation plan. Preview software and inputs with `--dry-run`, use `--inputs-only` to stage data, or require a prepared environment with `--no-install`.
-- Records can share installed packages and builds while keeping their activation and variables separate. A fixed `--env` stays unchanged. Status and resume check the original binding.
-- `jforge project executor` registers local and Slurm settings. Submit a frozen record with `run --executor NAME --detach`, reconnect with `show JOB --watch`, and inspect its evidence with `project verify`.
+- Large discovery inventories and completed record jobs use rebuildable page indexes. Live jobs continue to show current progress.
+- Status and resume verify the original environment binding and the contents of explicitly required Python modules, including changes under the same version number. An explicit `--env` selection stays unchanged.
+- Standalone CLI help and interruptions support JSON output without requiring Jarvis-HEP.
 
 ### Fixed
 
-- Keep shared checks locked until per-case reports are complete. Parallel shards can reuse finalized evidence without racing temporary writes.
-- Preserve timeout and cancellation results when macOS briefly denies the final signal to an exiting process group. Verify that the group has disappeared and propagate persistent permission failures.
-
-- Verification previews and offline installs check the same runner dependencies as execution. Selecting only ordinary Python cases still works without pytest.
-
-- Parallel acceptance shards can share a check named directly in the profile. A shard interrupted before its report is ready now gives an incomplete result instead of a summary error.
-- A Python interpreter without Rich or Typer can read the shared shell environment registry. Only CLI installations load the log formatter.
+- Parallel acceptance shards share prerequisite checks and checks named directly in a profile. Other shards can reuse a report only after its files and evidence are complete. Interrupted groups produce an incomplete result.
+- Preserve timeout and cancellation results when a process group disappears during shutdown on macOS. Persistent permission errors remain visible.
+- Verification previews, offline installation and execution check the same runner dependencies. Plain Python cases work without pytest, and Forge's queue helper no longer shadows imports in the target process.
+- Python interpreters without Rich or Typer can read the shared shell environment registry.
 
 ## 1.2.11 — 2026-12-20
 ### Added
