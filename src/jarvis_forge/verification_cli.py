@@ -79,11 +79,30 @@ def exec_task(ctx: typer.Context, job: str, index: int):
                                        "payload": task})
 
 
+@project_app.command("register")
+def register_scope(ctx: typer.Context,
+                   target: Path = typer.Argument(..., help="Complete project or card to protect."),
+                   plan: str = typer.Option("acceptance", "--plan", help="Formal plan to protect."),
+                   revision: int = typer.Option(0, "--revision", min=0, help="Current registration revision.")):
+    """Pin the full selection outside a project so editing its list cannot shrink the gate."""
+    from .verification import gates
+    from .verification.errors import VerificationError
+    if ctx.obj.dry_run:
+        raise ForgeError("Omit --dry-run to register an acceptance scope.")
+    try:
+        row = gates.register(ctx.obj.home, target, plan, revision)
+    except (VerificationError, ValueError, OSError) as exc:
+        raise ForgeError(str(exc)) from exc
+    _finish(ctx, "project register", {"exit": 0, "payload": row})
+
+
 @project_app.command("create")
 def create(ctx: typer.Context,
-           name: str = typer.Argument(..., help="New project directory name.", metavar="<name>")):
-    """Create a runnable project with one example record."""
-    _finish(ctx, "project create", commands.create_command(name, cwd=Path.cwd()))
+           name: str = typer.Argument(..., help="New project directory name.", metavar="<name>"),
+           source: Optional[Path] = typer.Option(None, "--from", help="Import a checker, catalog, suite or bench card."),
+           plan: Optional[str] = typer.Option(None, "--plan", help="Select a benchmark plan or the default checker profile.")):
+    """Create a standalone project from an example or an existing card."""
+    _finish(ctx, "project create", commands.create_command(name, cwd=Path.cwd(), source=source, plan=plan))
 
 
 @project_app.command("fetch")
@@ -204,8 +223,35 @@ def compare(ctx: typer.Context,
             older: str = typer.Argument(..., help="Older run id or directory.", metavar="<old>"),
             newer: str = typer.Argument(..., help="Newer run id or directory.", metavar="<new>"),
             rules: Optional[Path] = typer.Option(None, "--rules", help="Apply a comparison YAML to two record runs."),
+            allow_subject_change: bool = typer.Option(False, "--allow-subject-change",
+                                                      help="Compare revisions of the same subject with fixed tools and inputs."),
             strict_files: bool = typer.Option(False, "--bytes", help="Compare declared output files byte for byte."),
             check: bool = typer.Option(False, "--check", help="Fail unless the runs are comparable and passed.")):
     """Compare two archived runs without executing them again."""
+    if all(Path(key).name == key and (ctx.obj.home.root / "runs" / key / "suite.snapshot.yaml").is_file()
+           for key in (older, newer)):
+        if rules or allow_subject_change:
+            raise ForgeError("Select record runs for policy or subject overrides.")
+        from .comparison import compare as compare_archived
+        row = compare_archived(ctx.obj.home, older, newer, persist=False)
+        _finish(ctx, "compare", {"exit": int(check and not row["check_passed"]), "payload": row})
+        return
     _finish(ctx, "compare", commands.compare_command(older, newer, cwd=Path.cwd(), check=check,
-                                                      rules=rules, strict_files=strict_files))
+                                                      rules=rules, strict_files=strict_files,
+                                                      allow_subject_change=allow_subject_change))
+
+
+@project_app.command("reference")
+def reference(ctx: typer.Context, run: str = typer.Argument(..., help="Complete record run ID."),
+              revision: Optional[int] = typer.Option(None, "--revision", min=0, help="Approve against this revision."),
+              reason: Optional[str] = typer.Option(None, "--reason", help="Reason for a maintainer approval."),
+              rules: Optional[Path] = typer.Option(None, "--rules", help="Explicit rules for automatic daily review.")):
+    """Inspect references or approve a golden result interactively."""
+    from .verification.references import review
+    from .verification.errors import VerificationError
+
+    try:
+        result = review(Path.cwd(), run, revision=revision, reason=reason, rules=rules)
+    except (OSError, ValueError, KeyError, VerificationError) as exc:
+        raise ForgeError(f"Cannot review this reference. {exc}") from exc
+    _finish(ctx, "project reference", {"exit": 0, "payload": result})

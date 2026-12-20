@@ -16,7 +16,7 @@ import yaml
 
 from . import bench_project
 from .storage import ForgeError, digest, identifier, package_name
-from .suite import UniqueLoader
+from .recipe_values import UniqueLoader
 
 
 RESERVED_STEPS = {"bench", "case", "settings", "software", "seed", "repeat", "resources", "task", "fetch"}

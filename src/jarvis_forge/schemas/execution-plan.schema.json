@@ -19,6 +19,9 @@
     "environment"
   ],
   "properties": {
+    "reference_values": {"type": "object", "additionalProperties": {"type": "array"}},
+    "references": {"type": "object", "required": ["golden", "daily"], "additionalProperties": false,
+      "properties": {"golden": {"type": "object"}, "daily": {"type": "object"}}},
     "schema": {
       "const": "jforge.plan/1"
     },

@@ -100,6 +100,7 @@ capabilities:
     inputs:
       tree: {type: artifact, kind: tree, media_type: application/x-directory}
       tests: {type: array, items: {type: string}}
+      allow_skips: {type: object, open: true, required: false}
     outputs:
       exit: {type: integer}
       results: {type: json}
@@ -110,8 +111,68 @@ capabilities:
     inputs:
       tree: {type: artifact, kind: tree, media_type: application/x-directory}
       tests: {type: array, items: {type: string}}
+      allow_skips: {type: object, open: true, required: false}
     outputs:
       exit: {type: integer}
       results: {type: json}
     tools:
       python: {capability: python-interpreter, required: true}
+  suite.step:
+    description: Execute one declared step in a shared, isolated suite workspace.
+    inputs:
+      tree: {type: artifact, kind: tree, media_type: application/x-directory}
+      suite: {type: string}
+      step: {type: string}
+    tools:
+      program: {capability: command}
+    outputs:
+      exit: {type: integer}
+      files: {type: json}
+      activation: {type: json}
+  performance.run:
+    description: Measure one external argv in a dedicated process, including its waited children.
+    inputs:
+      argv: {type: array, items: {type: string}}
+      mode: {type: string, enum: [release, debug, asan, lsan, heaptrack, valgrind]}
+      exit_codes: {type: array, required: false, default: [0], items: {type: integer}}
+    tools:
+      program: {capability: command}
+    outputs:
+      exit: {type: integer}
+      measurements: {type: json}
+  bench.step:
+    description: Bind one benchmark task to its declared case, inputs and upstream outputs.
+    inputs:
+      tree: {type: artifact, kind: tree, media_type: application/x-directory}
+      card: {type: string}
+      plan: {type: string}
+      case: {type: string}
+      step: {type: string}
+      index: {type: integer, minimum: 0}
+      count: {type: integer, minimum: 1}
+      upstream: {type: object, open: true}
+      fetch: {type: object, open: true}
+      software: {type: object, open: true}
+    outputs:
+      files: {type: json}
+      summary: {type: json}
+      metrics: {type: json}
+      exit: {type: integer}
+  software.entry:
+    reproducible: true
+    description: Identify a verified native entry point for a multi-tool workflow.
+    inputs: {}
+    tools:
+      program: {capability: command}
+    outputs:
+      software: {type: json}
+  checker.run:
+    description: Execute a pinned checker selection with its own isolation and independent verification.
+    inputs:
+      definition: {type: artifact, kind: file, media_type: application/json}
+      profiles: {type: object, open: true}
+    outputs:
+      receipt: {type: json}
+      exit: {type: integer}
+    tools:
+      program: {capability: command}

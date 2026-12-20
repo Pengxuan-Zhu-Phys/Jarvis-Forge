@@ -20,7 +20,35 @@ def _cases(body, case=None, item=None):
             and (item is None or item in row["observations"])]
 
 
-def history(cwd, *, record=None, plan=None, case=None, item=None):
+def step_results(directory, result, *, step=None, capability=None):
+    """Read only responses covered by the already verified result."""
+    from .checkpoint import checked_file
+    from .identity import strict_loads
+    from .layout import attempt_path
+    plan = strict_loads(checked_file(directory, "plan.json").read_text())
+    for module in plan["modules"]:
+        if capability and module["capability"] != capability:
+            continue
+        if step and step != module["instance"]:
+            continue
+        number = 1
+        while True:
+            path = attempt_path(module["directory"], number)
+            if (path / "outcome.json").as_posix() not in result["artifacts"]:
+                break
+            relative = (path / "response.json").as_posix()
+            number += 1
+            if relative not in result["artifacts"]:
+                continue
+            response = strict_loads(checked_file(directory, relative).read_text())
+            if response["status"] == "succeeded":
+                outputs = response["outputs"]
+                yield {"instance": module["instance"], "capability": module["capability"],
+                       "attempt": number - 1, **{k: outputs[k] for k in ("metrics", "measurements", "exit", "receipt")
+                                                if k in outputs}}
+
+
+def history(cwd, *, record=None, plan=None, case=None, item=None, step=None):
     root = project_root(cwd)
     if root is None:
         raise ForgeError("Run history from a verification project.")
@@ -43,6 +71,10 @@ def history(cwd, *, record=None, plan=None, case=None, item=None):
         if not cases:
             continue
         row.update(valid=True, digest=body["digest"], cases=len(cases))
+        if step:
+            row["steps"] = list(step_results(folder / entry["directory"], body, step=step))
+            if not row["steps"]:
+                continue
         if case or item:
             row["measurements"] = [
                 {"case": c["case"], "variant": c["variant"], "verdict": c["verdict"],

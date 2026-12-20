@@ -34,3 +34,4 @@ documents:
 - verification-queue.yaml
 - verification-transport.yaml
 - verification-managed.yaml
+- verification-phase-c.yaml

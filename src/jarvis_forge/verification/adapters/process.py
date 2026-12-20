@@ -5,10 +5,10 @@ Adapters share this helper. The scheduler still does not name a capability.
 
 from __future__ import annotations
 
-import os
-import signal
 import subprocess
 import time
+
+from ...process_groups import stop
 
 
 def wait_for(process: subprocess.Popen, timeout, cancel) -> dict:
@@ -18,24 +18,9 @@ def wait_for(process: subprocess.Popen, timeout, cancel) -> dict:
         if code is not None:
             return {"started": True, "returncode": code, "killed": None}
         if cancel is not None and cancel.is_set():
-            stop(process)
+            stop(process, grace=0.5)
             return {"started": True, "returncode": process.poll(), "killed": "cancelled"}
         if deadline is not None and time.monotonic() >= deadline:
-            stop(process)
+            stop(process, grace=0.5)
             return {"started": True, "returncode": process.poll(), "killed": "interrupted"}
         time.sleep(0.02)
-
-
-def stop(process: subprocess.Popen) -> None:
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except (OSError, ProcessLookupError):
-        return
-    try:
-        process.wait(timeout=0.5)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except (OSError, ProcessLookupError):
-            return
-        process.wait(timeout=1)

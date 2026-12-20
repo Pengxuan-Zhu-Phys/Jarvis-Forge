@@ -1,0 +1,75 @@
+schema_version: 1
+provider: collider
+revision: "1.0.0"
+schemas:
+  generated-sample:
+    revision: "1"
+    type: object
+    open: true
+capabilities:
+  prepare:
+    reproducible: true
+    inputs:
+      channel: {type: string, enum: [W, Z]}
+      process: {type: artifact, kind: file, media_type: text/plain}
+      template: {type: artifact, kind: file, media_type: text/plain}
+      model: {type: artifact, kind: tree, media_type: application/x-directory}
+      pdf: {type: artifact, kind: tree, media_type: application/x-directory}
+      events: {type: integer, minimum: 1}
+      seed: {type: integer, minimum: 1}
+    outputs:
+      cards: {type: json}
+  generate:
+    reproducible: true
+    inputs:
+      cards: {type: json}
+      model: {type: artifact, kind: tree, media_type: application/x-directory}
+      pdf: {type: artifact, kind: tree, media_type: application/x-directory}
+    tools:
+      generator: {capability: command}
+    outputs:
+      events: {type: artifact, kind: file, media_type: application/gzip}
+      banner: {type: artifact, kind: file, media_type: text/plain}
+  verify:
+    inputs:
+      channel: {type: string, enum: [W, Z]}
+      expected: {type: integer, minimum: 1}
+      seed: {type: integer, minimum: 1}
+      events: {type: artifact, kind: file, media_type: application/gzip}
+      banner: {type: artifact, kind: file, media_type: text/plain}
+      cards: {type: json}
+    outputs:
+      sample: {type: object, schema: collider.generated-sample/1}
+  fixture:
+    inputs:
+      events: {type: artifact, kind: file, media_type: application/gzip}
+      expected: {type: integer, minimum: 1}
+    outputs:
+      sample: {type: json}
+  analyze:
+    tools:
+      program: {capability: command}
+    one_of: [[fixture], [samples]]
+    inputs:
+      settings: {type: artifact, kind: file, media_type: application/yaml}
+      analysis: {type: string}
+      region: {type: string}
+      seed: {type: integer, minimum: 1}
+      fixture: {type: json, required: false}
+      samples:
+        type: object
+        required: false
+        required_properties: [W, Z]
+        properties:
+          W: {type: object, schema: collider.generated-sample/1}
+          Z: {type: object, schema: collider.generated-sample/1}
+    outputs:
+      config: {type: artifact, kind: file, media_type: application/yaml}
+      result: {type: artifact, kind: file, media_type: application/json}
+      count: {type: integer}
+      summary: {type: json}
+  normalize:
+    inputs:
+      summary: {type: json}
+    outputs:
+      metrics: {type: json}

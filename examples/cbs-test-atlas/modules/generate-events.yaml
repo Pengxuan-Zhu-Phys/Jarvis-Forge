@@ -1,0 +1,51 @@
+schema_version: 1
+kind: module
+name: generate-events
+revision: "1.0.0"
+imports:
+  collider: {provider: collider, revision: "1.0.0", descriptor: modules/collider.yaml}
+tools:
+  generator: {capability: command}
+inputs:
+  channel: {type: string, enum: [W, Z]}
+  process: {type: artifact, kind: file, media_type: text/plain}
+  template: {type: artifact, kind: file, media_type: text/plain}
+  model: {type: artifact, kind: tree, media_type: application/x-directory}
+  pdf: {type: artifact, kind: tree, media_type: application/x-directory}
+  events: {type: integer, minimum: 1}
+  seed: {type: integer, minimum: 1}
+modules:
+  prepare:
+    type: collider.prepare
+    inputs:
+      channel: "${inputs.channel}"
+      process: "${inputs.process}"
+      template: "${inputs.template}"
+      model: "${inputs.model}"
+      pdf: "${inputs.pdf}"
+      events: "${inputs.events}"
+      seed: "${inputs.seed}"
+  simulate:
+    type: collider.generate
+    reuse: true
+    timeout_seconds: 14400
+    uses: {generator: generator}
+    inputs:
+      cards: "${prepare.cards}"
+      model: "${inputs.model}"
+      pdf: "${inputs.pdf}"
+    resources: {cores: 1, memory: 8G, time: 4h}
+  verify:
+    type: collider.verify
+    inputs:
+      channel: "${inputs.channel}"
+      expected: "${inputs.events}"
+      seed: "${inputs.seed}"
+      events: "${simulate.events}"
+      banner: "${simulate.banner}"
+      cards: "${prepare.cards}"
+outputs:
+  sample:
+    type: object
+    schema: collider.generated-sample/1
+    from: "${verify.sample}"

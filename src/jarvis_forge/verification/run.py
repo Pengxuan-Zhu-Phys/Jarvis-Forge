@@ -45,21 +45,21 @@ def run_target(target, *, plan=None, cases=None, cwd=None, root=None,
     return run_compiled(draft, project=found.root, parent=parent, plan=plan, timeout=timeout, cancel=cancel)
 
 
-def run_compiled(draft, *, project, parent, plan=None, timeout=None, cancel=None, runtimes=None, force=False):
+def run_compiled(draft, *, project, parent, plan=None, timeout=None, cancel=None, runtimes=None, force=False, home=None):
     """Consume exactly the selection that was checked by the project planner."""
     if draft["schema"] == "jforge.verification.playlist-draft/1":
         return _run_playlist(
-            draft, project=project, parent=parent, requested=plan, runtimes=runtimes, force=force,
+            draft, project=project, parent=parent, requested=plan, runtimes=runtimes, force=force, home=home,
             timeout=60.0 if timeout is None else timeout, cancel=cancel,
         )
     result = execute_plan(
-        draft, project=project, parent=parent, force=force, runtime=(runtimes or {}).get(draft["digest"]),
+        draft, project=project, parent=parent, force=force, home=home, runtime=(runtimes or {}).get(draft["digest"]),
         timeout=60.0 if timeout is None else timeout, cancel=cancel,
     )
     return result
 
 
-def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=None, runtime=None, deferred=None, force=False) -> dict:
+def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=None, runtime=None, deferred=None, force=False, home=None) -> dict:
     """Bind, freeze, and dispatch one plan draft. The draft is audited first."""
     if not digest_matches(draft):
         raise VerificationError([Diagnostic(
@@ -84,14 +84,21 @@ def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=
         )])
     implementations = {}
     for node in draft["nodes"]:
-        adapter = adapter_for(node["capability"])
+        adapter = adapter_for(node)
         implementations[node["path"]] = (
             adapter.implementation(node, prepared["bindings"]) if adapter is not None else {"id": "unsupported"}
         )
     prepared["implementations"] = implementations
     prepared["force"] = force
     prepared["project"] = str(project)
+    prepared["home"] = home
+    from .references import snapshot, finalize, freeze_values
+    prepared["references"] = snapshot(project, {"selection": draft["selection"], "record": draft["source"],
+                                               "plan": draft["selection"]["plan"]})
     frozen = freeze(draft, prepared, implementations)
+    if pinned := freeze_values(project, frozen):
+        prepared["reference_values"] = pinned
+        frozen = freeze(draft, prepared, implementations)
     problems = validate_execution(frozen, "execution-plan")
     if problems:
         raise VerificationError([Diagnostic(
@@ -124,12 +131,13 @@ def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=
         )
         result = build_result(draft, frozen, graph, run_id=run_id, run_dir=run_dir)
         commit_result(run_dir, result, frozen["digest"])
+        finalize(project, run_dir, frozen, result)
     delivered = dict(result)
     delivered["directory"] = str(run_dir)
     return delivered
 
 
-def _run_playlist(draft: dict, *, project, parent, requested, timeout, cancel, runtimes=None, force=False) -> dict:
+def _run_playlist(draft: dict, *, project, parent, requested, timeout, cancel, runtimes=None, force=False, home=None) -> dict:
     run_id = uuid.uuid4().hex
     run_dir = reserve(parent, "playlist")
     events = EventLog(run_dir / "events.jsonl", run_id)
@@ -163,7 +171,7 @@ def _run_playlist(draft: dict, *, project, parent, requested, timeout, cancel, r
             events.emit(instance=member["name"], attempt=0, status="running", origin="scheduler")
             try:
                 child = execute_plan(
-                    member["plan"], project=project, force=force, runtime=(runtimes or {}).get(member["plan"]["digest"]),
+                    member["plan"], project=project, force=force, home=home, runtime=(runtimes or {}).get(member["plan"]["digest"]),
                     parent=run_dir / "children",
                     timeout=timeout, cancel=cancel,
                 )

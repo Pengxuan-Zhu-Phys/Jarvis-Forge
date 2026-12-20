@@ -709,6 +709,18 @@ def _prove(packages, apps, row):
             code="package.ready",
         ))
     for item in apps:
+        if member := item.detail.get("package"):
+            from .binding import bundle_member
+            node = bundle_member(resolved, item.name, member)
+            prefix = (node or {}).get("prefix")
+            if (not prefix or not Path(prefix).is_dir()
+                    or item.detail.get("entry") and not executable(prefix, item.detail["entry"])
+                    or item.detail.get("version") and not _version_ok(node.get("version", ""), item.detail["version"])):
+                missing.append(item.name)
+            else:
+                proven.append(_item("reuse", "app", item.name, f"Bundle {item.name} provides {member}.",
+                                    item.source, item.record, {"prefix": prefix, "package": member}, code="app.ready"))
+            continue
         found = app_rows.get(item.name)
         root = None if found is None else found.get("prefix") or (found.get("root") if isinstance(found.get("root"), str) else None)
         receipt = found.get("receipt") if found else None

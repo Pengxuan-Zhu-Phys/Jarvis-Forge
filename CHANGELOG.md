@@ -4,6 +4,11 @@
 
 ### Added
 
+- Import checker, catalog, suite and benchmark definitions with `jforge project create NAME --from FILE`. Keep the original checker evidence and protect a required selection with `jforge project register TARGET`.
+- Run the independent `examples/cbs-test-atlas` project with a fixed HepMC smoke check or two separately seeded generator channels. The physics plan records yields and efficiencies without an implicit tolerance.
+- Keep verified golden and daily references, compare keyed tables and inspect per-step trends across local projects. Changing a comparison rule leaves historical acceptance unchanged.
+- Archive native per-test results, support explicit skip reasons, measure runtime and child memory, and register versioned module providers. Independent modules can run concurrently within declared limits.
+
 - `jforge project list --cases CARD` lists the selected cases. Add `--discover` to check a prepared CTest or pytest inventory without running its tests.
 - Local records can opt into reusing deterministic upstream results with `reuse: true`. Reuse preserves the source run and copies verified outputs. `run --full` requests fresh execution.
 - `compare --rules FILE` checks two archived records against explicit measurement bounds. `--bytes` checks declared output files. Use `history --record NAME` for measurements and `show ID --report` for a verified Markdown, CSV or JSON report.

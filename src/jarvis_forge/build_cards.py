@@ -10,7 +10,7 @@ import shlex
 import yaml
 
 from .storage import ForgeError, digest, identifier
-from .suite import UniqueLoader
+from .recipe_values import UniqueLoader
 
 
 def default_card(name):

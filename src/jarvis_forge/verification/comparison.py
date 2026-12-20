@@ -24,6 +24,8 @@ def compare_value(old, new, *, reference=None, policy=None):
         return dict(row, verdict="incomparable", reason="The measurement units differ.")
     a, b = old["value"], new["value"]
     rule = policy if policy is not None else new.get("compare", "record")
+    if isinstance(rule, dict) and "key" in rule:
+        return _table(row, a, b, rule)
     numeric = _numeric(a) and _numeric(b)
     if any(type(x) is float and not math.isfinite(x) for x in (a, b)):
         return dict(row, verdict="incomparable", reason="Non-finite measurement.")
@@ -56,10 +58,12 @@ def compare_value(old, new, *, reference=None, policy=None):
                 limit=_json_number(limit), policy=rule)
 
 
-def align(old, new, *, reference=None, policies=None):
+def align(old, new, *, reference=None, policies=None, aliases=()):
     rows = {}
     for name in sorted(old.keys() | new.keys() | (policies or {}).keys()):
-        rows[name] = compare_value(old.get(name), new.get(name), reference=reference,
+        rule = new.get(name, {}).get("compare")
+        alias = rule.get("reference") if isinstance(rule, dict) else None
+        rows[name] = compare_value(old.get(name), new.get(name), reference=alias if alias in aliases else reference,
                                    policy=(policies or {}).get(name))
     return rows
 
@@ -76,9 +80,60 @@ def policies(document):
         if not isinstance(items, dict) or not items:
             raise ValueError(f"No measurement rules for {case!r}.")
         for name, rule in items.items():
-            if (not isinstance(rule, dict) or set(rule) - {"unit", "abs", "rel"}
+            if isinstance(rule, dict) and "key" in rule:
+                if (set(rule) != {"key", "columns"} or not isinstance(rule["key"], str)
+                        or not rule["key"] or not isinstance(rule["columns"], dict) or not rule["columns"]
+                        or rule["key"] in rule["columns"]):
+                    raise ValueError(f"Expected a row key and numeric columns for {case}/{name}.")
+                for column, bounds in rule["columns"].items():
+                    _validate_rule(bounds, case, column)
+            else:
+                _validate_rule(rule, case, name)
+    return body["cases"]
+
+
+def _validate_rule(rule, case, name):
+    if (not isinstance(rule, dict) or set(rule) - {"unit", "abs", "rel"}
                     or not set(rule).intersection({"abs", "rel"}) or not isinstance(rule.get("unit"), str)
                     or not rule["unit"]
                     or any(not _numeric(v) or v < 0 for k, v in rule.items() if k != "unit")):
-                raise ValueError(f"Specify a unit and a finite, nonnegative bound for {case}/{name}.")
-    return body["cases"]
+        raise ValueError(f"Specify a unit and a finite, nonnegative bound for {case}/{name}.")
+
+
+def _table(row, a, b, policy):
+    key, columns = policy["key"], policy["columns"]
+
+    def index(data):
+        if not isinstance(data, list) or not data:
+            raise ValueError("Expected a nonempty table.")
+        rows = {}
+        for item in data:
+            if not isinstance(item, dict) or type(item.get(key)) not in (str, int) or item[key] in rows:
+                raise ValueError(f"Missing or duplicate row key {key!r}.")
+            rows[item[key]] = item
+        return rows
+
+    def measurement(item, name, rule):
+        if name not in item:
+            return None
+        value = item[name]
+        if isinstance(value, dict):
+            if "value" not in value or "unit" not in value:
+                raise ValueError(f"Invalid quantity in {name}.")
+            return value
+        return {"value": value, "unit": rule["unit"]}
+
+    rows = []
+    try:
+        left, right = index(a), index(b)
+        for ident in dict.fromkeys([*left, *right]):
+            cells = {name: compare_value(measurement(left.get(ident, {}), name, rule),
+                                         measurement(right.get(ident, {}), name, rule), policy=rule)
+                     for name, rule in columns.items()}
+            rows.append({"key": ident, "columns": cells})
+    except ValueError as exc:
+        return dict(row, verdict="incomparable", reason=str(exc))
+    verdicts = {cell["verdict"] for item in rows for cell in item["columns"].values()}
+    verdict = next(v for v in ("missing", "incomparable", "failed", "passed") if v in verdicts)
+    return dict(row, rows=rows, verdict=verdict, review=verdict != "passed",
+                reason="Keyed measurements differ." if verdict != "passed" else "")

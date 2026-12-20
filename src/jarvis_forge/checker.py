@@ -13,7 +13,7 @@ from .package_operations import run_command
 from .paths import record_path
 from .paths import named_path
 from .storage import ForgeError, digest, identifier, new_id, now, read_json, write_json
-from .suite import UniqueLoader
+from .recipe_values import UniqueLoader
 
 
 CHECK_FIELDS = frozenset({"id", "inputs", "needs", "argv", "build", "workflow", "check", "uses",

@@ -28,7 +28,7 @@ from . import __version__, app_dependencies, bench_cards, bench_project, builds,
 from .build_names import app_name
 from .paths import record_path, named_path, logical_name
 from .storage import ForgeError, digest, identifier, new_id, now, read_json, write_json, write_text
-from .suite import UniqueLoader
+from .recipe_values import UniqueLoader
 
 
 DONE_SCHEMA = "jforge.bench.done/1"

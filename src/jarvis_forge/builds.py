@@ -28,7 +28,7 @@ from .package_operations import run_command, verified_archive
 from .build_names import app_name
 from .paths import object_path, record_path, named_path, semantic_name
 from .storage import ForgeError, ForgeHome, digest, file_record, fingerprint, identifier, new_id, now, read_json, write_json, write_text
-from .suite import UniqueLoader, expand
+from .recipe_values import UniqueLoader, expand
 
 
 def load(path, *, home=None, library_files=None):

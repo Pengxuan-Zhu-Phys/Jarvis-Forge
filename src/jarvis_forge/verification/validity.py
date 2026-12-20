@@ -28,6 +28,15 @@ def assess(directory, *, project, home=None) -> dict:
     result = opened["result"]
     if result is not None and result.get("schema") != "jforge.playlist-result/1":
         reasons.extend(identity_reasons(opened["plan"], project, home=home))
+        if any(node["capability"] == "checker.run" for node in opened["plan"]["modules"]):
+            from .adapters.checker import verify
+            from .library import step_results
+            from ..storage import ForgeError
+            try:
+                for row in step_results(directory, result, capability="checker.run"):
+                    verify(home, project, row["receipt"], opened["plan"]["plan"] in ("acceptance", "release"))
+            except (ForgeError, ValueError, OSError, TypeError, KeyError) as exc:
+                reasons.append(_reason("identity.checker", str(exc)))
     elif result is not None:
         reasons.extend(_playlist_reasons(result, project))
         for member in result["members"]:
@@ -103,7 +112,7 @@ def _declared_files(directory, run, plan):
     artifacts = set(run["artifacts"])
     outputs = {}
     for module in plan["modules"]:
-        if module["capability"] not in {"command.run", "command.json"}:
+        if "files" not in module["outputs"]:
             continue
         number = 1
         while True:
@@ -125,7 +134,14 @@ def _declared_files(directory, run, plan):
     return outputs
 
 
-def compare_results(older, newer, *, policies=None, strict_files=False) -> dict:
+def _performance_context(directory, result):
+    from .library import step_results
+    return {row["instance"]: [row["measurements"].get(k) for k in
+                              ("mode", "host", "method", "scope", "interval", "cost")]
+            for row in step_results(Path(directory), result, capability="performance.run")}
+
+
+def compare_results(older, newer, *, policies=None, strict_files=False, allow_subject_change=False) -> dict:
     """Compare two archives without executing either one."""
     left, right = _open(older), _open(newer)
     reasons = [*left["reasons"], *right["reasons"]]
@@ -146,21 +162,26 @@ def compare_results(older, newer, *, policies=None, strict_files=False) -> dict:
             if not member.get("result") or not other.get("result"):
                 reasons.append(_reason("evidence.incomplete", f"Missing result for {card}."))
                 continue
-            pair = compare_results((Path(older) / member["result"]).parent, (Path(newer) / other["result"]).parent, strict_files=strict_files)
+            pair = compare_results((Path(older) / member["result"]).parent, (Path(newer) / other["result"]).parent, strict_files=strict_files,
+                                   allow_subject_change=allow_subject_change)
             reasons.extend({**item, "card": card} for item in pair["reasons"])
             cases.extend({**item, "card": card} for item in pair["cases"])
             files.extend({**item, "card": card} for item in pair["files"])
     elif a and b:
         before, after = left["plan"], right["plan"]
-        if before["record"]["digest"] != after["record"]["digest"]:
-            reasons.append(_reason("identity.record", "The two runs froze different record bytes."))
-        elif before["draft"]["selection"] != after["draft"]["selection"]:
-            reasons.append(_reason("identity.selection", "The runs select different cases or plans."))
-        elif before["draft"]["digest"] != after["draft"]["digest"]:
-            reasons.append(_reason("identity.implementation", "The expanded definitions differ."))
+        from .references import same_measurements
+        if not same_measurements(before, after):
+            if before["record"]["digest"] != after["record"]["digest"]:
+                reasons.append(_reason("identity.record", "The two runs froze different record bytes."))
+            elif before["draft"]["selection"] != after["draft"]["selection"]:
+                reasons.append(_reason("identity.selection", "The runs select different cases or plans."))
+            else:
+                reasons.append(_reason("identity.implementation", "The expanded definitions differ."))
         if _input_digest(before) != _input_digest(after):
             reasons.append(_reason("identity.input", "The two runs used different input bytes."))
-        reasons.extend(_binding_difference(before, after))
+        if _performance_context(older, a) != _performance_context(newer, b):
+            reasons.append(_reason("identity.measurement", "Machine, build mode or measurement scope changed."))
+        reasons.extend(_binding_difference(before, after, allow_subject_change=allow_subject_change))
         reasons.extend(_implementation_difference(before, after))
         if before["environment"] != after["environment"] and not reasons:
             reasons.append(_reason("identity.environment", "The bound environments differ."))
@@ -182,7 +203,9 @@ def compare_results(older, newer, *, policies=None, strict_files=False) -> dict:
         for key in dict.fromkeys([*first, *second]):
             old, new = first.get(key, {}), second.get(key, {})
             x, y = old.get("observations", {}), new.get("observations", {})
-            measurements = align(x, y, reference=a["run_id"], policies=(policies or {}).get(key[0]))
+            aliases = {k for k, row in after.get("references", {}).items()
+                       if row["run_id"] == a["run_id"] and row["result_digest"] == a["digest"]}
+            measurements = align(x, y, reference=a["run_id"], policies=(policies or {}).get(key[0]), aliases=aliases)
             for name, item in measurements.items():
                 if item["verdict"] in ("incomparable", "missing"):
                     reasons.append(_reason("identity.observation", f"{key[0]}/{key[1]}/{name}: {item['reason']}"))
@@ -198,9 +221,10 @@ def compare_results(older, newer, *, policies=None, strict_files=False) -> dict:
         reasons.append(_reason("evidence.incomplete", "No comparable cases were recorded."))
     return {
         "schema": "jforge.comparison/1",
+        "allow_subject_change": allow_subject_change,
         "comparable": not reasons,
         "files": files,
-        "review": bool(reasons) or any(not f["same"] for f in files) or any(c["new"] == "failed" or
+        "review": bool(reasons) or any(not f["same"] for f in files) or any(c["old"] == "failed" or c["new"] == "failed" or
                    any(v["review"] for v in c["observations"].values()) for c in cases),
         "reasons": _unique(reasons),
         "cases": cases,
@@ -318,8 +342,9 @@ def _implementation_reasons(plan: dict, fresh: dict) -> list[dict]:
     nodes = {node["path"]: node for node in plan["draft"]["nodes"]}
     recorded = {item["instance"]: item.get("implementation") or {} for item in plan.get("modules") or []}
     for path, node in nodes.items():
-        adapter = adapter_for(node["capability"])
+        adapter = adapter_for(node)
         if adapter is None:
+            reasons.append(_reason("identity.implementation", f"No registered implementation for {path!r}."))
             continue
         current = adapter.implementation(node, fresh["bindings"])
         if _implementation_signature(recorded.get(path) or {}) != _implementation_signature(current):
@@ -345,13 +370,18 @@ def _input_digest(plan: dict):
     return tuple((item.get("id"), item.get("digest")) for item in plan.get("inputs") or [])
 
 
-def _binding_difference(older: dict, newer: dict) -> list[dict]:
+def _binding_difference(older: dict, newer: dict, *, allow_subject_change=False) -> list[dict]:
     left = older.get("bindings") or {}
     right = newer.get("bindings") or {}
     if set(left) != set(right):
         return [_reason("identity.subject", "The two runs bound different tools.")]
     reasons = []
     for name in left:
+        if (allow_subject_change and left[name]["role"] == right[name]["role"] == "subject"
+                and left[name]["kind"] == right[name]["kind"] and left[name]["name"] == right[name]["name"]
+                and left[name]["status"] == right[name]["status"] == "verified"
+                and _tool_code(left[name], right[name]) != "identity.environment"):
+            continue
         if _tool_signature(left[name]) == _tool_signature(right[name]):
             continue
         reasons.append(_reason(

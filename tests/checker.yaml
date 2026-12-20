@@ -503,6 +503,9 @@ groups:
   - tests/test_verification_queue.py
   - tests/test_verification_transport.py
   - tests/test_verification_managed.py
+  - tests/test_verification_collider.py
+  - tests/test_verification_compat.py
+  - tests/test_verification_regression.py
   inputs:
   - src/jarvis_forge/paths.py
   - src/jarvis_forge/storage.py
@@ -535,6 +538,9 @@ groups:
   - tests/test_verification_queue.py
   - tests/test_verification_transport.py
   - tests/test_verification_managed.py
+  - tests/test_verification_collider.py
+  - tests/test_verification_compat.py
+  - tests/test_verification_regression.py
   - tests/verification_examples.py
   - tests/metadata/verification.yaml
   - tests/metadata/verification-run.yaml
@@ -545,6 +551,23 @@ groups:
   - tests/metadata/verification-queue.yaml
   - tests/metadata/verification-transport.yaml
   - tests/metadata/verification-managed.yaml
+  - tests/metadata/verification-phase-c.yaml
+  - src/jarvis_forge/comparison.py
+  - tests/test_workflow.py
+  - tests/test_checker.py
+  - src/jarvis_forge/recipe_values.py
+  - src/jarvis_forge/process_groups.py
+  - src/jarvis_forge/runner.py
+  - src/jarvis_forge/suite.py
+  - src/jarvis_forge/bench*.py
+  - src/jarvis_forge/testing*.py
+  - src/jarvis_forge/test_metadata.py
+  - tests/test_test_run.py
+  - tests/test_catalog.py
+  - examples/cbs-test-atlas/**/*.yaml
+  - examples/cbs-test-atlas/**/*.dat
+  - examples/cbs-test-atlas/**/*.mg5
+  - examples/cbs-test-atlas/**/*.hepmc.gz
   - src/jarvis_forge/presentation.py
   - src/jarvis_forge/env_*.py
   - src/jarvis_forge/apt_profiles.py

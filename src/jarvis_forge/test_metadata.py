@@ -10,7 +10,7 @@ import jsonschema
 import yaml
 
 from .storage import ForgeError
-from .suite import UniqueLoader
+from .recipe_values import UniqueLoader
 
 
 def _load(path):

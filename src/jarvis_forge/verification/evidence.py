@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+from threading import Lock
 
 from .archive import _load, archive_files, load_archive
 from .checkpoint import files_for_attempt
@@ -25,6 +26,7 @@ class EventLog:
     def __init__(self, path: Path, run_id: str, *, resume: bool = False):
         self.path = path
         self.run_id = run_id
+        self._lock = Lock()
         self.seq = 0
         path.parent.mkdir(parents=True, exist_ok=True)
         if resume and path.is_file():
@@ -35,6 +37,10 @@ class EventLog:
             path.write_text("", encoding="utf-8")
 
     def emit(self, **fields):
+        with self._lock:
+            self._emit(**fields)
+
+    def _emit(self, **fields):
         self.seq += 1
         event = {
             "schema": "jforge.event/1",
@@ -59,7 +65,7 @@ def build_result(draft: dict, frozen: dict, graph: dict, *, run_id: str, run_dir
     cases = []
     for case in draft["cases"]:
         for variant in case["variants"]:
-            cases.append(_case(case, variant, graph, require, frozen["digest"]))
+            cases.append(_case(case, variant, graph, require, frozen))
     artifacts = _artifacts(graph, frozen, run_dir)
     subject = _subject(frozen["bindings"])
     summary = _summary(cases, graph["nodes"])
@@ -126,7 +132,8 @@ def read_result(directory) -> dict:
     return load_archive(Path(directory), build_result)
 
 
-def _case(case: dict, variant: dict, graph: dict, require: str, plan_digest: str) -> dict:
+def _case(case: dict, variant: dict, graph: dict, require: str, frozen: dict) -> dict:
+    plan_digest = frozen["digest"]
     target = variant["target"]
     state = graph["nodes"].get(target) or graph["boundaries"].get(target) or {
         "status": "blocked",
@@ -144,7 +151,9 @@ def _case(case: dict, variant: dict, graph: dict, require: str, plan_digest: str
             assertions.extend(observer_for(member["capability"]).assertions(member))
     observations = _observations(variant["observe"], graph["published"])
     missing = any(not is_published(graph["published"], item["ref"]) for item in variant["evidence"])
-    verdict, problem = evaluate(execution, assertions, require, observations, missing)
+    refs = {name: row["observations"] for name, rows in frozen.get("reference_values", {}).items()
+            for row in rows if row["case"] == case["id"] and row["variant"] == variant["key"]}
+    verdict, problem = evaluate(execution, assertions, require, observations, missing, refs)
     body = {
         "case": case["id"],
         "variant": variant["key"],

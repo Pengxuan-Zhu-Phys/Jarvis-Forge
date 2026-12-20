@@ -45,7 +45,7 @@ class _AssertEqual:
         }]
 
 
-def evaluate(execution, assertions, require, observations, missing_evidence):
+def evaluate(execution, assertions, require, observations, missing_evidence, references=None):
     """Keep the state of the executed target separate from the case verdict."""
     if execution != "succeeded":
         return "failed", None
@@ -58,8 +58,18 @@ def evaluate(execution, assertions, require, observations, missing_evidence):
         if obs.get("missing"):
             return "failed", {"code": "case.observation", "message": f"Missing observation {name!r}."}
         if isinstance(obs.get("compare"), dict):
-            return "failed", {"code": "case.reference",
-                              "message": f"No verified reference for observation {name!r}."}
+            from .comparison import compare_value
+            key = obs["compare"]["reference"]
+            baseline = (references or {}).get(key, {}).get(name)
+            if baseline is None:
+                return "failed", {"code": "case.reference",
+                                  "message": f"No verified reference for observation {name!r}."}
+            diff = compare_value(baseline, obs, reference=key)
+            ok = diff["verdict"] == "passed"
+            assertions.append({"op": "compare", "id": name, "actual": obs["value"], "expected": baseline["value"],
+                               "reference": key, "passed": ok, "limit": diff.get("limit")})
+            if not ok:
+                return "failed", {"code": "case.comparison", "message": f"{name!r} differs from {key}."}
     if missing_evidence:
         return "failed", {"code": "case.evidence", "message": "A declared evidence port is missing."}
     if assertions:
@@ -79,15 +89,24 @@ def aggregate(statuses):
     return "passed" if all(item == "passed" for item in statuses) else "failed"
 
 
+class _Exit(_Generic):
+    def assertions(self, state):
+        return [{"op": "native", "id": state["capability"], "actual": "passed",
+                 "expected": "passed", "passed": True}] if state["status"] == "succeeded" else []
+
+
 class _Native(_Generic):
     def assertions(self, state):
         rows = state.get("outputs", {}).get("results", {})
         return [{"op": "native", "id": name, "actual": item["status"],
-                 "expected": "passed", "passed": item["status"] == "passed"}
+                 "expected": "allowed skip" if item.get("allowed") else "passed",
+                 "passed": item["status"] == "passed" or item.get("allowed") is True}
                 for name, item in sorted(rows.items())]
 
 
 def observer_for(capability: str):
+    if capability in {"suite.step", "performance.run", "checker.run"}:
+        return _Exit()
     if capability in {"ctest.run", "pytest.run"}:
         return _Native()
     if capability == _AssertEqual.capability:

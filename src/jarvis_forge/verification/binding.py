@@ -66,6 +66,7 @@ def prepare(draft: dict, project: Path, *, cancelled=False, runtime=None, execut
         }
     return {
         "bindings": bindings, "resources": resources, "published": published,
+        "resolved": (runtime or {}).get("resolved"),
         "environment": environment, "builtin": builtin, "block": problem, "process": process,
     }
 
@@ -136,6 +137,10 @@ def freeze(draft: dict, prepared: dict, implementations: dict) -> dict:
         "draft": draft,
         "environment": prepared["environment"],
     }
+    if prepared.get("references"):
+        body["references"] = prepared["references"]
+        if prepared.get("reference_values"):
+            body["reference_values"] = prepared["reference_values"]
     return seal(body)
 
 
@@ -145,6 +150,15 @@ def executable(prefix, entry):
     if error or not path or not path.is_file() or not os.access(path, os.X_OK):
         return None
     return {"executable": str(path), "digest": file_digest(path)}
+
+
+def bundle_member(resolved, name, member):
+    """A package entry point must belong to the requested build bundle."""
+    candidates = [node for bundle in resolved.get("bundles", []) if bundle["name"] == name
+                  for node in bundle["nodes"] if node["name"] == member and not node.get("external")]
+    if len(candidates) == 1:
+        return candidates[0]
+    return None
 
 
 def _entry(tool, draft, prefix, identity):
@@ -199,12 +213,14 @@ def _bind_tool(tool: dict, draft: dict, project: Path, *, runtime=None) -> dict:
         prefix = project / found["artifact"]["path"]
         return _entry(tool, draft, prefix, {"status": "verified", "digest": found["digest"],
                                             "prefix": str(prefix)})
-    if runtime and kind in ("app", "package") and not tool.get("package"):
+    if runtime and kind in ("app", "package") and (kind == "app" or not tool.get("package")):
         resolved = runtime["resolved"]
         groups = [resolved["packages"], *resolved["bundles"]]
         rows = resolved["apps"] if kind == "app" else [r for g in groups for r in g["nodes"]]
         from .preparation import _spec_name
         row = next((r for r in rows if r["name"] == tool["name"]), None)
+        if kind == "app" and tool.get("package"):
+            row = bundle_member(resolved, tool["name"], tool["package"])
         if not row and kind == "package":
             row = next((r for r in rows if r["name"] == _spec_name(tool["name"])), None)
         if not row or not row.get("prefix") or not Path(row["prefix"]).is_dir():

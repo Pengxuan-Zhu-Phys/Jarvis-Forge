@@ -8,6 +8,7 @@ succeed. A failed predecessor blocks only the nodes that depend on it.
 from __future__ import annotations
 
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 import time
 
 from .adapters import adapter_for
@@ -20,6 +21,14 @@ from .values import input_problems, output_problems, resolve_inputs
 
 
 _TERMINAL = {"succeeded", "failed", "blocked", "cancelled", "interrupted"}
+
+
+def groups_for(path, nodes, boundaries, members):
+    groups = set(nodes[path].get("exclusive", []))
+    for name, group in members.items():
+        if path in group:
+            groups.update(boundaries[name].get("exclusive", []))
+    return groups
 
 
 def dispatch(draft: dict, prepared: dict, run_dir: Path, events, *, timeout: float, cancel, plan_digest: str,
@@ -38,6 +47,7 @@ def dispatch(draft: dict, prepared: dict, run_dir: Path, events, *, timeout: flo
     boundary_state: dict[str, dict] = dict(settled or {})
     published = dict(prepared["published"])
     remaining = list(draft["order"])
+    prepared["predecessors"] = predecessors
     while remaining:
         _publish_boundaries(draft, members, remaining, states, boundary_state, published, events)
         ready = [path for path in remaining if _ready(predecessors[path], states, boundary_state, nodes, boundaries)]
@@ -48,25 +58,43 @@ def dispatch(draft: dict, prepared: dict, run_dir: Path, events, *, timeout: flo
                     "message": f"Instance {path!r} has unfinished predecessors.",
                 }])
             break
-        path = ready[0]
-        remaining.remove(path)
-        if path in reused:
-            state = reused[path]
-            states[path] = state
-            for name, value in (state.get("outputs") or {}).items():
-                published[(path, name)] = value
-            continue
-        attempt = attempts.get(path, 1)
-        while True:
-            _dispatch_one(
-                run_dir / attempt_path(directories[path], attempt), deadline,
-                nodes[path], draft, prepared, predecessors[path], states, boundary_state,
-                published, run_dir, events, timeout=timeout, cancel=cancel, plan_digest=plan_digest,
-                attempt=attempt, pending=active.get(path) == attempt,
-            )
-            if not states[path].get("retry"):
+        wave, occupied = [], set()
+        for path in ready:
+            groups = groups_for(path, nodes, boundaries, members)
+            if groups & occupied:
+                continue
+            occupied.update(groups)
+            wave.append(path)
+            remaining.remove(path)
+            if len(wave) >= min(draft["execution"].get("max_concurrency", 1), 64):
                 break
-            attempt += 1
+
+        def execute(path):
+            if path in reused:
+                state = reused[path]
+                states[path] = state
+                for name, value in (state.get("outputs") or {}).items():
+                    published[(path, name)] = value
+                return
+            attempt = attempts.get(path, 1)
+            while True:
+                _dispatch_one(
+                    run_dir / attempt_path(directories[path], attempt), deadline,
+                    nodes[path], draft, prepared, predecessors[path], states, boundary_state,
+                    published, run_dir, events, timeout=timeout, cancel=cancel, plan_digest=plan_digest,
+                    attempt=attempt, pending=active.get(path) == attempt,
+                )
+                if not states[path].get("retry"):
+                    break
+                attempt += 1
+
+        if len(wave) == 1:
+            execute(wave[0])
+        else:
+            with ThreadPoolExecutor(max_workers=len(wave)) as pool:
+                list(pool.map(execute, wave))
+            # Assertions and summaries use plan order regardless of finish order.
+            states = {p: states[p] for p in draft["order"] if p in states}
     _publish_boundaries(draft, members, [], states, boundary_state, published, events)
     return {"nodes": states, "boundaries": boundary_state, "published": published}
 
@@ -101,7 +129,8 @@ def _dispatch_one(attempt_dir, deadline, node, draft, prepared, preds, states, b
                 "message": (binding or {}).get("message", f"Tool {use['tool']!r} is not bound."),
             }])
             return
-    builtin = prepared["builtin"]
+    from .adapters import descriptor_for
+    builtin = descriptor_for(node, prepared["builtin"])
     capability = builtin.capabilities.get(capability_name) if builtin is not None else None
     if capability is None or node["descriptor_digest"] != builtin.digest:
         _settle(node, states, events, status="failed", diagnostics=[{
@@ -109,7 +138,7 @@ def _dispatch_one(attempt_dir, deadline, node, draft, prepared, preds, states, b
             "message": f"Capability {capability_name!r} does not match the packaged descriptor.",
         }])
         return
-    adapter = adapter_for(capability_name)
+    adapter = adapter_for(node)
     if adapter is None:
         _settle(node, states, events, status="failed", diagnostics=[{
             "code": "module.unsupported",
@@ -141,6 +170,7 @@ def _dispatch_one(attempt_dir, deadline, node, draft, prepared, preds, states, b
         "directory": str(attempt_dir),
         "run_dir": str(run_dir),
         "timeout": remaining,
+        "home": prepared.get("home"), "plan": draft["selection"]["plan"],
         "process": prepared.get("process"),
         "variables": draft["environment"].get("variables", {}),
         "cancel": cancel,
@@ -162,7 +192,7 @@ def _dispatch_one(attempt_dir, deadline, node, draft, prepared, preds, states, b
         outcome = load_outcome(attempt_dir, request)
     else:
         try:
-            key = key_for(call, node, draft, prepared, preds)
+            key = key_for(call, node, draft, prepared, preds, states, prepared["predecessors"])
             outcome = None
             if key and not pending and not prepared.get("force"):
                 outcome = restore(call, request, draft, key)

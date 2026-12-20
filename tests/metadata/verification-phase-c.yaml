@@ -1,0 +1,406 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: verification-phase-c
+  preconditions: A local Forge controller and isolated test directories.
+definitions:
+- id: forge.verification.cbs-record-closure
+  title: CBS record closure
+  purpose: Check uses only CBS and the pinned fixture, physics has two production branches.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_collider.py::test_cbs_record_closure
+  scenario:
+    inputs:
+      project: collider fixtures in a private workspace
+    action: Check uses only CBS and the pinned fixture, physics has two production branches.
+  criteria:
+  - id: contract
+    expected: Check uses only CBS and the pinned fixture, physics has two production branches.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for CBS record closure.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.cbs-reuse-is-per-channel
+  title: CBS reuse is per channel
+  purpose: Reuse is sensitive to one seed and corruption, independent of the downstream program.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_collider.py::test_cbs_reuse_is_per_channel
+  scenario:
+    inputs:
+      project: collider fixtures in a private workspace
+    action: Reuse is sensitive to one seed and corruption, independent of the downstream program.
+  criteria:
+  - id: contract
+    expected: Reuse is sensitive to one seed and corruption, independent of the downstream program.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for CBS reuse is per channel.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.cbs-rejects-mixed-samples-and-partial-channels
+  title: CBS rejects mixed samples and partial channels
+  purpose: One failed branch blocks analysis, a mismatched channel cannot supply a sample.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_collider.py::test_cbs_rejects_mixed_samples_and_partial_channels
+  scenario:
+    inputs:
+      project: collider fixtures in a private workspace
+    action: One failed branch blocks analysis, a mismatched channel cannot supply a sample.
+  criteria:
+  - id: contract
+    expected: One failed branch blocks analysis, a mismatched channel cannot supply a sample.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for CBS rejects mixed samples and partial channels.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.cbs-corrupt-stream-banner-and-units
+  title: CBS corrupt stream banner and units
+  purpose: Damaged generation evidence and invalid normalization cannot become measurements.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_collider.py::test_cbs_corrupt_stream_banner_and_units
+  scenario:
+    inputs:
+      project: collider fixtures in a private workspace
+    action: Damaged generation evidence and invalid normalization cannot become measurements.
+  criteria:
+  - id: contract
+    expected: Damaged generation evidence and invalid normalization cannot become measurements.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for CBS corrupt stream banner and units.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.cbs-checks-raw-result
+  title: CBS checks raw result
+  purpose: CBS must analyze the expected number of events and provide a valid signal region.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_collider.py::test_cbs_checks_raw_result
+  scenario:
+    inputs:
+      project: collider fixtures in a private workspace
+    action: CBS must analyze the expected number of events and provide a valid signal region.
+  criteria:
+  - id: contract
+    expected: CBS must analyze the expected number of events and provide a valid signal region.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for CBS checks raw result.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.suite-to-record
+  title: Suite to record
+  purpose: Snapshots survive removal of originals and preserve activation, argv, Bash and nonzero exits.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_compat.py::test_suite_to_record
+  scenario:
+    inputs:
+      project: compat fixtures in a private workspace
+    action: Snapshots survive removal of originals and preserve activation, argv, Bash and nonzero exits.
+  criteria:
+  - id: contract
+    expected: Snapshots survive removal of originals and preserve activation, argv, Bash and nonzero exits.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Suite to record.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.bench-repeats-and-artifacts
+  title: Bench repeats and artifacts
+  purpose: Migrate deterministic seed generation and two repeats fed from verified upstream artifacts.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_compat.py::test_bench_repeats_and_artifacts
+  scenario:
+    inputs:
+      project: compat fixtures in a private workspace
+    action: Migrate deterministic seed generation and two repeats fed from verified upstream artifacts.
+  criteria:
+  - id: contract
+    expected: Migrate deterministic seed generation and two repeats fed from verified upstream artifacts.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Bench repeats and artifacts.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.checker-target-and-status
+  title: Checker target and status
+  purpose: Execute the original checker with its exact group, inventory, skip and stale-source checks.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_compat.py::test_checker_target_and_status
+  scenario:
+    inputs:
+      project: compat fixtures in a private workspace
+    action: Execute the original checker with its exact group, inventory, skip and stale-source checks.
+  criteria:
+  - id: contract
+    expected: Execute the original checker with its exact group, inventory, skip and stale-source checks.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Checker target and status.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.native-exact-skip-and-receipt
+  title: Native exact skip and receipt
+  purpose: A declared skip must match the exact native reason and retain verified per-case logs.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_compat.py::test_native_exact_skip_and_receipt
+  scenario:
+    inputs:
+      project: compat fixtures in a private workspace
+    action: A declared skip must match the exact native reason and retain verified per-case logs.
+  criteria:
+  - id: contract
+    expected: A declared skip must match the exact native reason and retain verified per-case logs.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Native exact skip and receipt.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.measurement-history
+  title: Measurement history
+  purpose: Retain CPU, elapsed time, RSS units, measurement scope and mode in per-step history.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_compat.py::test_measurement_history
+  scenario:
+    inputs:
+      project: compat fixtures in a private workspace
+    action: Retain CPU, elapsed time, RSS units, measurement scope and mode in per-step history.
+  criteria:
+  - id: contract
+    expected: Retain CPU, elapsed time, RSS units, measurement scope and mode in per-step history.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Measurement history.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.registered-playlist-cannot-shrink
+  title: Registered playlist cannot shrink
+  purpose: Protect a registered plan even when a previously successful record remains in the playlist.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_compat.py::test_registered_playlist_cannot_shrink
+  scenario:
+    inputs:
+      project: compat fixtures in a private workspace
+    action: Protect a registered plan even when a previously successful record remains in the playlist.
+  criteria:
+  - id: contract
+    expected: Protect a registered plan even when a previously successful record remains in the playlist.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Registered playlist cannot shrink.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.catalog-to-independent-record
+  title: Catalog to independent record
+  purpose: Preserve catalog metadata, real checker reports and exact source identity after migration.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_compat.py::test_catalog_to_independent_record
+  scenario:
+    inputs:
+      project: compat fixtures in a private workspace
+    action: Preserve catalog metadata, real checker reports and exact source identity after migration.
+  criteria:
+  - id: contract
+    expected: Preserve catalog metadata, real checker reports and exact source identity after migration.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Catalog to independent record.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.old-suite-comparison-read-only
+  title: Old suite comparison read only
+  purpose: Compare old receipts without rewriting them and reject a damaged input snapshot.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_compat.py::test_old_suite_comparison_read_only
+  scenario:
+    inputs:
+      project: compat fixtures in a private workspace
+    action: Compare old receipts without rewriting them and reject a damaged input snapshot.
+  criteria:
+  - id: contract
+    expected: Compare old receipts without rewriting them and reject a damaged input snapshot.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Old suite comparison read only.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.provider-revision-is-bound
+  title: Provider revision is bound
+  purpose: Only dispatch a complete, explicitly registered adapter with matching descriptor bytes.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_compat.py::test_provider_revision_is_bound
+  scenario:
+    inputs:
+      project: compat fixtures in a private workspace
+    action: Only dispatch a complete, explicitly registered adapter with matching descriptor bytes.
+  criteria:
+  - id: contract
+    expected: Only dispatch a complete, explicitly registered adapter with matching descriptor bytes.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Provider revision is bound.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.measurement-context-mismatch
+  title: Measurement context mismatch
+  purpose: Identical programs measured in distinct build modes or on different machines cannot compare.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_compat.py::test_measurement_context_mismatch
+  scenario:
+    inputs:
+      project: compat fixtures in a private workspace
+    action: Identical programs measured in distinct build modes or on different machines cannot compare.
+  criteria:
+  - id: contract
+    expected: Identical programs measured in distinct build modes or on different machines cannot compare.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Measurement context mismatch.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.suite-failure-blocks-only-descendants
+  title: Suite failure blocks only descendants
+  purpose: One failed step blocks linked work while the independent branch still runs.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_compat.py::test_suite_failure_blocks_only_descendants
+  scenario:
+    inputs:
+      project: compat fixtures in a private workspace
+    action: One failed step blocks linked work while the independent branch still runs.
+  criteria:
+  - id: contract
+    expected: One failed step blocks linked work while the independent branch still runs.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Suite failure blocks only descendants.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.checker-v1-conversion
+  title: Checker v1 conversion
+  purpose: Keep an explicit check and an ordinary default without granting a v1 card formal acceptance.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_compat.py::test_checker_v1_conversion
+  scenario:
+    inputs:
+      project: compat fixtures in a private workspace
+    action: Keep an explicit check and an ordinary default without granting a v1 card formal acceptance.
+  criteria:
+  - id: contract
+    expected: Keep an explicit check and an ordinary default without granting a v1 card formal acceptance.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Checker v1 conversion.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.reference-is-explicit-and-immutable
+  title: Reference is explicit and immutable
+  purpose: No fallback to latest, scripted approval or stale revision can update golden evidence.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_regression.py::test_reference_is_explicit_and_immutable
+  scenario:
+    inputs:
+      project: regression fixtures in a private workspace
+    action: No fallback to latest, scripted approval or stale revision can update golden evidence.
+  criteria:
+  - id: contract
+    expected: No fallback to latest, scripted approval or stale revision can update golden evidence.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Reference is explicit and immutable.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.daily-reference-requires-both-policies
+  title: Daily reference requires both policies
+  purpose: A series of small shifts must not drift away from the original golden value.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_regression.py::test_daily_reference_requires_both_policies
+  scenario:
+    inputs:
+      project: regression fixtures in a private workspace
+    action: A series of small shifts must not drift away from the original golden value.
+  criteria:
+  - id: contract
+    expected: A series of small shifts must not drift away from the original golden value.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Daily reference requires both policies.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.keyed-observations
+  title: Keyed observations
+  purpose: Reordering cannot change a cutflow but duplicate, missing and incompatible columns must fail.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_regression.py::test_keyed_observations
+  scenario:
+    inputs:
+      project: regression fixtures in a private workspace
+    action: Reordering cannot change a cutflow but duplicate, missing and incompatible columns must fail.
+  criteria:
+  - id: contract
+    expected: Reordering cannot change a cutflow but duplicate, missing and incompatible columns must fail.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Keyed observations.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft
+- id: forge.verification.card-requires-frozen-golden
+  title: Card requires frozen golden
+  purpose: Apply inline limits to a pinned, approved observation and replay without consulting mutable references.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_regression.py::test_card_requires_frozen_golden
+  scenario:
+    inputs:
+      project: regression fixtures in a private workspace
+    action: Apply inline limits to a pinned, approved observation and replay without consulting mutable references.
+  criteria:
+  - id: contract
+    expected: Apply inline limits to a pinned, approved observation and replay without consulting mutable references.
+    verification: automated
+  failure_meaning: Inspect the recorded evidence and rejection paths for Card requires frozen golden.
+  limitations:
+  - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
+  review:
+    status: draft

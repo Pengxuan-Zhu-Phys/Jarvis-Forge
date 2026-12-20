@@ -16,10 +16,32 @@ from .layout import attempt_path
 from .plan_links import boundary_members
 
 
-def key_for(call, node, draft, prepared, predecessors):
-    """Refuse undecidable external effects, control dependencies and measurements."""
-    if (node.get("reuse") is not True or predecessors or call["attempt"] != 1
-            or node["capability"] not in {"command.json", "command.run", "python.call"}
+def _environment(prepared, consumers):
+    """Remove only a downstream application receipt from a managed producer key.
+
+    The complete process environment, other apps, package closure, bundle
+    hashes and every consumed executable still participate in the key.
+    """
+    environment = prepared["environment"]
+    managed = environment.get("managed")
+    resolved = prepared.get("resolved")
+    if not managed or not resolved:
+        return environment
+    omitted = {row["name"] for key, row in prepared["bindings"].items()
+               if key not in consumers and row["kind"] == "app" and row["role"] == "subject"}
+    apps = resolved.get("apps", [])
+    if not any(item["name"] in omitted for item in apps):
+        return environment
+    remaining = {**resolved, "apps": [item for item in apps if item["name"] not in omitted]}
+    context = {**managed, "identity": digest_text(canonical(remaining))}
+    return {**environment, "managed": context}
+
+
+def key_for(call, node, draft, prepared, predecessors, states=None, graph=None):
+    """Reuse only explicit deterministic chains, never measurements."""
+    if (node.get("reuse") is not True or call["attempt"] != 1
+            or not (node.get("reproducible") or node["provider"] == "forge"
+                    and node["capability"] in {"command.json", "command.run", "python.call", "bench.step"})
             or prepared["environment"]["status"] != "verified"
             or prepared["environment"].get("executor")):
         return None
@@ -34,16 +56,40 @@ def key_for(call, node, draft, prepared, predecessors):
         if (node["path"] in members[boundary["path"]]
                 and boundary.get("reuse") is not True):
             return None
+    # A control edge also contributes its entire upstream computation, even
+    # when no value from it appears among this invocation's arguments.
+    parents = {}
+    todo = list(predecessors)
+    nodes = {n["path"]: n for n in draft["nodes"]}
+    while todo:
+        path = todo.pop()
+        if path in parents:
+            continue
+        if path in members:
+            todo.extend(members[path])
+            continue
+        if path not in nodes or not (states or {}).get(path):
+            return None
+        parent = nodes[path]
+        if not (parent.get("reproducible") or parent.get("reuse")):
+            return None
+        state = states[path]
+        parents[path] = {"implementation": prepared["implementations"][path],
+                         "descriptor": parent["descriptor_digest"], "inputs": state["inputs"],
+                         "outputs": state["outputs"],
+                         "tools": [prepared["bindings"][use["tool"]] for use in parent["uses"]]}
+        todo.extend(graph[path])
     # Never write the process environment to the archive. A change to an
     # unclassified variable conservatively requires a fresh execution.
     process = {**(call["process"] or os.environ), **call["variables"]}
+    consumers = {use["tool"] for path in [node["path"], *parents] for use in nodes[path]["uses"]}
     return digest_text(canonical({
-        "version": 1,
+        "version": 3, "upstream": parents,
         "record": [draft["source"]["path"], draft["source"]["name"], draft["source"]["revision"]],
         "instance": node["path"], "contract": call["contract"], "implementation": call["implementation"],
         "inputs": call["inputs"], "origins": call["origins"],
         "tools": {use["slot"]: prepared["bindings"][use["tool"]] for use in node["uses"]},
-        "environment": prepared["environment"], "process": process,
+        "environment": _environment(prepared, consumers), "process": process,
         "machine": [platform.system(), platform.release(), platform.machine(), platform.node()],
         "execution": draft["execution"], "resources": node.get("resources"),
         "timeout": node.get("timeout_seconds"),
@@ -121,7 +167,19 @@ def _copy(source, relative_path, result, call, request, saved, key):
     with tempfile.TemporaryDirectory(dir=target.parent) as stage:
         folder = Path(stage) / "receipt"
         folder.mkdir()
-        for name, item in outputs.get("files", {}).items():
+        files = dict(outputs.get("files", {}))
+        for doc in outputs.values():
+            if not isinstance(doc, dict) or not str(doc.get("uri", "")).startswith("artifact://"):
+                continue
+            name = Path(doc["path"]).relative_to(relative_path / "work").as_posix()
+            if (relative_path / "work" / name).as_posix() not in result["artifacts"]:
+                raise ValueError("Producer did not archive its output.")
+            if name in files and files[name]["sha256"] != doc["sha256"]:
+                raise ValueError("Inconsistent producer document.")
+            files[name] = doc
+            doc["path"] = (target / "work" / name).relative_to(call["run_dir"]).as_posix()
+            doc["uri"] = "artifact://" + doc["path"]
+        for name, item in files.items():
             relative = f"work/{name}"
             src = checked_file(old, relative)
             dest = folder / relative
@@ -130,13 +188,6 @@ def _copy(source, relative_path, result, call, request, saved, key):
             if file_digest(dest) != item["sha256"] or dest.stat().st_size != item["size"]:
                 raise ValueError("Producer output changed during reuse.")
             artifacts[relative] = item["sha256"]
-        if "document" in outputs:
-            doc = outputs["document"]
-            name = Path(doc["path"]).relative_to(relative_path / "work").as_posix()
-            if name not in outputs["files"] or doc["sha256"] != outputs["files"][name]["sha256"]:
-                raise ValueError("Document is not a published output.")
-            doc["path"] = (target / "work" / name).relative_to(call["run_dir"]).as_posix()
-            doc["uri"] = "artifact://" + doc["path"]
         response = result_document(request, "succeeded", outputs, [])
         response["origin"] = origin
         write_json(folder / "request.json", request)

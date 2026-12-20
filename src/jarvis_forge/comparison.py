@@ -17,7 +17,20 @@ def _normalized(value, root: str):
     return value
 
 
-def compare(home: ForgeHome, older_id: str, newer_id: str) -> dict:
+def _damaged(root, plan):
+    files = [(root / "suite.snapshot.yaml", plan["suite_sha256"])]
+    files.extend((Path(item["snapshot"]), item["sha256"]) for item in plan.get("inputs", {}).values())
+    if shell := plan.get("environment_shell"):
+        files.append((root / "environment.sh", shell["sha256"]))
+    if profile := plan.get("environment_profile"):
+        files.extend((root / "environment-profile" / name, expected) for name, expected in profile["files"].items())
+    for path, expected in files:
+        if (path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root.resolve())
+                or digest(path) != expected):
+            yield f"{root.name}:{path.name}"
+
+
+def compare(home: ForgeHome, older_id: str, newer_id: str, *, persist=True) -> dict:
     older, newer = home.show(older_id), home.show(newer_id)
     if older["suite_id"] != newer["suite_id"]:
         raise ForgeError("Runs belong to different suites; choose runs with the same suite ID.")
@@ -25,11 +38,12 @@ def compare(home: ForgeHome, older_id: str, newer_id: str) -> dict:
     missing = [str(directory / name) for directory in (old_dir, new_dir)
                for name in ("plan.json", "environment.json") if not (directory / name).is_file()]
     if missing:
-        result = {"schema_version": 1, "comparison_id": new_id("cmp", root=home.root / "comparisons"), "created_at": now(),
+        result = {"schema_version": 1, "comparison_id": new_id("cmp", root=home.root / "comparisons") if persist else None, "created_at": now(),
                   "older_run_id": older_id, "newer_run_id": newer_id,
                   "status": "not_comparable", "missing_records": missing,
                   "steps": [], "check_passed": False}
-        write_json(home.root / "comparisons" / result["comparison_id"] / "result.json", result)
+        if persist:
+            write_json(home.root / "comparisons" / result["comparison_id"] / "result.json", result)
         return result
     old_plan, new_plan = read_json(old_dir / "plan.json"), read_json(new_dir / "plan.json")
     old_env, new_env = read_json(old_dir / "environment.json"), read_json(new_dir / "environment.json")
@@ -37,7 +51,8 @@ def compare(home: ForgeHome, older_id: str, newer_id: str) -> dict:
     new_steps = {step["id"]: step for step in newer.get("steps", [])}
     old_commands = {s["id"]: _normalized(s, str(old_dir)) for s in old_plan["steps"]}
     new_commands = {s["id"]: _normalized(s, str(new_dir)) for s in new_plan["steps"]}
-    changes, invalid, missing_activations = [], [], []
+    changes, missing_activations = [], []
+    invalid = [*_damaged(old_dir, old_plan), *_damaged(new_dir, new_plan)]
     for step_id in sorted(old_steps.keys() | new_steps.keys()):
         left, right = old_steps.get(step_id), new_steps.get(step_id)
         item = {"id": step_id, "before": left and left["status"],
@@ -72,12 +87,16 @@ def compare(home: ForgeHome, older_id: str, newer_id: str) -> dict:
         changes.append(item)
     terminal = {"passed", "failed", "interrupted"}
     comparable = not invalid and not missing_activations and older["status"] in terminal and newer["status"] in terminal
+    def input_digests(plan):
+        return {name: item["sha256"] for name, item in plan.get("inputs", {}).items()}
+
     same = (older["status"] == newer["status"] and old_env == new_env
+            and input_digests(old_plan) == input_digests(new_plan)
             and old_plan["suite_sha256"] == new_plan["suite_sha256"]
             and all(s["before"] == s["after"] and not s["command_changed"] and not s["activation_changed"]
                     and all(a["equal"] for a in s["artifacts"]) for s in changes))
     status = "not_comparable" if not comparable else ("equal" if same else "different")
-    result = {"schema_version": 1, "comparison_id": new_id("cmp", root=home.root / "comparisons"), "created_at": now(),
+    result = {"schema_version": 1, "comparison_id": new_id("cmp", root=home.root / "comparisons") if persist else None, "created_at": now(),
               "older_run_id": older_id, "newer_run_id": newer_id, "status": status,
               "suite_changed": old_plan["suite_sha256"] != new_plan["suite_sha256"],
               "environment_changed": old_env != new_env or any(s["activation_changed"] for s in changes), "steps": changes,
@@ -85,6 +104,7 @@ def compare(home: ForgeHome, older_id: str, newer_id: str) -> dict:
               "invalid_artifacts": invalid,
               "mode": "Exact artifact bytes and recorded commands; no scientific or performance inference.",
               "check_passed": comparable and same and newer["status"] == "passed"}
-    write_json(home.root / "comparisons" / result["comparison_id"] / "result.json", result)
+    if persist:
+        write_json(home.root / "comparisons" / result["comparison_id"] / "result.json", result)
     return result
 

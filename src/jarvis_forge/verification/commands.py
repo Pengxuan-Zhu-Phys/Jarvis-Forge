@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from . import checker_bridge
 from .delivery import create_project, fetch_project, list_catalog, list_project
 from .discovery import discover
 from .errors import Diagnostic, Diagnostics, Location, VerificationError
@@ -21,6 +22,8 @@ from .validity import assess, compare_results
 
 
 def validate_target(target=None, *, cwd) -> dict:
+    if path := checker_bridge.target_path(target, cwd):
+        return checker_bridge.validate(path)
     try:
         draft = compile_target(_target(target, cwd), cwd=cwd)
     except VerificationError as exc:
@@ -64,8 +67,15 @@ def _job_result(row):
 
 
 def status_target(target=None, *, cwd, plan=None, home=None, acceptance_id=None) -> dict:
+    from .gates import scope_error
     try:
-        found = _located(target, cwd)
+        path = checker_bridge.target_path(target, cwd)
+        found = None if path else _located(target, cwd)
+        if problem := scope_error(home, path or found.path, plan or "acceptance"):
+            return {"exit": 1, "payload": {"status": "failed", "accepted": False,
+                                           "reasons": [_reason("acceptance.scope", problem)]}}
+        if path:
+            return checker_bridge.status(path, home, plan, acceptance_id)
         rows = list_runs(found.root)
         if acceptance_id:
             if found.kind != "record":
@@ -153,20 +163,32 @@ def verify_command(target=None, *, cwd, home, plan=None, step=None):
         "verified": passed, "step": step, "records": checks, "accepted": False}}
 
 
-def compare_command(older, newer, *, cwd, check=False, rules=None, strict_files=False) -> dict:
+def compare_command(older, newer, *, cwd, check=False, rules=None, strict_files=False, allow_subject_change=False) -> dict:
     try:
-        left, right = _resolve_run(cwd, older), _resolve_run(cwd, newer)
+        right = _resolve_run(cwd, newer)
+        if older in {"daily", "golden"}:
+            from .references import resolve
+            from .sessions import project_root
+            project = project_root(cwd)
+            if project is None:
+                raise ForgeError("Select a reference inside a verification project.")
+            left = resolve(project, right, older, current=True)
+        else:
+            left = _resolve_run(cwd, older)
         policies = None
         if rules is not None:
             from .comparison import policies as parse_policies
             from .yamlutil import load_yaml
             document = load_yaml(Path(cwd) / rules)
             policies = parse_policies(document)
+    except (ForgeError, OSError) as exc:
+        return _message(1, "comparison.reference", str(exc))
     except ValueError as exc:
         return _message(2, "comparison.policy", str(exc))
     except VerificationError as exc:
         return _error(exc, 2)
-    report = compare_results(left, right, policies=policies, strict_files=strict_files)
+    report = compare_results(left, right, policies=policies, strict_files=strict_files,
+                             allow_subject_change=allow_subject_change)
     if rules is not None:
         report["rules_digest"] = document.digest
     failed = any(item.get("old") == "failed" or item.get("new") == "failed" for item in report["cases"])
@@ -178,11 +200,17 @@ def compare_command(older, newer, *, cwd, check=False, rules=None, strict_files=
     return {"exit": exit_code, "payload": report}
 
 
-def create_command(name, *, cwd) -> dict:
+def create_command(name, *, cwd, source=None, plan=None) -> dict:
     if not isinstance(name, str) or "/" in name or "\\" in name:
         return _message(2, "project.name", f"Project name {name!r} must be one path segment.")
     try:
-        path = create_project(Path(cwd) / name)
+        if source:
+            from .migration import convert
+            path = convert(Path(cwd) / source, Path(cwd) / name, plan=plan)
+        elif plan:
+            raise ForgeError("Use --plan with --from.")
+        else:
+            path = create_project(Path(cwd) / name)
     except VerificationError as exc:
         return _error(exc, 2)
     return {"exit": 0, "payload": {"name": path.name, "path": path.name}}
@@ -205,6 +233,8 @@ def list_cases(target, *, cwd, plan, collect, home, profile, env) -> dict:
     from .preparation import _drafts
     from .queue import check
 
+    if path := checker_bridge.target_path(target, cwd):
+        return checker_bridge.list_cases(path, home, plan, env, collect)
     try:
         draft = compile_target(target, cwd=cwd, plan=plan)
         if draft.get("ok") is False:
@@ -253,6 +283,9 @@ def install_command(target=None, *, cwd, plan=None, cases=None, dry_run=False, n
 def _execute(target, *, cwd, plan, dry_run, no_install, cases=None, progress=None, prepare_only=False, inputs_only=False,
              executor=None, detach=False, redo=False,
              home=None, profile=None, env=None, inventory=None) -> dict:
+    if path := checker_bridge.target_path(target, cwd):
+        return checker_bridge.execute(path, home, plan=plan, cases=cases, env=env, preview=dry_run or prepare_only,
+                                      full=redo, executor=executor, detach=detach, inputs_only=inputs_only)
     try:
         draft = compile_target(_target(target, cwd), plan=plan, cases=cases, cwd=cwd)
     except VerificationError as exc:
@@ -290,7 +323,7 @@ def _execute(target, *, cwd, plan, dry_run, no_install, cases=None, progress=Non
             if spec["kind"] == "slurm":
                 job = queue.submit(home, found.root, draft, spec, public, runtimes, redo=redo)
             else:
-                result = run_compiled(draft, project=found.root, plan=plan, runtimes=runtimes, force=redo,
+                result = run_compiled(draft, project=found.root, plan=plan, runtimes=runtimes, force=redo, home=home,
                                       parent=found.root / ".jforge" / "runs")
         if spec["kind"] == "slurm":
             if not detach:
@@ -317,6 +350,10 @@ def _execute(target, *, cwd, plan, dry_run, no_install, cases=None, progress=Non
         "records": _result_records(result),
         "failures": failure_details(result, directory),
     }
+    if (directory / "comparison.json").is_file():
+        from .references import _read
+        review = _read(directory, "comparison.json")
+        payload["regression"] = {"review": review["review"], "path": relative + "/comparison.json"}
     if no_install:
         payload["install"] = False
     return {"exit": code, "payload": payload}

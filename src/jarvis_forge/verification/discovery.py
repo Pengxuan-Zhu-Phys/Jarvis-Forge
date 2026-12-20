@@ -39,7 +39,7 @@ def native_inventory(draft, project, runtime):
         raise ForgeError(" ".join(prepared["environment"]["reasons"]))
     results = []
     for node in draft["nodes"]:
-        adapter = adapter_for(node["capability"])
+        adapter = adapter_for(node)
         if not hasattr(adapter, "inventory"):
             continue
         values, _, problem = resolve_inputs(node["inputs"], prepared["published"])

@@ -13,7 +13,7 @@ from .package_operations import operation
 from .paths import object_path, temporary_directory
 from .release_catalog import cache_asset as _cache_asset, download_asset, download_index
 from .storage import ForgeError, digest, identifier, read_json, write_json
-from .suite import UniqueLoader
+from .recipe_values import UniqueLoader
 
 INDEX_URL = "https://github.com/Pengxuan-Zhu-Phys/Jarvis-Forge/releases/download/builds/builds.json"
 

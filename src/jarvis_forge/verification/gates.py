@@ -72,3 +72,105 @@ def batch_status(found, rows, plan, series, home):
         "batches": sorted(runs, key=lambda row: row["index"]), "reasons": reasons,
         "reuse": {"ok": not reasons, "reasons": reasons},
     }}
+
+
+def _registration(home, target, plan):
+    from pathlib import Path
+    from ..storage import ForgeError
+    from .identity import digest_text
+    source = Path(target).resolve()
+    if source.is_dir():
+        source = source / "jarvis.forge.yaml"
+    base = home.root / "verification"
+    scope = base / "coverage"
+    if base.is_symlink() or scope.is_symlink():
+        raise ForgeError("Invalid coverage registry.")
+    # Full identities stay in JSON. Directory names are short sequence numbers.
+    return source, scope, digest_text(str(source) + "\n" + plan)
+
+
+def _revision(scope, key):
+    from ..storage import ForgeError
+    from .identity import digest_matches
+    revision = None
+    for row in sorted(scope.glob("*-scope"), key=lambda p: int(p.name.split("-")[0])):
+        if row.is_symlink():
+            raise ForgeError("Invalid coverage registry entry.")
+        entry = strict_loads(checked_file(row, "metadata.json").read_text())
+        if not digest_matches(entry):
+            raise ForgeError("The registered verification scope is damaged.")
+        if entry["key"] == key:
+            if entry["previous"] != (revision or {}).get("digest"):
+                raise ForgeError("The coverage revision chain is incomplete.")
+            revision = entry
+    return revision
+
+
+def _manifest(path, plan):
+    from .. import testing
+    from ..storage import ForgeError
+    from .checker_bridge import target_path
+    from .identity import file_digest
+    from .project import locate
+    from .errors import Diagnostics
+    if target_path(path, path.parent):
+        testing.validate(path)
+        return [{"card": entry["id"], "digest": file_digest(entry["path"]),
+                 "cases": testing.select(entry["card"], profile=plan)["ids"]}
+                for entry in testing.load_target(path)["entries"]]
+    diagnostics = Diagnostics()
+    found = locate(path, path.parent, diagnostics)
+    diagnostics.raise_if_any()
+    if found.kind == "playlist":
+        draft = compile_target(path, cwd=found.root)
+        if not draft["ok"] or not draft["members"]:
+            raise ForgeError("Use a complete playlist for coverage registration.")
+        cards = [entry["card"] for entry in draft["members"]]
+    else:
+        cards = [found.logical]
+    manifest = []
+    for card in cards:
+        record = compile_target(found.root / card, cwd=found.root, plan=plan)
+        manifest.append({"card": card, "digest": record["digest"], "cases": [
+            [case["id"], variant["key"]] for case in record["cases"] for variant in case["variants"]]})
+    return manifest
+
+
+def register(home, target, plan, revision):
+    import tempfile
+    from pathlib import Path
+    from ..storage import ForgeError, write_json
+    from .checkpoint import exclusive_run
+    from .identity import seal
+
+    if plan not in {"acceptance", "release"}:
+        raise ForgeError("Register an acceptance or release plan.")
+    source, scope, key = _registration(home, target, plan)
+    manifest = _manifest(source, plan)
+    scope.mkdir(parents=True, exist_ok=True)
+    with exclusive_run(scope):
+        previous = _revision(scope, key) or {}
+        if revision != previous.get("revision", 0):
+            raise ForgeError(f"Review the registered scope before replacing revision {previous['revision']}.")
+        row = seal({"key": key, "source": str(source), "plan": plan, "manifest": manifest,
+                    "revision": revision + 1, "previous": previous.get("digest")})
+        with tempfile.TemporaryDirectory(dir=scope) as scratch:
+            write_json(Path(scratch) / "metadata.json", row)
+            number = 1 + len(list(scope.glob("*-scope")))
+            Path(scratch).rename(scope / f"{number:04d}-scope")
+    return row
+
+
+def scope_error(home, path, plan):
+    if not home or plan not in {"acceptance", "release"}:
+        return None
+    from ..storage import ForgeError
+    from .errors import VerificationError
+    try:
+        source, scope, key = _registration(home, path, plan)
+        original = _revision(scope, key)
+        if original and original["manifest"] != _manifest(source, plan):
+            return f"The current {plan} selection differs from registered revision {original['revision']}."
+    except (OSError, ValueError, KeyError, TypeError, ForgeError, VerificationError) as exc:
+        return f"Cannot verify the registered scope. {exc}"
+    return None

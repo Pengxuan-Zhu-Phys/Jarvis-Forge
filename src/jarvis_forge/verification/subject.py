@@ -140,7 +140,7 @@ def python_modules(draft: dict, tool_id: str) -> list[str]:
     for node in draft.get("nodes") or []:
         if not any(use.get("tool") == tool_id and use.get("capability") == "python-interpreter" for use in node.get("uses") or []):
             continue
-        adapter = adapter_for(node["capability"])
+        adapter = adapter_for(node)
         for module in getattr(adapter, "python_modules", ()):
             if module not in found:
                 found.append(module)

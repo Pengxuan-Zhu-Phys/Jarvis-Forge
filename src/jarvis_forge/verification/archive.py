@@ -124,7 +124,8 @@ def check_plan(plan, result):
         _check(all(bindings[tool["id"]][k] == tool[k] for k in ("id", "role", "kind", "name")),
                "Software identity changed.")
     projection = freeze(draft, {"bindings": bindings, "resources": plan["inputs"],
-                                "environment": plan["environment"]}, impl)
+                                "environment": plan["environment"], "references": plan.get("references"),
+                                "reference_values": plan.get("reference_values")}, impl)
     _check(projection["digest"] == plan["digest"], "Execution plan disagrees with the draft.")
 
 
@@ -136,7 +137,8 @@ def _reconstruct(root, plan, events, run, *, partial=False):
     members = boundary_members(draft)
     published = {("inputs", r["id"]): r["artifact"] for r in plan["inputs"] if r["status"] == "verified"}
     states, boundaries, active, attempts = {}, {}, {}, {}
-    from .schedule import _predecessors, retryable
+    from .schedule import _predecessors, retryable, groups_for
+    composites = {b["path"]: b for b in draft.get("boundaries", [])}
     predecessors = _predecessors(draft, members)
     for event in events:
         path, status = event["instance"], event["status"]
@@ -154,7 +156,11 @@ def _reconstruct(root, plan, events, run, *, partial=False):
         node = nodes[path]
         number = event["attempt"]
         if status == "running":
-            _check(not active and number == attempts.get(path, 1), f"Invalid attempt for {path}.")
+            locks = groups_for(path, nodes, composites, members)
+            _check(path not in active and number == attempts.get(path, 1)
+                   and len(active) < min(draft["execution"].get("max_concurrency", 1), 64)
+                   and not any(locks & groups_for(p, nodes, composites, members) for p in active),
+                   f"Invalid attempt for {path}.")
             for dep in predecessors[path]:
                 parent = states.get(dep) or boundaries.get(dep)
                 _check(parent and parent["status"] == "succeeded", f"Unfinished dependency {dep}.")
@@ -184,6 +190,7 @@ def _reconstruct(root, plan, events, run, *, partial=False):
             _check(not (root / relative).is_symlink() and not (root / relative.parent).is_symlink()
                    and not (root / "modules").is_symlink(), "Invalid attempt directory.")
             _check(path in active or not (root / relative).exists(), "Attempt has no running event.")
+    states = {p: states[p] for p in draft["order"] if p in states}
     return {"nodes": states, "boundaries": boundaries, "published": published,
             "active": active, "attempts": attempts}
 

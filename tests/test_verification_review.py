@@ -1794,7 +1794,7 @@ def test_sdist_collects_verification_tests_away_from_the_worktree(tmp_path):
     source = Path(__file__).resolve().parents[1]
     root = tmp_path / "package"
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.egg-info", ".DS_Store")
-    for folder in ("src", "tests"):
+    for folder in ("src", "tests", "examples/cbs-test-atlas"):
         shutil.copytree(source / folder, root / folder, ignore=ignore)
     for name in ("pyproject.toml", "MANIFEST.in", "LICENSE", "README.md", "CHANGELOG.md"):
         origin = source / name

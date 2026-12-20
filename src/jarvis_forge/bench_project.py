@@ -14,7 +14,7 @@ import yaml
 from .builds import file_lock
 from .paths import named_path, temporary_directory
 from .storage import ForgeError, digest, identifier, new_id, read_json, write_json, write_text
-from .suite import UniqueLoader
+from .recipe_values import UniqueLoader
 
 
 MANIFEST = "jarvis.project.yaml"

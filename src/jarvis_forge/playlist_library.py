@@ -13,7 +13,7 @@ from . import env_runtime, playlist_commands, testing
 from .builds import file_lock
 from .paths import named_path
 from .storage import ForgeError, digest, identifier, read_json, write_text
-from .suite import UniqueLoader
+from .recipe_values import UniqueLoader
 
 
 def _fields(value, label, required, optional=()):

@@ -4,6 +4,12 @@ include CHANGELOG.md
 include examples/plot-library/library.yaml examples/plot-library/playlists/plot-*.json
 include examples/forge-validation/jarvis.forge.yaml examples/forge-validation/bin/[a-z]*.yaml
 
+include examples/cbs-test-atlas/jarvis.forge.yaml examples/cbs-test-atlas/bin/atlas.yaml
+include examples/cbs-test-atlas/modules/collider.yaml examples/cbs-test-atlas/modules/generate-events.yaml
+include examples/cbs-test-atlas/deps/templates/launch.mg5
+include examples/cbs-test-atlas/data/smoke-cases/atlas-bh/cbs.yaml examples/cbs-test-atlas/data/smoke-cases/atlas-bh/smoke.hepmc.gz
+include examples/cbs-test-atlas/data/physics-cases/atlas-bh/generate-[wz]/proc_card.dat
+
 include tests/checker.yaml tests/conftest.py tests/test_*.py
 include tests/verification_examples.py
 include tests/env_fixtures.py tests/profile_fixtures.py tests/spack_reuse_probe.py

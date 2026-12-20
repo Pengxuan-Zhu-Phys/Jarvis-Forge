@@ -1,0 +1,131 @@
+schema_version: 1
+kind: record
+name: cbs-test-atlas
+revision: "1.0.0"
+title: ATLAS single B to bH at 1200 GeV, kappa 0.4
+default: physics
+subject: {id: cbs, kind: app, name: cbs, entry: CBS}
+environment:
+  profiles: [ubuntu24, ubuntu26]
+  exclude: [rivet]
+tools:
+  generator:
+    kind: app
+    name: mg5-pythia8
+    package: jforge-mg5amc
+    entry: bin/mg5_aMC
+imports:
+  collider: {provider: collider, revision: "1.0.0", descriptor: modules/collider.yaml}
+  generate-events: {path: modules/generate-events.yaml, revision: "1.0.0"}
+parameters:
+  analysis: ATLAS_EXOT_2019_04
+  region: SR
+  events: 20000
+  seed_w: 4242
+  seed_z: 4243
+  seed_cbs: 1337
+inputs:
+  fixed:
+    path: data/smoke-cases/atlas-bh/smoke.hepmc.gz
+    media_type: application/gzip
+    sha256: 7c33d38998e1097736870d0706ac9ff4190c032fc1fc44d8abf89f467c6d4b15
+  settings: {path: data/smoke-cases/atlas-bh/cbs.yaml, media_type: application/yaml}
+  proc_w: {path: data/physics-cases/atlas-bh/generate-w/proc_card.dat, media_type: text/plain}
+  proc_z: {path: data/physics-cases/atlas-bh/generate-z/proc_card.dat, media_type: text/plain}
+  template: {path: deps/templates/launch.mg5, media_type: text/plain}
+  model:
+    url: https://cp3.irmp.ucl.ac.be/projects/feynrules/raw-attachment/wiki/NLOModels/vlq_v4_4fns.ufo.tgz
+    sha256: 48f1375ffef101a22acc11c57701dd7ae5e610973d112b0471e0f7ce8b58cd8c
+    unpack: true
+    media_type: application/x-directory
+  pdf:
+    url: https://lhapdfsets.web.cern.ch/current/NNPDF23_lo_as_0130_qed.tar.gz
+    sha256: 60d3c1df1c31e5840f91f4217163ae30a256b9291a5adc894882e86607ef5d63
+    unpack: true
+    media_type: application/x-directory
+modules:
+  fixture:
+    type: collider.fixture
+    inputs: {events: "${inputs.fixed}", expected: 1}
+  quick:
+    type: collider.analyze
+    timeout_seconds: 7200
+    uses: {program: subject}
+    inputs:
+      settings: "${inputs.settings}"
+      analysis: "${parameters.analysis}"
+      region: "${parameters.region}"
+      seed: "${parameters.seed_cbs}"
+      fixture: "${fixture.sample}"
+  check-count:
+    type: assert.equal
+    inputs: {actual: "${quick.count}", expected: 1}
+  w:
+    type: generate-events
+    uses: {generator: generator}
+    inputs:
+      channel: W
+      process: "${inputs.proc_w}"
+      template: "${inputs.template}"
+      model: "${inputs.model}"
+      pdf: "${inputs.pdf}"
+      events: "${parameters.events}"
+      seed: "${parameters.seed_w}"
+    reuse: true
+  z:
+    type: generate-events
+    uses: {generator: generator}
+    inputs:
+      channel: Z
+      process: "${inputs.proc_z}"
+      template: "${inputs.template}"
+      model: "${inputs.model}"
+      pdf: "${inputs.pdf}"
+      events: "${parameters.events}"
+      seed: "${parameters.seed_z}"
+    reuse: true
+  analyze:
+    type: collider.analyze
+    timeout_seconds: 7200
+    uses: {program: subject}
+    inputs:
+      settings: "${inputs.settings}"
+      analysis: "${parameters.analysis}"
+      region: "${parameters.region}"
+      seed: "${parameters.seed_cbs}"
+      samples: {W: "${w.sample}", Z: "${z.sample}"}
+    resources: {cores: 1, memory: 8G, time: 2h}
+  normalize:
+    type: collider.normalize
+    inputs: {summary: "${analyze.summary}"}
+cases:
+  smoke:
+    title: Read one fixed HepMC event and verify the CBS report
+    target: check-count
+    evidence: ["${quick.config}", "${quick.result}"]
+  signal:
+    title: Measure ATLAS SR yield and efficiency from W and Z
+    target: normalize
+    evidence:
+      - "${w.sample}"
+      - "${z.sample}"
+      - "${analyze.config}"
+      - "${analyze.result}"
+      - "${normalize.metrics}"
+    observe:
+      yield:
+        from: "${normalize.metrics}"
+        pointer: /yield
+        uncertainty_pointer: /yield_error
+        unit: events
+        compare: record
+      efficiency:
+        from: "${normalize.metrics}"
+        pointer: /metrics/efficiency/value
+        uncertainty_pointer: /metrics/efficiency/error
+        unit: "1"
+        compare: record
+plans:
+  check: [smoke]
+  physics: [signal]
+execution: {require: complete, max_concurrency: 2}

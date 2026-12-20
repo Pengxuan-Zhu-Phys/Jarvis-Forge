@@ -17,7 +17,7 @@ import yaml
 
 from . import checker, env_runtime
 from .storage import ForgeError, identifier
-from .suite import UniqueLoader
+from .recipe_values import UniqueLoader
 
 
 CARD_FIELDS = frozenset({"schema_version", "kind", "id", "project", "environment", "checks", "groups",

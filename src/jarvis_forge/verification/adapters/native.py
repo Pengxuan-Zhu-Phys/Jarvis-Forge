@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+import json
 import os
 from pathlib import Path
 import shutil
@@ -70,6 +71,36 @@ def junit_cases(data, expected, disabled=()):
     return rows
 
 
+def _receipts(directory, expected, rows, skips):
+    """Never infer a native result from the batch exit or an empty log."""
+    files = {}
+    progress = directory / "items.jsonl"
+    with progress.open("x", encoding="utf-8") as events:
+        for i, name in enumerate(expected, 1):
+            row = rows[name]
+            if row["status"] == "skipped" and name in skips and skips[name] == row.get("reason"):
+                row["allowed"] = True
+            folder = directory / "items" / f"{i:04d}-test"
+            folder.mkdir(parents=True)
+            logs = {}
+            if "phases" in row:
+                # pytest reports cumulative capture on the final phase.
+                for key in ("stdout", "stderr"):
+                    logs[key] = row["phases"][-1].get(key)
+            else:
+                logs["stdout"] = row.get("log")
+            for kind, text in logs.items():
+                if text is not None:
+                    (folder / f"{kind}.log").write_text(text, encoding="utf-8")
+            write_json(folder / "result.json", {"id": name, **row})
+            for file in folder.iterdir():
+                files[file.relative_to(directory).as_posix()] = file_digest(file)
+            print(json.dumps({"id": name, "completed": i, "total": len(rows), "status": row["status"]}),
+                  file=events, flush=True)
+    files[progress.name] = file_digest(progress)
+    return files
+
+
 class CTest:
     capability = "ctest.run"
     tool = "command"
@@ -97,7 +128,10 @@ class CTest:
 
     def reject(self, call):
         try:
-            _unique(call["inputs"]["tests"])
+            tests = _unique(call["inputs"]["tests"])
+            for name, reason in call["inputs"].get("allow_skips", {}).items():
+                if name not in tests or not isinstance(reason, str) or not reason.strip():
+                    raise ValueError("Declare an exact skip reason for a known native test.")
         except ValueError as exc:
             return {"code": "native.scope", "message": str(exc)}
         return None
@@ -188,6 +222,16 @@ class CTest:
             failed = any(item["status"] in {"failed", "error"} for item in rows.values())
             if code != (self.failure_code if failed else 0):
                 raise ValueError(f"Native process exit {code} contradicts its report.")
+            if self.capability == "pytest.run":
+                progress = directory / "progress.jsonl"
+                if progress.is_symlink() or not progress.is_file():
+                    raise ValueError("Missing native completion events.")
+                events = [strict_loads(line) for line in progress.read_text().splitlines()]
+                _scope([e["id"] for e in events], expected)
+                if any(e["completed"] != n or e["total"] != len(expected) for n, e in enumerate(events, 1)):
+                    raise ValueError("Invalid native completion events.")
+                files[progress.name] = file_digest(progress)
+            files.update(_receipts(directory, expected, rows, inputs.get("allow_skips", {})))
             response = result_document(request, "succeeded", {"exit": code, "results": rows}, [])
         except (OSError, ValueError, TypeError, AttributeError, KeyError, ElementTree.ParseError) as exc:
             response = result_document(request, "failed", {}, [{"code": "native.report", "message": str(exc)}])
@@ -210,12 +254,20 @@ path = pathlib.Path(sys.argv[1])
 discover = sys.argv[2] == "collect"
 items, phases = [], {}
 class Capture:
+    completed = 0
     def pytest_collection_finish(self, session):
         items.extend(item.nodeid for item in session.items)
     def pytest_runtest_logreport(self, report):
+        if report.when == "teardown":
+            self.completed += 1
+            with (path.parent / "progress.jsonl").open("a", encoding="utf-8") as progress:
+                print(json.dumps({"completed": self.completed,
+                                  "total": len(items), "id": report.nodeid}), file=progress)
         phases.setdefault(report.nodeid, []).append({
             "when": report.when, "outcome": report.outcome,
-            "reason": str(report.longrepr) if report.longrepr else "",
+            "reason": (str(report.longrepr[2]).removeprefix("Skipped: ")
+                       if report.skipped and isinstance(report.longrepr, tuple)
+                       else str(report.longrepr) if report.longrepr else ""),
             "stdout": report.capstdout, "stderr": report.capstderr})
 args = ["-p", "no:cacheprovider", "-q"]
 rc = pytest.main(args + (["--collect-only"] if discover else []), plugins=[Capture()])
@@ -256,4 +308,6 @@ class Pytest(CTest):
                 raise ValueError(f"Incomplete pytest phases for {name}.")
             status = "failed" if "failed" in outcomes else "skipped" if "skipped" in outcomes else "passed"
             rows[name] = {"status": status, "phases": stages}
+            if status == "skipped":
+                rows[name]["reason"] = next(p["reason"] for p in stages if p["outcome"] == "skipped")
         return rows

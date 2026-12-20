@@ -8,7 +8,6 @@ from pathlib import Path
 import platform
 import shlex
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -18,25 +17,9 @@ from . import __version__
 from .environment import VARIABLES, probe_command
 from .environment_registry import verify as verify_environment
 from .paths import named_path
+from .process_groups import stop as _stop
 from .storage import ForgeError, ForgeHome, digest, new_id, now, read_json, write_json
 from .suite import load_suite, make_plan
-
-
-def _stop(process: subprocess.Popen) -> None:
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    try:
-        process.wait(timeout=1)
-    except subprocess.TimeoutExpired:
-        pass
-    # A child may have survived its parent, so always finish the owned group.
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    process.wait()
 
 
 def _artifact(source: Path, cwd: Path, destination: Path) -> dict:

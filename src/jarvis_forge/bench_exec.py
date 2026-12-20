@@ -19,7 +19,7 @@ import yaml
 from .package_operations import verified_archive
 from .paths import record_path, metadata
 from .storage import ForgeError, identifier, now, read_json, write_json, write_text
-from .suite import UniqueLoader
+from .recipe_values import UniqueLoader
 
 
 EXECUTOR_FIELDS = {"kind", "partition", "account", "max_queued", "array_limit", "data_root",

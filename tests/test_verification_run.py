@@ -489,7 +489,7 @@ def test_unmet_version_and_unsupported_capability_do_not_start(tmp_path):
     real_adapter = schedule.adapter_for
 
     def hidden(name):
-        if name == "command.run":
+        if name["capability"] == "command.run":
             return None
         return real_adapter(name)
 

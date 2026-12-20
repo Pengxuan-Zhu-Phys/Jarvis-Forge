@@ -247,16 +247,22 @@ def run(ctx: typer.Context,
 
 def history(ctx: typer.Context,
             record: Optional[str] = typer.Option(None, "--record", help="Filter verification runs by record name."),
+            step: Optional[str] = typer.Option(None, "--step", help="Read metrics for one module instance."),
+            projects: Optional[list[Path]] = typer.Option(None, "--project", help="Include a local project. Repeat to combine histories."),
             plan: Optional[str] = typer.Option(None, "--plan", help="Filter verification runs by plan."),
             case: Optional[str] = typer.Option(None, "--case", help="Select one recorded case."),
             item: Optional[str] = typer.Option(None, "--item", help="Show the history of one observation."),
             suite: Optional[str] = typer.Option(None, "--suite", help="Filter by stable suite ID.", metavar="<str>")):
     """List all runs, including failed or unfinished runs."""
-    if any(arg is not None for arg in (record, plan, case, item)):
+    if any(arg is not None for arg in (record, plan, case, item, step, projects)):
         if suite is not None:
             raise ForgeError("Use verification filters separately from --suite.")
         from .verification import library
-        emit(ctx, "history", runs=library.history(Path.cwd(), record=record, plan=plan, case=case, item=item))
+        rows = []
+        for path in dict.fromkeys(p.resolve() for p in projects or [Path.cwd()]):
+            for row in library.history(path, record=record, plan=plan, case=case, item=item, step=step):
+                rows.append({**row, "project": str(path)} if projects else row)
+        emit(ctx, "history", runs=rows)
         return
     runs = ctx.obj.home.history(suite)
     if suite is None:

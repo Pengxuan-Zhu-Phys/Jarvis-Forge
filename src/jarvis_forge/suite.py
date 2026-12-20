@@ -6,7 +6,6 @@ from importlib.resources import files
 import json
 import math
 from pathlib import Path
-import re
 import shutil
 import sys
 
@@ -16,23 +15,7 @@ import yaml
 from .paths import named_path
 from .storage import ForgeError, ForgeHome, digest
 from .environment_registry import show as registered_environment
-
-
-class UniqueLoader(yaml.SafeLoader):
-    pass
-
-
-def _mapping(loader, node):
-    result = {}
-    for key_node, value_node in node.value:
-        key = loader.construct_object(key_node)
-        if not isinstance(key, str) or key in result:
-            raise ForgeError(f"Duplicate or non-string YAML key: {key!r}.")
-        result[key] = loader.construct_object(value_node)
-    return result
-
-
-UniqueLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
+from .recipe_values import UniqueLoader, expand
 
 
 def load_suite(path: Path) -> dict:
@@ -75,15 +58,6 @@ def load_suite(path: Path) -> dict:
             pending.remove(step)
     return {"path": str(path), "text": text, "sha256": digest(path),
             "config": config, "ordered": ordered}
-
-
-def expand(text: str, bindings: dict[str, str]) -> str:
-    def replace(match):
-        key = match.group(1)
-        if key not in bindings:
-            raise ForgeError(f"Unknown placeholder: ${{{key}}}")
-        return bindings[key]
-    return re.sub(r"\$\{([^}]+)\}", replace, text)
 
 
 def make_plan(suite: dict, run_dir: Path, home: ForgeHome | None = None, environment_name: str | None = None, *, materialize=False) -> dict:
