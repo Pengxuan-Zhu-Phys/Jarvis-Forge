@@ -24,6 +24,17 @@ def _folder(profile):
 
 
 @contextmanager
+def registering(run, profile):
+    """Keep a lifecycle lease through the run, excluding writers only while taking its snapshot."""
+    from . import build_apps
+    from .scope_locks import lease
+
+    run.enter_context(lease(profile))
+    with build_apps.reading(profile):
+        yield
+
+
+@contextmanager
 def hold(profile, record, owner):
     """Keep the software of one record. The caller excludes writers while this starts."""
     folder = _folder(profile)

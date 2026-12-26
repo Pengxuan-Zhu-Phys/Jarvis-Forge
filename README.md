@@ -89,7 +89,11 @@ echo "$OMP_NUM_THREADS"
 jforge env use default
 ```
 
-The profile stores installed software. Each recipe selects the packages, apps and variables to load. Installing a recipe keeps your current selection. Use `--env study` with `jforge test run` or `jforge bench run` to select it for just one run. Repeating the install after editing the local file updates the environment. Official environment recipes are distributed separately.
+The profile stores installed software. Each recipe selects the packages, apps and variables to load. Installation preserves the current selection and reuses compatible builds. Edit a local recipe and run `jforge env install ./env.yaml` again to update it. With a verified catalog, `jforge env fetch NAME DIR` creates an editable copy. Give it a new name to keep both versions. Preview catalog upgrades with `jforge env upgrade --dry-run`. Local edits stay under your control.
+
+Use `--env study` with `jforge test run` or `jforge bench run` for one run. Test discovery, tests, benchmarks and playlist workers protect their managed software during execution. Queued jobs recheck the selected environment at startup. If it changed, review the change and resubmit. Concurrent Forge operations can still work on unrelated software.
+
+Use `jforge env show study --path` to print the activation path. If the entry is missing, inspect `jforge env repair study --dry-run` and repeat without `--dry-run` to regenerate it from the installed records. Preview `jforge env remove study --dry-run` to see which references would be released. Removal keeps the source YAML and shared installations. Wait for any listed runs to finish before reclaiming their software.
 
 Forge solves the native requirements of the selected applications and environments together before installation. If an existing Spack root blocks an environment, inspect the preview and its owners. Use `jforge env install ./env.yaml --reselect NAME --dry-run` to preview changing an environment-owned root. Repeat without `--dry-run` to apply the plan. Explicit package selections and protected prefixes stay in place.
 

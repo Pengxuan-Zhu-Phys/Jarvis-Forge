@@ -381,6 +381,11 @@ def _observe_test(home, work, unit, acceptance_id):
 
 
 def _steps(home, directory, unit, fresh, jobs):
+    with env_runtime.Run(home, f"playlist {directory.parent.name}/{directory.name}") as run:
+        return _execute_unit(home, directory, unit, fresh, jobs, run)
+
+
+def _execute_unit(home, directory, unit, fresh, jobs, run):
     source = unit["source"]
     if source["kind"] == "bench":
         from . import playlist_bench
@@ -411,7 +416,9 @@ def _steps(home, directory, unit, fresh, jobs):
             name = unit["environment"]
             record = env_runtime.resolve(home, name)
             env_runtime.check(unit.get("environment_binding"), env_runtime.binding(name, record))
-            env = env_runtime.capture(home, name, record)
+            env = run.activate(name, record)
+        else:
+            run.inherit()
     code = _invoke(argv, directory, unit["root"], env, test=test,
                    observe=(lambda: _observe_test(home, directory, unit, acceptance_id)) if test else None)
     if code in (130, -signal.SIGINT) or (directory.parent / "cancel").exists():
@@ -425,11 +432,11 @@ def _steps(home, directory, unit, fresh, jobs):
             from . import testing_run
             testing_run.summarize(home, acceptance_id, missing_ok=True)
             _observe_test(home, directory, unit, acceptance_id)
-        run = value["runs"][0]
+        result = value["runs"][0]
         rows = {item["id"]: {"status": item["status"], "seconds": item.get("duration_seconds"),
-                             "reason": item.get("reason"), "run_id": run.get("run_id"),
+                             "reason": item.get("reason"), "run_id": result.get("run_id"),
                              "counts": item.get("counts"), "reused_from": item.get("reused_from")}
-                for item in run.get("steps", [])}
+                for item in result.get("steps", [])}
     else:
         value = read_json(directory / "result.json")
         rows = _command_rows(value.get("cases"), ids)

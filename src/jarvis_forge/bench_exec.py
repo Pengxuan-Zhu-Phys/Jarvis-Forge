@@ -208,8 +208,10 @@ def exec_task(run_dir, task_id):
     repeat = next(item for item in unit["repeats"] if item["index"] == index)
     root = bench._step_dir(prepared, case_name, step_name)
     work_root = root.with_name(root.name + ".new") if unit["replace"] else root
-    env = bench._base_environment(prepared)
-    status = bench._run_repeat(home, run_dir, prepared, case, step, unit, repeat, work_root, env, None)
+    from . import env_runtime
+    with env_runtime.Run(home, f"bench {run_dir.name} / {task_id}") as run:
+        env = bench._base_environment(prepared, run)
+        status = bench._run_repeat(home, run_dir, prepared, case, step, unit, repeat, work_root, env, None)
     if status != "passed":
         raise SystemExit(1)
 

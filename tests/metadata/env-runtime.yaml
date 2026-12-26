@@ -1,0 +1,117 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: environment-recipes
+  preconditions: Disposable profile with simulated package storage, local catalogs and small CMake projects.
+definitions:
+- id: forge.env.run-consumers
+  title: Protection across child processes
+  purpose: Keep the effective binding alive while a consumer runs.
+  binding: {adapter: pytest, selector: 'tests/test_env_runs.py::test_workers_hold_the_binding_until_the_child_finishes'}
+  scenario:
+    inputs: {environment: 'Managed recipe and a child that probes the file lock'}
+    action: Run a checker, test, discovery or playlist worker and inspect the lock from the child.
+  criteria:
+  - {id: contract, expected: 'Exactly one live owner protects the recipe and releases it on completion.', verification: automated}
+  failure_meaning: A reader can lose installed software or leave a stale reservation.
+  limitations: ['Local processes only.']
+- id: forge.env.run-bench
+  title: Benchmark execution and verification
+  purpose: Cover both controller and independently started tasks.
+  binding: {adapter: pytest, selector: 'tests/test_env_runs.py::test_bench_run_verify_and_array_task_hold_only_during_execution'}
+  scenario:
+    inputs: {environment: 'Reusable benchmark with a verifier and a saved array task'}
+    action: Plan the case, run it, verify it and enter the worker separately.
+  criteria:
+  - {id: contract, expected: 'Planning takes no pin and each execution owns its software through the child.', verification: automated}
+  failure_meaning: A verifier or a detached task can lose its dependencies.
+  limitations: ['Calls the task entry point without a scheduler.']
+- id: forge.env.run-removal
+  title: Unregister during a failed run
+  purpose: Preserve used software without blocking unrelated changes.
+  binding: {adapter: pytest, selector: 'tests/test_env_runs.py::test_concurrent_removal_keeps_only_the_running_closure'}
+  scenario:
+    inputs: {environment: 'Two packages and a child acting as a concurrent writer'}
+    action: Unregister the environment and check removal rights before and after the child fails.
+  criteria:
+  - {id: contract, expected: 'The bound package stays protected until exit and unrelated software remains removable.', verification: automated}
+  failure_meaning: A writer could invalidate a running test or be blocked too broadly.
+  limitations: ['Uses the package lifecycle guard with simulated storage.']
+- id: forge.env.run-startup
+  title: Release on activation failure
+  purpose: Protect startup and unwind a failed capture.
+  binding: {adapter: pytest, selector: 'tests/test_env_runs.py::test_capture_failure_releases_the_pin'}
+  scenario:
+    inputs: {environment: 'A managed activation that raises an error'}
+    action: Fail capture while inspecting the live owner.
+  criteria:
+  - {id: contract, expected: 'The pin exists during capture and no owner remains after the failure.', verification: automated}
+  failure_meaning: Failed activation leaks a reservation or leaves a race during startup.
+  limitations: ['The capture failure is injected.']
+- id: forge.env.run-inherit
+  title: Protect an inherited activation
+  purpose: Recognize a sourced managed shell and reject a stale generation.
+  binding: {adapter: pytest, selector: 'tests/test_env_runs.py::test_inherited_shell_is_protected_without_reactivation'}
+  scenario:
+    inputs: {environment: 'A recipe entry and a test without an explicit environment'}
+    action: Run with inherited activation data, replace the recipe and retry.
+  criteria:
+  - {id: contract, expected: 'The initial child sees a live owner and a stale generation cannot run.', verification: automated}
+  failure_meaning: An inherited entry can be mistaken for a different installation.
+  limitations: ['Covers exported Forge metadata in a local process.']
+- id: forge.env.run-software
+  title: Direct benchmark software
+  purpose: Protect explicit package and build requests without a named recipe.
+  binding: {adapter: pytest, selector: 'tests/test_env_runs.py::test_direct_bench_software_pins_the_selected_roots'}
+  scenario:
+    inputs: {environment: 'A direct package or CMake installation alongside unrelated software'}
+    action: Check removal or rebuild during execution and re-open a saved task after an in-place replacement.
+  criteria:
+  - {id: contract, expected: 'Only the selected software is protected and a changed installation blocks resume.', verification: automated}
+  failure_meaning: Direct software escapes protection or blocks the entire profile.
+  limitations: ['Uses a probe in place of the benchmark chain.']
+- id: forge.env.run-queue
+  title: Revalidate queued benchmark bindings
+  purpose: Detect changes between playlist dispatch and child startup.
+  binding: {adapter: pytest, selector: 'tests/test_env_runs.py::test_queued_bench_rechecks_the_submitted_binding_inside_the_worker'}
+  scenario:
+    inputs: {environment: 'Frozen playlist binding followed by a recipe update'}
+    action: Run the playlist through the CLI child, then start a new worker with the old fingerprint after an update.
+  criteria:
+  - {id: contract, expected: 'The first worker holds the binding and the next rejects the change before activation.', verification: automated}
+  failure_meaning: A queued job could silently change software.
+  limitations: ['Exercises the worker boundary locally.']
+- id: forge.env.life-catalog
+  title: Catalog and editable copies
+  purpose: Check reuse and independence over one continuous installation history.
+  binding: {adapter: pytest, selector: 'tests/test_env_lifecycle.py::test_catalog_and_local_copies_share_builds_but_upgrade_independently'}
+  scenario:
+    inputs: {environment: 'Local release index, two CMake apps and an edited recipe'}
+    action: Fetch, edit, preview, install twice, switch, repair, upgrade and remove.
+  criteria:
+  - {id: contract, expected: 'Installations share compatible builds, previews preserve state and upgrade preserves the local file.', verification: automated}
+  failure_meaning: A lifecycle operation broke reuse, source ownership or selection.
+  limitations: ['Uses local release files and a simulated package backend.']
+- id: forge.env.life-existing
+  title: Existing profile compatibility
+  purpose: Preserve registered scripts and direct requests in a shared profile.
+  binding: {adapter: pytest, selector: 'tests/test_env_lifecycle.py::test_existing_script_and_direct_installs_remain_independent'}
+  scenario:
+    inputs: {environment: 'An existing script, direct package and build, and a named environment'}
+    action: Switch entries, add direct software, unregister the recipe and return to the script.
+  criteria:
+  - {id: contract, expected: 'The script revision and direct roots survive and named activation stays isolated.', verification: automated}
+  failure_meaning: Selection or removal changed independently owned software.
+  limitations: ['Does not edit a login file or install system packages.']
+- id: forge.env.life-cli
+  title: Command help and invalid requests
+  purpose: Check CLI availability and side effects on bad requests.
+  binding: {adapter: pytest, selector: 'tests/test_env_lifecycle.py::test_command_help_and_invalid_requests_do_not_change_the_profile'}
+  scenario:
+    inputs: {environment: 'Initialized profile, invalid options, missing objects and a malformed index'}
+    action: Read every environment help page and submit invalid requests through the CLI.
+  criteria:
+  - {id: contract, expected: 'Help succeeds, invalid requests report usage errors and profile contents remain unchanged.', verification: automated}
+  failure_meaning: An invalid invocation changes state or reports an ambiguous failure.
+  limitations: ['Checks local parser and service failures without network access.']

@@ -66,7 +66,7 @@ def test_recipe_exports_reach_test_process_without_caller_secrets(setting, monke
     assert subprocess.check_output(probe, env=env) == subprocess.check_output(probe)
 
 
-def queued(setting, monkeypatch, kind):
+def queued(setting, monkeypatch, kind, *, argv=None):
     root = setting.path
     folder = root / "library"
     folder.mkdir()
@@ -79,6 +79,11 @@ default_profile: daily
 checks:
   - {id: sample, argv: [echo, ok], cache: false}
 """)
+    if argv:
+        card = root / "checks.yaml"
+        config = yaml.safe_load(card.read_text())
+        config["checks"][0]["argv"] = argv
+        card.write_text(yaml.safe_dump(config))
     source = {"id": "demo", "kind": kind}
     if kind == "test":
         source["path"] = "checks.yaml"

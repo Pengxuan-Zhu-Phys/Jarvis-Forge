@@ -2,6 +2,7 @@
 
 ## 1.2.13 (unreleased)
 
+- Protect packages and application builds while tests, discovery, benchmarks and playlist workers use them. Queued benchmarks check the submitted environment again when the worker starts.
 - Stage and validate environment catalogs offline against build and package manifests. Recheck cached recipes on update and retain resource requirements for unedited copies obtained with `env fetch`.
 - Plan native dependencies together across application builds, environment recipes and selected project records. Spack installations reuse the selected part of the joint lock at each step.
 - Inspect conflicting locked choices in the environment preview. Use `env install --reselect PACKAGE` to request a compatible replacement for an environment-owned root while retaining protected installations.

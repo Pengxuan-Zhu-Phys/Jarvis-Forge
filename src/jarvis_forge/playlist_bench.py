@@ -56,7 +56,9 @@ def run(home, directory, unit, jobs, invoke):
         argv.extend(["--case", name])
     if unit["environment"]:
         argv.extend(["--env", unit["environment"]])
-    code = invoke(argv, directory, unit["root"], os.environ.copy(), test=True)
+    env = {**os.environ, "JFORGE_PLAYLIST_JOB": directory.parent.name,
+           "_JFORGE_PLAYLIST_BENCH_BINDING": fingerprint(unit["environment_binding"])}
+    code = invoke(argv, directory, unit["root"], env, test=True)
     if (directory.parent / "cancel").exists() or code == 130:
         return {name: {"status": "interrupted", "reason": "Cancelled."} for name in names}
     result = read_json(directory / "test.json")

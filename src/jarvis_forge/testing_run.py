@@ -652,6 +652,8 @@ class _CardRun:
         self.log(message, level=level)
 
     def execute(self):
+        from . import env_runtime
+
         card, directory = self.card, self.directory
         directory.mkdir(parents=True)
         self.source = Source(self.project)
@@ -675,8 +677,9 @@ class _CardRun:
         self.log = ProcessLog(directory / "checker.log", "Jarvis-Forge.Test", self.progress)
         interrupted = False
         try:
-            self._prepare()
-            self._steps()
+            with env_runtime.Run(self.home, f"test {self.run_id}") as run:
+                self._prepare(run)
+                self._steps()
         except KeyboardInterrupt:
             interrupted = True
             self.result.update(status="interrupted", error="Interrupted.")
@@ -721,7 +724,7 @@ class _CardRun:
         feature = self._owning_feature(group_id)
         return feature is not None and feature["id"] in self.request.get("features", [])
 
-    def _prepare(self):
+    def _prepare(self, run):
         from .test_metadata import project_metadata
         if project_metadata(self.project)["digest"] != self.test_metadata["digest"]:
             raise ForgeError("Metadata changed while preparing the run. Run again.", code=409)
@@ -729,7 +732,7 @@ class _CardRun:
         previous_origin = None if self.previous is None else (self.previous["request"].get("environment") or {})
         environment, observed, origin, script, name = checker.prepare_environment(
             self.home, self.directory, card["environment"], Path(card["path"]).parent, self.plan["environment_name"],
-            expected_binding=os.environ.get("_JFORGE_PLAYLIST_BINDING"), previous_origin=previous_origin)
+            expected_binding=os.environ.get("_JFORGE_PLAYLIST_BINDING"), previous_origin=previous_origin, run=run)
         self.environment, self.observed, self.origin, self.script = environment, observed, origin, script
         self.python = observed.get("python", {})
         if not self.python.get("path"):

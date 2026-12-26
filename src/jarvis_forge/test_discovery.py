@@ -83,12 +83,24 @@ def discover_card(home,target,*,profile=None,groups=(),environment_name=None,wor
     prepared=testing_run.preflight(home,target,profile=profile,groups=groups,environment_name=environment_name,
                                    features=features,feature_set=feature_set)
     if len(prepared['plans'])!=1:raise ForgeError('Discover one project card at a time; select the project in its library.')
-    plan=prepared['plans'][0];card=plan['card'];project=Path(card['project']);metadata=test_metadata.project_metadata(project)
-    if work is None:work=home.root/'test-discoveries'/new_id('discovery',root=home.root/'test-discoveries')
-    work=Path(work);work.mkdir(parents=True,exist_ok=True)
-    before=testing_run.Source(project).identity()
-    environment,observed,origin,script,name=checker.prepare_environment(home,work,card['environment'],Path(card['path']).parent,plan['environment_name'],
-                                                                            expected_binding=expected_binding)
+    if work is None:
+        root = home.root / "test-discoveries"
+        work = root / new_id("discovery", root=root)
+    work = Path(work)
+    work.mkdir(parents=True, exist_ok=True)
+    with env_runtime.Run(home, f"test discovery {work.name}") as run:
+        return _collect(home, prepared, work, expected_binding, run)
+
+
+def _collect(home, prepared, work, expected_binding, run):
+    plan = prepared["plans"][0]
+    card = plan["card"]
+    project = Path(card["project"])
+    metadata = test_metadata.project_metadata(project)
+    before = testing_run.Source(project).identity()
+    environment, observed, origin, script, name = checker.prepare_environment(
+        home, work, card["environment"], Path(card["path"]).parent, plan["environment_name"],
+        expected_binding=expected_binding, run=run)
     python=observed.get('python',{}).get('path')
     if not python:raise ForgeError('The selected discovery environment has no Python.',code=1)
     inputs_before=selection_identity(card,plan['selection'])

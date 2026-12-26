@@ -1,7 +1,6 @@
 """Declared-input regression selection with successful evidence reuse."""
 
 from pathlib import Path
-import json
 import math
 import shutil
 import sys
@@ -126,7 +125,7 @@ def input_manifest(project, patterns):
 
 
 def prepare_environment(home, directory, environment_config, card_dir, environment_name=None, *,
-                        expected_binding=None, previous_origin=None):
+                        expected_binding=None, previous_origin=None, run=None):
     """Capture the selected environment once per run; return (environment, observed, origin, script, name)."""
     name = environment_name or environment_config.get("name")
     profile = shell = None
@@ -142,7 +141,14 @@ def prepare_environment(home, directory, environment_config, card_dir, environme
         env_runtime.check(expected_binding, builds.fingerprint(origin))
     if previous_origin is not None and (previous_origin.get("identity") or origin.get("identity")):
         env_runtime.check(previous_origin, origin)
-    captured = env_runtime.capture(home, name, profile, revision=revision) if profile else cmake.capture(shell)
+    if profile and run is not None:
+        captured = run.activate(name, profile, revision=revision)
+    elif profile:
+        captured = env_runtime.capture(home, name, profile, revision=revision)
+    else:
+        if run is not None:
+            run.inherit()
+        captured = cmake.capture(shell)
     variables = environment_config.get("variables", {})
     # Never persist the whole caller environment. Keep explicit exports even
     # when their values happen to match the caller's.
@@ -276,7 +282,7 @@ def run_check(home, check, context, step_dir, *, cached, prerequisites, full, ru
 def run(home, path, *, full=False, selected=(), environment_name=None, jobs=1, progress=None):
     home.require_initialized()
     loaded = load(path)
-    config, project = loaded["config"], Path(loaded["project"])
+    config = loaded["config"]
     wanted = set(selected) if selected else {c["id"] for c in loaded["ordered"]}
     ids = {c["id"] for c in loaded["ordered"]}
     if wanted - ids:
@@ -290,8 +296,15 @@ def run(home, path, *, full=False, selected=(), environment_name=None, jobs=1, p
     request = {"kind": "checker", "run_id": run_id, "suite_id": config["id"], "started_at": now(), "full": full}
     write_json(directory / "request.json", request)
     (directory / "checker.yaml").write_text(loaded["text"])
+    with env_runtime.Run(home, f"checker {run_id}") as run:
+        return _execute(home, loaded, wanted, request, directory, jobs, progress, environment_name, run)
+
+
+def _execute(home, loaded, wanted, request, directory, jobs, progress, environment_name, run):
+    config, project = loaded["config"], Path(loaded["project"])
+    run_id, full = request["run_id"], request["full"]
     environment, observed, origin, env_script, name = prepare_environment(
-        home, directory, config.get("environment", {}), Path(loaded["path"]).parent, environment_name)
+        home, directory, config.get("environment", {}), Path(loaded["path"]).parent, environment_name, run=run)
     context = {"project": project, "card_dir": Path(loaded["path"]).parent, "environment": environment,
                "environment_origin": origin, "observed": observed, "env_script": env_script,
                "environment_name": name, "jobs": jobs, "run_dir": directory}

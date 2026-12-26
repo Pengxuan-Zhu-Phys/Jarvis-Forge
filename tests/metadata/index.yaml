@@ -26,6 +26,7 @@ documents:
 - spack-integration.yaml
 - env-recipes.yaml
 - env-assets.yaml
+- env-runtime.yaml
 - dependency-planning.yaml
 - verification.yaml
 - verification-run.yaml

@@ -161,14 +161,12 @@ def use(home, profile, binding, owner):
     wants to remove or rebuild the same software.
     """
     from contextlib import ExitStack
-    from . import build_apps, env_pins
+    from . import env_pins
     from .apt_profiles import using_profile
-    from .scope_locks import lease
 
     name = binding["name"]
     with ExitStack() as run, using_profile(home, profile):
-        run.enter_context(lease(profile))
-        with build_apps.reading(profile):  # No writer is between its check and its change while the pin appears.
+        with env_pins.registering(run, profile):
             found = env_runtime.resolve(home, name)
             env_runtime.check(binding, env_runtime.binding(name, found))
             if found["kind"] == instances.DEFAULT:

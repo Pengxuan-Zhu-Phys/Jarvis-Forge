@@ -78,12 +78,9 @@ class Owners:
         return [], None
 
 
-def _before_activation(environment):
-    """Undo the exports of an activated profile, keeping what the user changed later."""
-    result = dict(environment)
-    snapshot = result.pop("_JFORGE_PROFILE_BUILD_ENV", None)
-    if not snapshot:
-        return result
+def activation_snapshot(environment):
+    """Read the two sets of exported values recorded by a managed shell entry."""
+    snapshot = environment["_JFORGE_PROFILE_BUILD_ENV"]
     try:
         before, after = (json.loads(line) for line in snapshot.splitlines())
         if any(
@@ -99,6 +96,15 @@ def _before_activation(environment):
             "Cannot read the active profile environment.",
             hint="Reload the profile in a fresh shell and retry.",
         ) from exc
+    return before, after
+
+
+def _before_activation(environment):
+    """Undo the exports of an activated profile, keeping what the user changed later."""
+    result = dict(environment)
+    if not result.pop("_JFORGE_PROFILE_BUILD_ENV", None):
+        return result
+    before, after = activation_snapshot(environment)
     for key in before.keys() | after.keys():
         old, applied, current = before.get(key), after.get(key), result.get(key)
         if old == applied:

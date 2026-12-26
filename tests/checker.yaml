@@ -122,6 +122,13 @@ groups:
   inputs:
   - src/jarvis_forge/checker*.py
   - src/jarvis_forge/env_runtime.py
+  - src/jarvis_forge/env_service.py
+  - src/jarvis_forge/env_pins.py
+  - src/jarvis_forge/scope_locks.py
+  - src/jarvis_forge/build_apps.py
+  - src/jarvis_forge/apt_profiles.py
+  - src/jarvis_forge/app_dependencies.py
+  - src/jarvis_forge/unified_profiles.py
   - src/jarvis_forge/environment_registry.py
   - src/jarvis_forge/env_instances.py
   - src/jarvis_forge/build_environment.py
@@ -230,6 +237,8 @@ groups:
   - tests/test_env_catalog.py
   - tests/test_env_assets.py
   - tests/test_env_consumers.py
+  - tests/test_env_runs.py
+  - tests/test_env_lifecycle.py
   - tests/test_dependency_planning.py
   - tests/test_env_plans.py
   - tests/test_env_transactions.py
@@ -307,6 +316,13 @@ groups:
   - tests/env_fixtures.py
   - tests/metadata/env-recipes.yaml
   - tests/metadata/env-assets.yaml
+  - tests/metadata/env-runtime.yaml
+  - src/jarvis_forge/scope_locks.py
+  - src/jarvis_forge/environment_registry.py
+  - src/jarvis_forge/apt_profiles.py
+  - src/jarvis_forge/playlist_commands.py
+  - src/jarvis_forge/playlist_bench.py
+  - src/jarvis_forge/profile_entry.py
   - tests/fixtures/envs/envs.json
   - tests/test_homebrew_backend.py
   - tools/build*assets.py
@@ -419,6 +435,15 @@ groups:
   - examples/cbs-test-atlas/**/*.yaml
   - examples/cbs-test-atlas/**/*.hepmc.gz
   - src/jarvis_forge/env_runtime.py
+  - src/jarvis_forge/env_service.py
+  - src/jarvis_forge/env_pins.py
+  - src/jarvis_forge/scope_locks.py
+  - src/jarvis_forge/build_apps.py
+  - src/jarvis_forge/apt_profiles.py
+  - src/jarvis_forge/app_dependencies.py
+  - src/jarvis_forge/unified_profiles.py
+  - src/jarvis_forge/bench*.py
+  - src/jarvis_forge/test_discovery.py
   - src/jarvis_forge/environment_registry.py
   - src/jarvis_forge/env_instances.py
   - src/jarvis_forge/build_environment.py
@@ -453,6 +478,13 @@ groups:
   inputs:
   - src/jarvis_forge/bench*.py
   - src/jarvis_forge/env_runtime.py
+  - src/jarvis_forge/env_service.py
+  - src/jarvis_forge/env_pins.py
+  - src/jarvis_forge/scope_locks.py
+  - src/jarvis_forge/build_apps.py
+  - src/jarvis_forge/apt_profiles.py
+  - src/jarvis_forge/app_dependencies.py
+  - src/jarvis_forge/unified_profiles.py
   - src/jarvis_forge/environment_registry.py
   - src/jarvis_forge/env_instances.py
   - src/jarvis_forge/build_environment.py
@@ -592,6 +624,9 @@ groups:
   - src/jarvis_forge/env_instances.py
   - src/jarvis_forge/env_recipes.py
   - src/jarvis_forge/env_service.py
+  - src/jarvis_forge/scope_locks.py
+  - src/jarvis_forge/build_apps.py
+  - src/jarvis_forge/build_environment.py
   - tests/metadata/verification.yaml
   - tests/metadata/verification-run.yaml
   - tests/metadata/verification-deliver.yaml

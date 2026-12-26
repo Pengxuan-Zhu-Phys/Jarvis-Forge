@@ -160,6 +160,12 @@ def verify(home, path, *, step, profile=None, cases=(), tags=(), environment_nam
         raise ForgeError(f"{step} is a compare step; it runs on every bench run.")
     if not spec.get("verify"):
         raise ForgeError(f"{step} has no verify command.")
+    with env_runtime.Run(home, f"bench verify {prepared['card']['name']}/{step}") as run:
+        return _verify_repeats(prepared, spec, run)
+
+
+def _verify_repeats(prepared, spec, run):
+    step = spec["name"]
     checked = failed = 0
     base = None
     for case in prepared["cases"]:
@@ -172,9 +178,14 @@ def verify(home, path, *, step, profile=None, cases=(), tags=(), environment_nam
             done = _read_done(slot)
             if not done:
                 continue
-            env_runtime.check(done.get("inputs", {}).get("environment"), _binding(prepared))
+            inputs = done.get("inputs", {})
+            env_runtime.check(inputs.get("environment"), _binding(prepared))
+            for name in spec["software"]:
+                item = prepared["software"][name]
+                if item["kind"] in {"package", "build"}:
+                    env_runtime.check(inputs.get("software", {}).get(name), item["id"])
             if base is None:
-                base = _base_environment(prepared)
+                base = _base_environment(prepared, run)
             checked += 1
             bindings = _task_bindings(prepared, case, spec, index, count, slot)
             code, output = _invoke(spec["verify"], bindings, slot, prepared,
@@ -539,6 +550,9 @@ def _prepare(home, path, *, profile, cases, tags, redo, keep, verify_full, envir
     selected, found = bench_cards.select_cases(card, profile=profile, cases=cases, tags=tags)
     _check_flags(card, redo, keep)
     environment = _environment(home, environment_name or card.get("environment"))
+    if intent in {"run", "dry"} and (expected := os.environ.get("_JFORGE_PLAYLIST_BENCH_BINDING")):
+        selected_binding = {k: v for k, v in environment.items() if k != "activation"} if environment["name"] else None
+        env_runtime.check(expected, builds.fingerprint(selected_binding))
     software = _resolve_software(home, card, intent=intent, closure=_software_closure(home, environment))
     bench_cards.check_references(card, found, software)
     profiles = {item["apt_profile"] for item in software.values() if "apt_profile" in item}
@@ -568,9 +582,16 @@ def _prepare(home, path, *, profile, cases, tags, redo, keep, verify_full, envir
     return prepared
 
 
+def _software_binding(prepared):
+    """Concrete installations to recheck when another process resumes this run."""
+    return {name: {"id": item["id"], "path": item["path"]}
+            for name, item in prepared["software"].items() if item["kind"] in {"package", "build"}}
+
+
 def _check_saved_environment(request, prepared):
     if request.get("environment") or request.get("environment_binding") or prepared["environment"].get("name"):
         env_runtime.check(request.get("environment_binding"), _binding(prepared))
+    env_runtime.check(request.get("software_binding", {}), _software_binding(prepared))
 
 
 def _prepare_saved(home, request):
@@ -677,7 +698,7 @@ def _resolve_profile_software(home, name, spec, *, closure=None):
                     continue
                 variants = (row.get("spec") or row.get("provenance", {}).get("spec") or "").split("^", 1)[0]
                 features = re.findall(r"\+([\w-]+)", variants)
-                install_id = row.get("install_id") or row.get("hash")
+                install_id = env_runtime.installation_id(row)
                 item = {"name": name, "kind": "package", "action": "reuse",
                         "path": row["prefix"], "id": f"{backend}:{install_id}",
                         "version": row["version"], "features": features,
@@ -1086,7 +1107,12 @@ def _task_bindings(prepared, case, step, index, count, task, produced=None):
 # Execution
 
 def _execute(home, directory, prepared, *, jobs, progress, retry_failed=False):
-    env = _base_environment(prepared)
+    with env_runtime.Run(home, f"bench {directory.name}") as run:
+        env = _base_environment(prepared, run)
+        _execute_chains(home, directory, prepared, jobs, progress, retry_failed, env)
+
+
+def _execute_chains(home, directory, prepared, jobs, progress, retry_failed, env):
     chains = []
     for case in prepared["cases"]:
         if case.get("skip"):
@@ -1459,15 +1485,21 @@ def _stage(step, bindings, dest, *, write):
     return records
 
 
-def _base_environment(prepared):
+def _base_environment(prepared, run):
     selected = prepared["environment"]
+    if not env_runtime.managed(selected):
+        items = prepared["software"].values()
+        packages = [(item["label"], item["path"], item["artifact"]) for item in items if item["kind"] == "package"]
+        artifacts = [item["artifact"] for item in items if item["kind"] == "build"]
+        run.software(prepared["card"]["name"], packages, artifacts, profile_root=selected.get("apt_profile"))
     if not selected.get("name"):
+        run.inherit()
         return os.environ.copy()
     home, name = prepared["home"], selected["name"]
     record = env_runtime.resolve(home, name)
     expected = {key: value for key, value in _binding(prepared).items() if key != "apt_profile"}
     env_runtime.check(expected, env_runtime.binding(name, record))
-    return env_runtime.capture(home, name, record)
+    return run.activate(name, record)
 
 
 def _command_env(base, prepared, step, case, task, bindings):
@@ -1478,6 +1510,7 @@ def _command_env(base, prepared, step, case, task, bindings):
         for name in step["software"]:
             scripts.extend(prepared["software"][name].get("activation") or [])
     env = dict(base)
+    env.pop("_JFORGE_PLAYLIST_BENCH_BINDING", None)
     for script in scripts:
         env = cmake.capture(script, environment=env)
     seed = bindings.get("seed")
@@ -1984,6 +2017,7 @@ def _request(prepared, run_id, *, jobs, executor, cases, tags):
             "card": prepared["card"]["path"], "card_sha256": prepared["card"]["sha256"],
             "profile": prepared["profile"]["name"], "environment": prepared["environment"].get("name"),
             "environment_binding": _binding(prepared),
+            "software_binding": _software_binding(prepared),
             "redo": prepared["redo"], "keep": prepared["keep"], "verify_full": prepared["verify_full"],
             "case_filter": list(cases), "tag_filter": list(tags), "jobs": jobs, "executor": executor,
             "executor_kind": prepared["executor_spec"]["kind"], "data_root": prepared.get("data_root"),
