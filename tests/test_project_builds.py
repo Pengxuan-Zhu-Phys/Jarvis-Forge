@@ -828,22 +828,38 @@ def test_higgstools_recipe_patches_before_cmake_and_pins_the_bridges():
     assert prepare["uses"] == "command" and cmake_step["uses"] == "cmake.project"
     assert install["uses"] == "command" and datasets["uses"] == "command"
     assert "${sources.HiggsTools}" in prepare["with"]["argv"]
-    assert datasets["with"]["argv"][-1] == "${work}/install/HiggsTools.install"
+    assert install["with"]["argv"][-2] == "${steps.HiggsTools.install.prefix}/share/HiggsTools/python"
+    assert datasets["with"]["argv"][-1] == "${steps.HiggsTools.install.prefix}"
     assert "preflight.command-2" in cmake_step["needs"]
     assert "HiggsTools.install" in install["needs"]
     assert "HiggsTools.command-1" in datasets["needs"]
     assert cmake_step["with"]["export"]["activation"] == "share/HiggsTools/datasets.sh"
+    assert cmake_step["with"]["export"]["version"] == "1.4.0"
     cache = cmake_step["with"]["cache"]
     assert cache["HiggsTools_BUILD_PYTHON_MODULE"]["value"] is True
     assert cache["HiggsTools_BUILD_EXAMPLES"]["value"] is False
     assert cache["HiggsTools_BUILD_TESTING"]["value"] is False
-    assert cache["HiggsTools_USE_BUNDLED_DEPS"]["value"] is True
+    assert "HiggsTools_USE_BUNDLED_DEPS" not in cache
     assert cache["FETCHCONTENT_FULLY_DISCONNECTED"]["value"] is True
+    assert cache["PYBIND11_FINDPYTHON"]["value"] is True
     assert cache["Python_EXECUTABLE"] == {"type": "FILEPATH", "value": "${python}"}
     assert cmake_step["with"]["targets"] == ["_Higgs", "HiggsTools"]
     source = config["sources"]["HiggsTools"]
-    assert source["sha256"] == "6a7c928080c0ba5c9b93fc062c8b894412027a86d0447d255d25438a51fabf12"
-    assert source["subdir"] == "higgstools"
+    revision = "7511781cd5fec6de230c1eaac5c4960b52244f01"
+    assert source["shared"] == {"name": "higgstools", "version": "1.4.0"}
+    assert source["url"] == f"https://gitlab.com/higgsbounds/higgstools/-/archive/{revision}/higgstools-{revision}.tar.gz"
+    assert source["sha256"] == "a157fce44d52f37772244a8ea19de3ab595f5e0c0b0e7f17ac6964740ebbee9e"
+    assert source["subdir"] == f"higgstools-{revision}"
+    deps = {"rangev3", "magic_enum", "fmt", "spdlog", "json", "eigen3", "pybind11"}
+    assert len(source["archives"]) == len(deps)
+    for dep in deps:
+        ext = "xz" if dep == "json" else "gz"
+        archive = source["archives"][f"jforge/archives/{dep}.tar.{ext}"]
+        assert archive["url"].startswith(("https://gitlab.com/", "https://github.com/"))
+        assert len(bytes.fromhex(archive["sha256"])) == 32
+        assert cache[f"FETCHCONTENT_SOURCE_DIR_{dep.upper()}"] == {
+            "type": "PATH", "value": "${sources.HiggsTools}/jforge/deps/" + dep,
+        }
     assert config["outputs"]["installation"]["publish_after"] == ["HiggsTools.command-2"]
     assert config["platforms"] == ["linux", "darwin"]
     assert any(item.get("path") == "scripts/higgstools_datasets.py" for item in loaded["card_sources"])
@@ -860,6 +876,70 @@ def test_higgstools_recipe_patches_before_cmake_and_pins_the_bridges():
     datasets_module = importlib.util.module_from_spec(dataset_spec)
     dataset_spec.loader.exec_module(datasets_module)
     assert module.DATASET_ACTIVATION == datasets_module.activation_script()
+    assert [(item["kind"], item["version"], item["json_count"], item["fingerprint"])
+            for item in datasets_module.DATASETS] == [
+        ("HBDataSet", "v1.8", 398, "sha256:e9cac66d20a131a710d5754ce0ead5f199813115865e4017aed019737ac2668f"),
+        ("HSDataSet", "v1.2", 30, "sha256:46fcca620d4593f2c93f96691e0a6ab2cb9eb9bd8f4d63b2febb905acf4183bf"),
+    ]
+
+
+def test_higgstools_unpacks_verified_dependencies_before_cmake(tmp_path):
+    import runpy
+    import tarfile
+
+    root = Path(__file__).parents[1] / "builds"
+    unpack = runpy.run_path(str(root / "scripts/higgstools_prepare.py"))["_unpack_dependencies"]
+    source = builds.load(root / "higgstools.yaml")["config"]["sources"]["HiggsTools"]
+    cmake = tmp_path / "CMakeLists.txt"
+    cmake.write_text("project(test)")
+    archives = tmp_path / "jforge/archives"
+    archives.mkdir(parents=True)
+    with tarfile.open(archives / "rangev3.tar.gz", "w:gz") as tar:
+        tar.add(cmake, arcname="upstream-version/CMakeLists.txt")
+        tar.add(cmake, arcname="../outside")
+    with pytest.raises(SystemExit, match="Unsafe dependency archive member"):
+        unpack(tmp_path)
+    assert not list((tmp_path / "jforge/deps").iterdir())
+    for relative in source["archives"]:
+        archive = tmp_path / relative
+        with tarfile.open(archive, "w:" + archive.suffix[1:]) as tar:
+            tar.add(cmake, arcname="upstream-version/CMakeLists.txt")
+    unpack(tmp_path)
+    unpack(tmp_path)
+    for relative in source["archives"]:
+        dep = Path(relative).name.split(".")[0]
+        assert (tmp_path / "jforge/deps" / dep / "CMakeLists.txt").read_text() == "project(test)"
+
+
+def test_higgstools_wheel_packages_prebuilt_module_without_upstream_setup(tmp_path):
+    from email.parser import BytesParser
+    import runpy
+    import sysconfig
+    import zipfile
+
+    script = Path(__file__).parents[1] / "builds/scripts/higgstools_install.py"
+    build_wheel = runpy.run_path(str(script))["build_wheel"]
+    source = tmp_path / "source"
+    package = source / "python/Higgs"
+    for name in ("", "bounds", "predictions", "signals", "tools"):
+        (package / name).mkdir(parents=True)
+        (package / name / "__init__.py").touch()
+    (package / "tools/Input.py").write_text("value = 1")
+    (package / "Higgs.cpp").touch()
+    (source / "LICENSE").write_text("fixture")
+    (source / "setup.py").write_text("raise AssertionError('must not rebuild')")
+    binary = tmp_path / ("_Higgs" + sysconfig.get_config_var("EXT_SUFFIX"))
+    binary.write_bytes(b"prebuilt")
+    wheel = build_wheel(source, binary, tmp_path / "wheels")
+    assert not wheel.name.endswith("-none-any.whl")
+    with zipfile.ZipFile(wheel) as z:
+        assert z.read("Higgs/" + binary.name) == binary.read_bytes()
+        assert {name for name in z.namelist() if name.startswith("Higgs/")} == {
+            "Higgs/" + binary.name, *(p.relative_to(source / "python").as_posix() for p in package.rglob("*.py"))
+        }
+        metadata = BytesParser().parsebytes(z.read(next(n for n in z.namelist() if n.endswith("/METADATA"))))
+        assert metadata["Version"] == "1.4.0"
+        assert set(metadata.get_all("Requires-Dist")) == {"numpy", "scipy", "pandas", "requests", "matplotlib"}
 
 
 def test_higgstools_dataset_install_matches_the_pin(tmp_path):
@@ -882,7 +962,7 @@ def test_higgstools_dataset_install_matches_the_pin(tmp_path):
     extracted = module._extract(archive, unpacked)
     inspected = module.inspect_tree(extracted)
     entry = {
-        "kind": "HBDataSet", "version": "v1.7", "revision": "test",
+        "kind": "HBDataSet", "version": "v1.8", "revision": "test",
         "url": "https://example.invalid/hb.tar.gz",
         "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
         "fingerprint": inspected["fingerprint"], "json_count": inspected["json_count"],
@@ -893,7 +973,7 @@ def test_higgstools_dataset_install_matches_the_pin(tmp_path):
     installed = module.install_entry(prefix, entry, archive=archive)
     assert installed == module.dataset_path(prefix, entry)
     assert module.inspect_tree(installed)["fingerprint"] == entry["fingerprint"]
-    assert (installed / "VERSION").read_text(encoding="utf-8") == "v1.7\n"
+    assert (installed / "VERSION").read_text(encoding="utf-8") == "v1.8\n"
     again = module.install_entry(prefix, entry, archive=archive)
     assert again == installed
     site = tmp_path / "site-packages"
@@ -901,9 +981,24 @@ def test_higgstools_dataset_install_matches_the_pin(tmp_path):
     script = prefix / "share" / "HiggsTools" / "datasets.sh"
     script.parent.mkdir(parents=True, exist_ok=True)
     script.write_text(module.activation_script(), encoding="utf-8")
-    # The synthetic entry is not the pinned catalog, so only the path file writer is checked here.
+    for shell in ("bash", "zsh"):
+        if shutil.which(shell):
+            output = subprocess.check_output(
+                [shell, "-c", 'source "$1" && printf "%s\\n" "$JARVIS_OPERAS_HTS_DATASET_CACHE_ROOT" '
+                 '"$HIGGSTOOLS_HBDATASET" "$HIGGSTOOLS_HSDATASET"', shell, str(script)],
+                cwd=tmp_path, text=True,
+            )
+            assert output.splitlines() == [
+                str(module.cache_root(prefix)), *(str(module.dataset_path(prefix, d)) for d in module.DATASETS)
+            ]
+    # A new installation replaces the previous interpreter defaults.
+    previous = site / "higgstools-datasets.pth"
+    previous.write_text(module.python_environment_line(tmp_path / "old-prefix"), encoding="utf-8")
     destination = module.install_python_environment(prefix, site_packages=site)
+    assert destination == previous
     text = destination.read_text(encoding="utf-8")
+    assert "old-prefix" not in text
+    assert all(str(module.dataset_path(prefix, d)) in text for d in module.DATASETS)
     assert text.startswith("import os;")
     assert "HIGGSTOOLS_HBDATASET" in text and "HIGGSTOOLS_HSDATASET" in text
     assert "JARVIS_OPERAS_HTS_DATASET_CACHE_ROOT" in text

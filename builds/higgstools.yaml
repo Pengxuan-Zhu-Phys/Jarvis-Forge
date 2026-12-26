@@ -1,21 +1,41 @@
-# HiggsTools 1.1.3 for GMFit.
-# The archive is the vendored GMFit source pin. Upstream git tag v1.1.3 does not
-# include external/vendor, so CMake must not fetch third-party code.
-# scripts/higgstools_prepare.py applies assignment-trace v2, then the HS
-# measurement-breakdown bridge v1, before configuration.
-# scripts/higgstools_install.py installs the Python package into the active
-# interpreter. scripts/higgstools_datasets.py installs HBDataSet v1.7 and
-# HSDataSet v1.1 and points the interpreter at those directories.
+# HiggsTools 1.4.0 for GMFit. Forge verifies the upstream archive and seven
+# dependency archives before prepare unpacks them and applies assignment-trace
+# v2 and measurement-breakdown v1. CMake uses only those local sources.
+# Package the built module for the active Python and install the unmodified
+# HBDataSet v1.8 and HSDataSet v1.2 trees in the Jarvis-Operas cache layout.
 name: higgstools
 platforms: [linux, darwin]
 build:
   name: HiggsTools
-  version: 1.1.3
+  version: 1.4.0
   environment: share/HiggsTools/datasets.sh
   source:
-    url: https://github.com/Pengxuan-Zhu-Phys/Jarvis-Forge/releases/download/sources/HiggsTools-1.1.3-vendored.tar.gz
-    sha256: 6a7c928080c0ba5c9b93fc062c8b894412027a86d0447d255d25438a51fabf12
-    subdir: higgstools
+    shared: {name: higgstools, version: "1.4.0"}
+    url: https://gitlab.com/higgsbounds/higgstools/-/archive/7511781cd5fec6de230c1eaac5c4960b52244f01/higgstools-7511781cd5fec6de230c1eaac5c4960b52244f01.tar.gz
+    sha256: a157fce44d52f37772244a8ea19de3ab595f5e0c0b0e7f17ac6964740ebbee9e
+    subdir: higgstools-7511781cd5fec6de230c1eaac5c4960b52244f01
+    archives:
+      jforge/archives/rangev3.tar.gz:
+        url: https://github.com/ericniebler/range-v3/archive/fe8e14a2ff16693575dfe2b24cbe1312c8592191.tar.gz
+        sha256: a9c18613692d5be10e50100bd91051b832346db96ee84ea29136f85cd422a018
+      jforge/archives/magic_enum.tar.gz:
+        url: https://github.com/Neargye/magic_enum/archive/3d1f6a5a2a3fbcba077e00ad0ccc2dd9fefc2ca7.tar.gz
+        sha256: b789aa44f21c772e291a32ea20521729e79bd59c131d4f6b521a7133af37924c
+      jforge/archives/fmt.tar.gz:
+        url: https://github.com/fmtlib/fmt/archive/d141cdbeb0fb422a3fb7173b285fd38e0d1772dc.tar.gz
+        sha256: 8d2cb0daccef71cbf3ee8068a845fdd379545acd289873e67c41fdc1b530bfcd
+      jforge/archives/spdlog.tar.gz:
+        url: https://github.com/gabime/spdlog/archive/eb3220622e73a4889eee355ffa37972b3cac3df5.tar.gz
+        sha256: c60cd3742d24c3f8014618ea7e54c7fa3d5fb3886cfd59281101e6f5058dfcc5
+      jforge/archives/json.tar.xz:
+        url: https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+        sha256: 42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+      jforge/archives/eigen3.tar.gz:
+        url: https://gitlab.com/libeigen/eigen/-/archive/3147391d946bb4b6c68edd901f2add6ac1f31f8c/eigen-3147391d946bb4b6c68edd901f2add6ac1f31f8c.tar.gz
+        sha256: 0c8c490764f9c2a793133491adca0cd073b73e0bde965c68cbe58d91b5ed4261
+      jforge/archives/pybind11.tar.gz:
+        url: https://github.com/pybind/pybind11/archive/a714a0b1adc40f0e5cca5247368885395ed9d221.tar.gz
+        sha256: d2f4c643bed9514a8994069c08576163c7b112e315c96e45ec59f71e0a79354a
   cmake:
     # _Higgs is the Python module. HiggsTools is the C++ library install target.
     targets: [_Higgs, HiggsTools]
@@ -24,8 +44,15 @@ build:
       HiggsTools_BUILD_PYTHON_MODULE: true
       HiggsTools_BUILD_EXAMPLES: false
       HiggsTools_BUILD_TESTING: false
-      HiggsTools_USE_BUNDLED_DEPS: true
       FETCHCONTENT_FULLY_DISCONNECTED: true
+      FETCHCONTENT_SOURCE_DIR_RANGEV3: {type: PATH, value: "${sources.HiggsTools}/jforge/deps/rangev3"}
+      FETCHCONTENT_SOURCE_DIR_MAGIC_ENUM: {type: PATH, value: "${sources.HiggsTools}/jforge/deps/magic_enum"}
+      FETCHCONTENT_SOURCE_DIR_FMT: {type: PATH, value: "${sources.HiggsTools}/jforge/deps/fmt"}
+      FETCHCONTENT_SOURCE_DIR_SPDLOG: {type: PATH, value: "${sources.HiggsTools}/jforge/deps/spdlog"}
+      FETCHCONTENT_SOURCE_DIR_JSON: {type: PATH, value: "${sources.HiggsTools}/jforge/deps/json"}
+      FETCHCONTENT_SOURCE_DIR_EIGEN3: {type: PATH, value: "${sources.HiggsTools}/jforge/deps/eigen3"}
+      FETCHCONTENT_SOURCE_DIR_PYBIND11: {type: PATH, value: "${sources.HiggsTools}/jforge/deps/pybind11"}
+      PYBIND11_FINDPYTHON: true
       Python_EXECUTABLE: {type: FILEPATH, value: "${python}"}
       Python3_EXECUTABLE: {type: FILEPATH, value: "${python}"}
 checks:
@@ -45,6 +72,6 @@ checks:
   after:
     scripts:
       - path: scripts/higgstools_install.py
-        args: ["${sources.HiggsTools}", "${work}/build/HiggsTools.install", "${work}/higgstools-wheel"]
+        args: ["${sources.HiggsTools}", "${path}/share/HiggsTools/python", "${work}/higgstools-wheel"]
       - path: scripts/higgstools_datasets.py
-        args: ["${work}/install/HiggsTools.install"]
+        args: ["${path}"]

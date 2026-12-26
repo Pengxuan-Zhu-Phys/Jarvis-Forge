@@ -1,4 +1,4 @@
-"""Install the built HiggsTools 1.1.3 bridge into the active Python.
+"""Install the built HiggsTools 1.4.0 bridge into the active Python.
 
 The native module is produced by the CMake step. This script copies that
 module into the Python package, builds one wheel without compiling again,
@@ -24,8 +24,8 @@ import Higgs._Higgs as native
 import Higgs.predictions as hp
 import Higgs.signals
 version = importlib.metadata.version("HiggsTools")
-if version != "1.1.3":
-    raise RuntimeError("Expected HiggsTools 1.1.3, got " + version)
+if version != "1.4.0":
+    raise RuntimeError("Expected HiggsTools 1.4.0, got " + version)
 if getattr(native.signals, "_htsAssignmentTraceVersion", None) != 2:
     raise RuntimeError("Missing assignment bridge v2")
 if not callable(getattr(native.signals, "_htsAssignmentTrace", None)):
@@ -68,37 +68,50 @@ def native_module(build):
     return binary
 
 
-def build_wheel(source, binary, wheels):
-    from setuptools import Distribution, Extension
+# The upstream scikit-build setup.py would configure and compile HiggsTools again.
+WHEEL_SETUP = """
+from pathlib import Path
+from setuptools import Extension, find_packages, setup
+from setuptools.command.build_ext import build_ext
 
-    package = Path(tempfile.mkdtemp(prefix="higgs-package-"))
-    try:
-        staged = package / "Higgs"
-        shutil.copytree(source / "python" / "Higgs", staged)
-        shutil.copy2(binary, staged / binary.name)
-        dist = Distribution({"ext_modules": [Extension("Higgs._Higgs", sources=[])]})
-        command = dist.get_command_obj("build")
-        command.ensure_finalized()
-        destination = source / command.build_lib / "Higgs"
-        shutil.copytree(staged, destination, dirs_exist_ok=True)
+
+class PrebuiltExtension(build_ext):
+    def build_extension(self, ext):
+        binary, = Path("Higgs").glob("_Higgs*.so")
+        self.copy_file(str(binary), self.get_ext_fullpath(ext.name))
+
+
+setup(
+    name="HiggsTools",
+    version="1.4.0",
+    packages=find_packages(),
+    ext_modules=[Extension("Higgs._Higgs", sources=[])],
+    cmdclass={"build_ext": PrebuiltExtension},
+    install_requires=["numpy", "scipy", "pandas", "requests", "matplotlib"],
+)
+"""
+
+
+def build_wheel(source, binary, wheels):
+    with tempfile.TemporaryDirectory(prefix="higgs-wheel-") as temporary:
+        package = Path(temporary)
+        python = source / "python"
+        for file in (python / "Higgs").rglob("*.py"):
+            target = package / file.relative_to(python)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(file, target)
+        shutil.copy2(binary, package / "Higgs" / binary.name)
+        shutil.copy2(source / "LICENSE", package / "LICENSE")
+        (package / "setup.py").write_text(WHEEL_SETUP, encoding="utf-8")
+        subprocess.run(
+            [sys.executable, "setup.py", "bdist_wheel"],
+            cwd=package, env=clean_environment(), check=True,
+        )
+        built = list((package / "dist").glob("*.whl"))
+        if len(built) != 1:
+            raise SystemExit("Expected one HiggsTools wheel")
         wheels.mkdir(parents=True, exist_ok=True)
-        for old in wheels.glob("*.whl"):
-            old.unlink()
-        stage = Path(tempfile.mkdtemp(prefix="higgs-wheel-"))
-        try:
-            subprocess.run(
-                [sys.executable, "setup.py", "bdist_wheel", "--skip-build",
-                 "--bdist-dir", str(stage), "--dist-dir", str(wheels)],
-                cwd=source, env=clean_environment(), check=True,
-            )
-        finally:
-            shutil.rmtree(stage, ignore_errors=True)
-    finally:
-        shutil.rmtree(package, ignore_errors=True)
-    built = list(wheels.glob("*.whl"))
-    if len(built) != 1:
-        raise SystemExit(f"Expected one wheel in {wheels}")
-    return built[0]
+        return Path(shutil.copy2(built[0], wheels))
 
 
 def install_wheel(wheel):
@@ -125,14 +138,14 @@ def main(argv):
     if len(argv) != 4:
         raise SystemExit("usage: higgstools_install.py SOURCE_DIR BUILD_DIR WHEEL_DIR")
     source, build, wheels = (Path(argv[1]).resolve(), Path(argv[2]).resolve(), Path(argv[3]).resolve())
-    if not (source / "setup.py").is_file():
-        raise SystemExit(f"HiggsTools setup.py is missing: {source}")
+    if not (source / "python/Higgs/__init__.py").is_file():
+        raise SystemExit(f"HiggsTools Python package is missing: {source}")
     binary = native_module(build)
     wheel = build_wheel(source, binary, wheels)
     print(f"wheel {wheel} sha256 {hashlib.sha256(wheel.read_bytes()).hexdigest()}", flush=True)
     install_wheel(wheel)
     identity = probe()
-    if identity["version"] != "1.1.3" or identity["bridge_version"] != 2:
+    if identity["version"] != "1.4.0" or identity["bridge_version"] != 2:
         raise SystemExit("Installed HiggsTools does not match the bridge build")
     return 0
 
