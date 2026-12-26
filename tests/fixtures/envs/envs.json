@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "revision": "offline-envs",
+  "requires_forge": ">=1.2.13",
+  "envs": [
+    {
+      "id": "cbs-analysis",
+      "revision": "offline-envs",
+      "sha256": "bcb5fb91461806dd0fd9616fd60ba8e5ac5db25554dd95bfd116f38adb1c3de6",
+      "profiles": [
+        "ubuntu24",
+        "ubuntu26"
+      ],
+      "description": "ColliderBit standalone analysis with event generation",
+      "requires_builds": {
+        "cbs": "offline-builds",
+        "mg5-pythia8": "offline-builds",
+        "root": "offline-builds"
+      },
+      "requires_recipes": "offline-recipes",
+      "url": "cbs-analysis-offline-envs-bcb5fb914618.yaml"
+    },
+    {
+      "id": "gambit-dev",
+      "revision": "offline-envs",
+      "sha256": "b516c2fad5224a3072fc6eba7ad58b901386ab34c9f363e88d51f54dd1d7d662",
+      "profiles": [
+        "ubuntu24",
+        "ubuntu26"
+      ],
+      "description": "GAMBIT development with ROOT",
+      "requires_builds": {
+        "gambit": "offline-builds",
+        "root": "offline-builds"
+      },
+      "url": "gambit-dev-offline-envs-b516c2fad522.yaml"
+    },
+    {
+      "id": "node-dev",
+      "revision": "offline-envs",
+      "sha256": "63dc5e00da2a704f792e94cb4e58df4679c4b36b011d36cf7455406a6cdcde5e",
+      "profiles": [
+        "macos"
+      ],
+      "description": "Node.js 24 development with Homebrew",
+      "url": "node-dev-offline-envs-63dc5e00da2a.yaml"
+    }
+  ]
+}

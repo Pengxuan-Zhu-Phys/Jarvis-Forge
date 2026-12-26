@@ -25,6 +25,7 @@ documents:
 - cross-command.yaml
 - spack-integration.yaml
 - env-recipes.yaml
+- env-assets.yaml
 - dependency-planning.yaml
 - verification.yaml
 - verification-run.yaml

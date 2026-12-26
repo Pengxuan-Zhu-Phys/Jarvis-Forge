@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from . import env_recipes
+from .build_names import app_name
 from .package_operations import _inside, operation
 from .paths import component, directory_lock, named_path, object_path, semantic_name, temporary_directory
 from .release_catalog import SHA256, cache_asset, download_asset, download_index, meets
@@ -63,13 +65,39 @@ def search(home, term, profile=None):
             if term in row["id"].lower() or term in row.get("description", "").lower()]
 
 
+def asset_name(row):
+    return f"{row['id']}-{row['revision']}-{row['sha256'][:12]}.yaml"
+
+
+def _asset_url(index_url, row):
+    """Remote assets share the release URL. Local samples stay beside their index."""
+    source = urlsplit(index_url)
+    name = asset_name(row)
+    if source.scheme == "https" and row["url"] == index_url.rsplit("/", 1)[0] + "/" + name:
+        return row["url"]
+    if source.scheme == "file" and source.netloc in {"", "localhost"}:
+        parent = Path(unquote(source.path)).resolve().parent
+        file = parent / name
+        if row["url"] in (name, file.as_uri()) and not file.is_symlink():
+            return file.as_uri()
+        raise ForgeError(f"The Release index does not describe environment {row['id']} correctly. "
+                         f"Expected a local asset named {name} beside the index.")
+    raise ForgeError(f"Invalid asset URL for environment {row['id']}.")
+
+
+def _requirements(row):
+    return {key: row[key] for key in ("requires_builds", "requires_recipes") if key in row}
+
+
 def _check_rows(value):
     """Check the shape of every index row before anything is downloaded."""
     from .unified_profiles import presets
 
     known, seen = presets(), set()
-    if not isinstance(value.get("revision"), str) or not value["revision"]:
+    if not isinstance(value.get("revision"), str) or not value["revision"].strip():
         raise ForgeError("The environment Release index requires a revision.")
+    if not isinstance(value.get("requires_forge"), str) or not value["requires_forge"].strip():
+        raise ForgeError("Missing or blank requires_forge in the environment Release index.")
     for row in value["envs"]:
         name = row.get("id") if isinstance(row, dict) else None
         if reason := env_recipes.check_name(name):
@@ -78,15 +106,24 @@ def _check_rows(value):
             raise ForgeError(f"The Release index lists environment {name} twice.")
         seen.add(name)
         component(row.get("revision") if isinstance(row.get("revision"), str) else "")
-        if not SHA256.fullmatch(str(row.get("sha256", ""))) or not isinstance(row.get("url"), str):
+        if (not isinstance(row.get("sha256"), str) or not SHA256.fullmatch(row["sha256"])
+                or not isinstance(row.get("url"), str)):
             raise ForgeError(f"Environment {name} requires a url and a SHA-256 in the Release index.")
+        if not isinstance(row.get("description"), str):
+            raise ForgeError(f"Invalid description for environment {name}.")
         profiles = row.get("profiles")
-        if not isinstance(profiles, list) or not profiles or any(item not in known for item in profiles):
+        if (not isinstance(profiles, list) or not profiles
+                or any(not isinstance(item, str) or item not in known for item in profiles)
+                or len(profiles) != len(set(profiles))):
             raise ForgeError(f"Invalid supported profiles for environment {name}.")
         builds = row.get("requires_builds", {})
-        if not isinstance(builds, dict) or not all(isinstance(item, str) and item for item in builds.values()):
+        if not isinstance(builds, dict) or not all(
+            env_recipes.APP.fullmatch(key) and key == app_name(key) and isinstance(item, str) and item.strip()
+            for key, item in builds.items()
+        ):
             raise ForgeError(f"Invalid requires_builds for environment {name}.")
-        if not isinstance(row.get("requires_recipes", ""), str):
+        native = row.get("requires_recipes")
+        if "requires_recipes" in row and (not isinstance(native, str) or not native.strip()):
             raise ForgeError(f"Invalid requires_recipes for environment {name}.")
 
 
@@ -96,7 +133,7 @@ def _cached(home, row, *, create=False):
     directory = parent / semantic_name(row["id"], row["revision"])
     _inside(home, directory)
     marker = directory / "metadata.json"
-    identity = {"kind": "environment", "sha256": row["sha256"]}
+    identity = {"kind": "environment", "sha256": row["sha256"], **_requirements(row)}
     if marker.is_file() and read_json(marker).get("identity") != identity:
         raise ForgeError(
             f"The official catalog changed environment {row['id']} without a new revision ({row['revision']}).",
@@ -124,23 +161,28 @@ def update(home, url=INDEX_URL):
             value = download_index(url, staged / "index.json", logs / "index", rows="envs", kind="environment",
                                    command=UPDATE)
             _check_rows(value)
-            before = index(home) or {}
             files = {}
             for row in value["envs"]:
+                asset_url = _asset_url(url, row)
                 cached = _cached(home, row)
+                if cached and cached.is_symlink():
+                    raise ForgeError(f"The environment cache must not be a symbolic link: {cached}")
                 if cached and cached.is_file() and digest(cached) == row["sha256"]:
+                    _verify_recipe(cached, row)
                     continue
                 name = row["id"]
                 folder = staged / name
                 folder.mkdir()
-                files[name] = download_asset(row["url"], folder / env_recipes.FILE, logs / ("recipe-" + name),
+                files[name] = download_asset(asset_url, folder / env_recipes.FILE, logs / ("recipe-" + name),
                                              row["sha256"], ("Environment", name))
                 _verify_recipe(files[name], row)
-            if before.get("revision") == value["revision"] and before.get("envs") != value["envs"]:
-                raise ForgeError(
-                    f"The official catalog changed without a new revision ({value['revision']}).",
-                    hint="The earlier catalog stays in use. Report this to the catalog maintainer.")
             with directory_lock(home.root / "envs/catalog", ".lock"):
+                before = index(home) or {}
+                changed = any(before.get(key) != value[key] for key in ("envs", "requires_forge"))
+                if before.get("revision") == value["revision"] and changed:
+                    raise ForgeError(
+                        f"The official catalog changed without a new revision ({value['revision']}).",
+                        hint="The earlier catalog stays in use. Report this to the catalog maintainer.")
                 for row in value["envs"]:
                     if row["id"] in files:
                         destination = _cached(home, row, create=True)
@@ -152,7 +194,7 @@ def update(home, url=INDEX_URL):
         new = {row["id"]: row["revision"] for row in value["envs"]}
         shown = {row["id"] for row in visible(home)}
         result.update(
-            source=url, revision=value["revision"], path=str(_index_file(home)), changed=before.get("envs") != value["envs"],
+            source=url, revision=value["revision"], path=str(_index_file(home)), changed=changed,
             added=sorted(set(new) - set(old)), removed=sorted(set(old) - set(new)),
             updated=sorted(name for name in set(new) & set(old) if new[name] != old[name]),
             excluded={row["id"]: row["profiles"] for row in value["envs"] if row["id"] not in shown})
@@ -189,12 +231,13 @@ def recipe(home, row):
 
 def acquire(home, name, profile=None):
     """Return the official (recipe, row) of a name; only a missing cache is downloaded."""
-    if index(home) is None:
+    current = index(home)
+    if current is None:
         update(home)
     row = entry(home, name, profile)
     file = _cached(home, row)
     if file is None or not file.is_file():
-        update(home)
+        update(home, (current or {}).get("source", INDEX_URL))
         row = entry(home, name, profile)
     return recipe(home, row), row
 
@@ -202,11 +245,11 @@ def acquire(home, name, profile=None):
 def check_resources(home, profile, row):
     """Check that the build and package catalogs are new enough for an official recipe."""
     from . import build_catalog, recipe_releases
-    from .build_names import app_name
 
     used, missing, commands = {"builds": {}}, [], []
-    builds = {app_name(item["id"]): item["revision"] for item in build_catalog.entries(home)}
-    for name, required in row.get("requires_builds", {}).items():
+    requirements = row.get("requires_builds", {})
+    builds = {app_name(item["id"]): item["revision"] for item in build_catalog.entries(home)} if requirements else {}
+    for name, required in requirements.items():
         actual = builds.get(app_name(name))
         used["builds"][app_name(name)] = actual
         if actual is None or not meets(actual, required):
@@ -284,7 +327,8 @@ def fetch(home, profile, name, directory=None, *, dry_run=False):
     else:
         file = work_directory(profile, name) / env_recipes.FILE
     present = _occupied(file, content, name, f"jforge env fetch {name} ./{name}-new{option}")
-    source = {"kind": "official", "name": name, "revision": row["revision"], "sha256": row["sha256"]}
+    source = {"kind": "official", "name": name, "revision": row["revision"], "sha256": row["sha256"],
+              **_requirements(row)}
     if not present and not dry_run:
         _write_new(file, content)
     if directory is None and not dry_run:
@@ -317,7 +361,8 @@ def source(home, profile, reference):
         if not copy["edited"] and recorded.get("kind") == "official":
             row = next((row for row in entries(home) if row["id"] == reference
                         and all(row[key] == recorded.get(key) for key in ("revision", "sha256"))), None)
-            return value, {**recorded, "path": copy["path"], "resources": check_resources(home, profile, row) if row else {}}
+            resources = check_resources(home, profile, row or {**recorded, "id": reference})
+            return value, {**recorded, "path": copy["path"], "resources": resources}
         return value, {"kind": "local", "path": copy["path"]}
     value, row = acquire(home, reference, profile)
     return value, {"kind": "official", "name": reference, "revision": row["revision"], "sha256": row["sha256"],

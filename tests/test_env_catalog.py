@@ -173,7 +173,10 @@ def test_a_failed_update_keeps_the_previous_catalog(home, release, failure):
             asset.unlink()
             words = "is not a file"
         elif failure == "identity":
-            release.rows["second"] = {**row, "id": "second"}
+            second = {**row, "id": "second"}
+            target = release.directory / env_catalog.asset_name(second)
+            target.write_bytes(asset.read_bytes())
+            release.rows["second"] = {**second, "url": target.as_uri()}
             words = "does not describe environment second"
         elif failure == "profiles":
             row["profiles"] = ["ubuntu26"]
@@ -198,6 +201,42 @@ def test_a_damaged_cache_is_refused_and_then_repaired_by_update(home, release):
     assert caught.value.hint == "jforge env update"
     env_catalog.update(home, url)
     assert cached.read_bytes() == original
+
+
+@pytest.mark.parametrize("change", ["profiles", "description", "client", "origin", "requirements",
+                                    "malformed-url", "malformed-name", "duplicate-profile", "empty-revision"])
+def test_cached_assets_cannot_bypass_release_checks(home, release, change):
+    env_catalog.update(home, release.index())
+    before = tree(home.root / "envs")
+    row = release.rows["cbs-analysis"]
+    if change == "client":
+        release.revision -= 1
+        url = release.index(requires_forge=">=1.0")
+    else:
+        row.update({"profiles": {"profiles": ["ubuntu22"]},
+                    "description": {"description": "different"},
+                    "origin": {"url": (release.directory.parent / "other.yaml").as_uri()},
+                    "malformed-url": {"url": "file://["},
+                    "malformed-name": {"requires_builds": {"../root": "2"}},
+                    "duplicate-profile": {"profiles": ["ubuntu24", "ubuntu24"]},
+                    "empty-revision": {"requires_recipes": " "},
+                    "requirements": {"requires_builds": {"root": "2"}}}[change])
+        url = release.index()
+    with pytest.raises(ForgeError):
+        env_catalog.update(home, url)
+    assert tree(home.root / "envs") == before
+
+
+def test_fetched_revision_retains_its_catalog_requirements(home, scope, release):
+    release.add("app", "One app", ["ubuntu24"], "apps: [cbs]", requires_builds={"cbs": "2"})
+    env_catalog.update(home, release.index())
+    env_catalog.fetch(home, scope, "app")
+    del release.rows["app"]
+    env_catalog.update(home, release.index())
+    with pytest.raises(ForgeError, match="build recipe cbs 2"):
+        env_catalog.source(home, scope, "app")
+    write_json(home.root / "builds/catalog/index.json", {"builds": [{"id": "cbs", "revision": "3"}]})
+    assert env_catalog.source(home, scope, "app")[1]["resources"]["builds"] == {"cbs": "3"}
 
 
 def test_parallel_updates_leave_one_complete_catalog(home, release):

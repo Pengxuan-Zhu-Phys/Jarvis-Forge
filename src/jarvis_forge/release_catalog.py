@@ -25,9 +25,16 @@ def download_index(url, file, log, *, rows, kind, command):
     """Download an index and check that this client may use it."""
     fetch(url, file, log)
     index = read_json(file)
+    return check_index(index, rows=rows, kind=kind, command=command)
+
+
+def check_index(index, *, rows, kind, command):
+    """Apply the same compatibility rules to staged and downloaded catalogs."""
     if type(index.get("schema_version")) is not int or index["schema_version"] != 1 or not isinstance(index.get(rows), list):
         raise ForgeError(f"Invalid {kind} Release index.")
     requirement = index.get("requires_forge", "")
+    if not isinstance(requirement, str):
+        raise ForgeError(f"Invalid requires_forge in {kind} Release index.")
     try:
         supported = SpecifierSet(requirement)
     except (InvalidSpecifier, TypeError) as exc:

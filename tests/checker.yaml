@@ -228,6 +228,7 @@ groups:
   - tests/test_env_entries.py
   - tests/test_env_recipes.py
   - tests/test_env_catalog.py
+  - tests/test_env_assets.py
   - tests/test_env_consumers.py
   - tests/test_dependency_planning.py
   - tests/test_env_plans.py
@@ -305,6 +306,26 @@ groups:
   - tests/test_login_isolation.py
   - tests/env_fixtures.py
   - tests/metadata/env-recipes.yaml
+  - tests/metadata/env-assets.yaml
+  - tests/fixtures/envs/envs.json
+  - tests/test_homebrew_backend.py
+  - tools/build*assets.py
+  - envs/*.yaml
+  - envs/release.json
+  - builds/*.yaml
+  - builds/library/*.yaml
+  - builds/scripts/*.py
+  - builds/release.json
+  - recipes/release.json
+  - recipes/spack_repo/**
+  - src/jarvis_forge/__init__.py
+  - src/jarvis_forge/card/apt_profiles.json
+  - src/jarvis_forge/schemas/build.schema.json
+  - src/jarvis_forge/build_catalog.py
+  - src/jarvis_forge/build_cards.py
+  - src/jarvis_forge/build_checks.py
+  - src/jarvis_forge/build_names.py
+  - src/jarvis_forge/recipe_releases.py
   - tests/metadata/dependency-planning.yaml
   - tests/test_env_recipes.py
   - tests/test_env_catalog.py

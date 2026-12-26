@@ -1,0 +1,95 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: environment-recipes
+  preconditions: Disposable Forge homes and local release assets. No downloads or system installations.
+definitions:
+- id: forge.env.cached-release
+  title: Validate metadata on cache hits
+  purpose: A previously downloaded asset must still match its release.
+  binding: {adapter: pytest, selector: 'tests/test_env_catalog.py::test_cached_assets_cannot_bypass_release_checks'}
+  scenario:
+    inputs: {environment: 'Valid cached release with a modified profile, description, source, client range or dependency.'}
+    action: Refresh the catalog while keeping the same cached YAML.
+  criteria:
+  - {id: contract, expected: 'The refresh fails and every previous catalog file is unchanged.', verification: automated}
+  failure_meaning: Cached bytes concealed a change to the release contract.
+  limitations: ['Local index only.']
+- id: forge.env.fetched-release
+  title: Remember requirements of a fetched revision
+  purpose: A withdrawn recipe must keep its build requirements.
+  binding: {adapter: pytest, selector: 'tests/test_env_catalog.py::test_fetched_revision_retains_its_catalog_requirements'}
+  scenario:
+    inputs: {environment: 'An unedited internal copy and a catalog that no longer offers its name.'}
+    action: Resolve the copy before and after providing a compatible build.
+  criteria:
+  - {id: contract, expected: 'The missing build blocks resolution and the compatible build revision is recorded.', verification: automated}
+  failure_meaning: An editable copy lost its catalog constraints.
+  limitations: ['No software is built.']
+- id: forge.env.offline-assets
+  title: Reproduce the portable environment catalog
+  purpose: Local samples should expose the same requests as the source recipes.
+  binding: {adapter: pytest, selector: 'tests/test_env_assets.py::test_offline_catalog_matches_sources_and_profiles'}
+  scenario:
+    inputs: {environment: 'Official source YAML and a fixed sample index.'}
+    action: Move the release, drop a cached recipe, recover it and query each preset.
+  criteria:
+  - {id: contract, expected: 'The local index restores the recipe offline, all asset digests match and each preset sees its supported recipes.', verification: automated}
+  failure_meaning: The sample drifted or became host specific.
+  limitations: ['Profiles are simulated.']
+- id: forge.env.staged-release
+  title: Stage independent environment revisions
+  purpose: Give clients stable URLs and correct build and package requirements.
+  binding: {adapter: pytest, selector: 'tests/test_env_assets.py::test_staged_release_uses_independent_revisions_and_fixed_urls'}
+  scenario:
+    inputs: {environment: 'Staged catalogs with distinct revisions and a local transport.'}
+    action: Stage a second recipe with a direct native requirement, read the default release and substitute local and foreign download URLs.
+  criteria:
+  - {id: contract, expected: 'The release preserves individual revisions, refuses overwrites and rejects both URL substitutions.', verification: automated}
+  failure_meaning: A staged asset was mutable or escaped the release location.
+  limitations: ['The remote transport is replaced by local files.']
+- id: forge.env.release-compatibility
+  title: Check compatibility before writing assets
+  purpose: Reject recipes that the supplied catalogs cannot satisfy.
+  binding: {adapter: pytest, selector: 'tests/test_env_assets.py::test_inconsistent_sources_never_create_an_index'}
+  scenario:
+    inputs: {environment: 'Changed profiles, requirements, versions, scripts or manifests.'}
+    action: Prepare a candidate release with one incompatible input.
+  criteria:
+  - {id: contract, expected: 'The relevant error is reported before the output directory is created.', verification: automated}
+  failure_meaning: An unusable release could be staged.
+  limitations: ['No target host is probed.']
+- id: forge.env.release-build-graph
+  title: Resolve actual build recipes and their preflight requirements
+  purpose: Keep the installer and resource preparation in agreement.
+  binding: {adapter: pytest, selector: 'tests/test_env_assets.py::test_real_build_catalog_supplies_declared_preflight_checks'}
+  scenario:
+    inputs: {environment: 'Local build catalog with the actual scripts and native manifest.'}
+    action: Resolve the Linux recipes against cached builds and inspect the selected steps.
+  criteria:
+  - {id: contract, expected: 'The closure matches the release and the toolchain, Python and package requirements are present.', verification: automated}
+  failure_meaning: The documented requirements differ from the selected recipes.
+  limitations: ['Does not execute the large builds.']
+- id: forge.env.linux-sample
+  title: Install and reuse the Linux catalog entries
+  purpose: Two environments can share one upstream without changing selection during installation.
+  binding: {adapter: pytest, selector: 'tests/test_env_assets.py::test_linux_sample_installation_and_shared_root'}
+  scenario:
+    inputs: {environment: 'Real environment assets, local CMake projects and a simulated native store.'}
+    action: Fetch, preview, install, reuse, select and remove both environments.
+  criteria:
+  - {id: contract, expected: 'Missing resources are diagnosed, ROOT is shared and both entries preserve Python when activated and can be removed.', verification: automated}
+  failure_meaning: The Linux release cannot complete the offline lifecycle.
+  limitations: ['Small CMake builds stand in for the full applications.']
+- id: forge.env.macos-sample
+  title: Use the Homebrew recipe without Linux resources
+  purpose: Keep a formula-only environment independent of build catalogs.
+  binding: {adapter: pytest, selector: 'tests/test_env_assets.py::test_macos_sample_uses_only_the_formula_catalog'}
+  scenario:
+    inputs: {environment: 'Local environment release and a disposable Homebrew executable.'}
+    action: Preview, install, reuse, select and remove the macOS entry.
+  criteria:
+  - {id: contract, expected: 'Only node-dev is available, activation preserves Python and one bottle installation survives environment removal.', verification: automated}
+  failure_meaning: The formula recipe requires other catalogs or mishandles installed software.
+  limitations: ['The Homebrew executable is simulated.']

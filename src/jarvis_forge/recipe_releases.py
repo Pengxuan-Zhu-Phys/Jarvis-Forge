@@ -17,17 +17,14 @@ def current(home):
     return read_json(path) if path.exists() else None
 
 
-def prepare(home, op):
-    from .spack_backend import ENGINE_VERSION, root, _unpack
+def check_manifest(value):
+    from .spack_backend import ENGINE_VERSION
 
-    index = op / "recipe-release-download.json"
-    fetch(INDEX_URL, index, op / "recipe-index-download", retry_http=True)
-    value = read_json(index)
     archive = value.get("archive", {})
     if not isinstance(archive, dict):
         raise ForgeError("Invalid recipe archive metadata.")
     if (
-        value.get("schema_version") != 1
+        type(value.get("schema_version")) is not int or value["schema_version"] != 1
         or not isinstance(value.get("version"), str)
         or not isinstance(value.get("engine_versions"), list)
         or not re.fullmatch(
@@ -38,6 +35,16 @@ def prepare(home, op):
         or not str(archive.get("url", "")).startswith("https://")
     ):
         raise ForgeError("Invalid or incompatible recipe release manifest.")
+    return archive
+
+
+def prepare(home, op):
+    from .spack_backend import root, _unpack
+
+    index = op / "recipe-release-download.json"
+    fetch(INDEX_URL, index, op / "recipe-index-download", retry_http=True)
+    value = read_json(index)
+    archive = check_manifest(value)
     directory = object_path(root(home) / "repositories", "jforge", archive, create=True, version=value["version"])
     _unpack(home, archive, directory, op, "recipe-archive-download")
     repo = directory / "spack_repo/jforge"

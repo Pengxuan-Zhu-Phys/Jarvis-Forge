@@ -150,8 +150,9 @@ def fetch_recipes(base, profile, targets):
 class Planner:
     """Every environment of one command sees the same inventory and the builds planned before it."""
 
-    def __init__(self, base, profile):
-        self.base, self.profile, self.data = base, profile, profiles.record(profile)
+    def __init__(self, base, profile, *, catalog=None):
+        self.base, self.profile, self.catalog = base, profile, catalog
+        self.data = profiles.record(profile) if catalog is None else None
         self.excluded = {}
         self.expected = {}
         self.verified, self.apps, self.cards, self.offers, self.prepared, self.problems = {}, {}, {}, {}, {}, []
@@ -160,6 +161,8 @@ class Planner:
 
     def installed(self, name):
         """Healthy outputs of this profile that Forge manages itself."""
+        if self.catalog is not None:
+            return []
         if name not in self.apps:
             self.apps[name] = found = []
             for row in build_apps.registered(self.profile):
@@ -177,6 +180,9 @@ class Planner:
 
     def _recipes(self, name):
         """Recipes by name: the copies in this profile first, then the verified catalog."""
+        if self.catalog is not None:
+            loaded = self.catalog.get(name)
+            return ([(builds._declared_version(loaded["config"]), loaded)] if loaded else []), None
         if name not in self.cards:
             found, missing = {}, None
             paths = _own_recipes(self.profile, name)
@@ -201,7 +207,8 @@ class Planner:
 
     def _offers(self, need, standard):
         rows, _ = self._recipes(need.name)
-        external = {row["version"]: row["workspace"] for row in build_apps.registered(self.profile)
+        registered = build_apps.registered(self.profile) if self.catalog is None else []
+        external = {row["version"]: row["workspace"] for row in registered
                     if row["name"] == need.name and row.get("external")}
         healthy = {choice.version for choice in self.installed(need.name)}
         for version, loaded in rows:
@@ -275,6 +282,13 @@ class Planner:
                     for row in choice.document["apps"]]
         found = []
         for alias, requirement in choice.node["config"].get("requires", {}).items():
+            if self.catalog is not None:
+                reference = requirement.get("build", requirement.get("workflow"))
+                if requirement.get("artifact") or not reference or not build_catalog.is_app_reference(reference):
+                    raise ForgeError(f"Official build {choice.name} must require a catalog app for {alias}.")
+                name = build_apps.split(reference)[0]
+                found.append(Need(name, (*path, name), consumer=choice.node, alias=alias))
+                continue
             if requirement.get("artifact"):
                 manifest = read_json(app_dependencies.receipt_path(self.base, requirement["artifact"]))
                 label = f"{app_name(manifest['build_id'])} {manifest['version']}"
@@ -528,6 +542,14 @@ class Planner:
 
     def report(self):
         build_checks.report(self.problems)
+
+
+def catalog_choices(recipe, catalog):
+    """Solve a release against its build sources alone, without consulting an installed profile."""
+    planner = Planner(None, None, catalog=catalog)
+    choices, _ = planner.solve(Target(recipe, {}))
+    planner.report()
+    return choices
 
 
 def _specs(node):

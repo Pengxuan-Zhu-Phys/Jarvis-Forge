@@ -1,0 +1,6 @@
+schema_version: 1
+kind: environment
+name: node-dev
+description: Node.js 24 development with Homebrew
+profiles: [macos]
+packages: ["node@24"]

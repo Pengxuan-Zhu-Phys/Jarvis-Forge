@@ -1,0 +1,9 @@
+schema_version: 1
+kind: environment
+name: gambit-dev
+description: GAMBIT development with ROOT
+profiles: [ubuntu24, ubuntu26]
+apps: [gambit]
+exclude: [rivet]
+variables:
+  OMP_NUM_THREADS: 8

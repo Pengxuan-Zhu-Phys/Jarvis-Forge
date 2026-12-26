@@ -16,6 +16,7 @@ include tests/env_fixtures.py tests/profile_fixtures.py tests/spack_reuse_probe.
 include tests/metadata/[a-z]*.yaml
 include tests/acceptance/eggbox/eggbox_smoke.py tests/acceptance/eggbox/jforge-tests.yaml
 include tests/fixtures/spack_repo/forge_test/repo.yaml
+include tests/fixtures/envs/envs.json
 include tests/fixtures/spack_repo/forge_test/packages/forge_*/package.py
 include tests/fixtures/test_reports/v1/[a-z]*.json tests/fixtures/test_reports/v1/report.html
 include tests/fixtures/test_reports/v1/artifacts/plot.svg
@@ -27,4 +28,5 @@ include tools/build_test_report_fixtures.py
 include tools/build_validation_catalog.py tools/validation/*.yaml
 include tools/build_recipe_assets.py
 include tools/build_project_assets.py
+include tools/build_env_assets.py
 include tools/jforge-pyenv-setup.sh

@@ -84,16 +84,17 @@ def _export(config, output):
     )
 
 
-def recipe(node, managed, backend):
-    """Check one recipe against the host and the selected profile."""
+def recipe(node, managed, backend, *, platform=None):
+    """Check a build against a target profile, defaulting to the current host."""
+    platform = platform or sys.platform
     config, found = node["config"], []
     name = config["id"]
     platforms = config.get("platforms", [])
-    if platforms and sys.platform not in platforms:
+    if platforms and platform not in platforms:
         supported = ", ".join(platforms)
         found.append(
             (
-                f"Build {name} requires platform {supported}. Current platform is {sys.platform}.",
+                f"Build {name} requires platform {supported}. Current platform is {platform}.",
                 f"Run this build on a supported host ({supported}).",
             )
         )
