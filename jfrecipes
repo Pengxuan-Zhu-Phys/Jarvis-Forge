@@ -15,6 +15,7 @@ import tarfile
 import tempfile
 import time
 from typing import NamedTuple
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent
@@ -235,6 +236,7 @@ def build_projects(revision, source, output):
 class GitHub:
     def __init__(self, tag="recipes"):
         self.tag = tag
+        self.release_id = None
 
     def run(self, *args, payload=None):
         result = subprocess.run(["gh", *args], input=None if payload is None else json.dumps(payload).encode(),
@@ -243,28 +245,51 @@ class GitHub:
             raise RuntimeError(result.stderr.decode("utf-8", errors="replace").strip())
         return result.stdout
 
-    def api(self, endpoint, payload=None):
-        options = [] if payload is None else ["--method", "PATCH", "--input", "-"]
+    def api(self, endpoint, payload=None, *, method="PATCH"):
+        options = [] if payload is None else ["--method", method, "--input", "-"]
         return json.loads(self.run("api", endpoint, *options, payload=payload))
 
+    def listing(self, endpoint):
+        pages = json.loads(self.run("api", endpoint, "--paginate", "--slurp"))
+        return [item for page in pages for item in page]
+
+    def bind(self, release):
+        identity = release.get("id")
+        if (type(identity) is not int or identity <= 0 or release.get("tag_name") != self.tag
+                or self.release_id not in (None, identity)):
+            raise RuntimeError(f"Unexpected Release identity for {self.tag}")
+        self.release_id = identity
+        return release
+
     def release(self):
-        pages = json.loads(self.run("api", API + "/releases", "--paginate", "--slurp"))
-        releases = [r for page in pages for r in page if r["tag_name"] == self.tag]
-        if not releases:
-            return None
-        release = releases[0]
-        pages = json.loads(self.run("api", f"{API}/releases/{release['id']}/assets", "--paginate", "--slurp"))
-        release["assets"] = [a for page in pages for a in page]
+        # Only discover the tag once. Drafts need not appear in the repository
+        # listing immediately, and a tag can point at a different Release later.
+        if self.release_id is None:
+            matches = [r for r in self.listing(API + "/releases") if r["tag_name"] == self.tag]
+            if not matches:
+                return None
+            if len(matches) != 1:
+                raise RuntimeError(f"Multiple Releases for {self.tag}, refusing to choose one")
+            release = self.bind(matches[0])
+        else:
+            release = self.bind(self.api(f"{API}/releases/{self.release_id}"))
+        release["assets"] = self.listing(f"{API}/releases/{self.release_id}/assets")
         return release
 
     def create(self):
         catalog = CATALOGS[self.tag]
         index_url = catalog.base + catalog.index
-        self.run("release", "create", self.tag, "--repo", REPOSITORY, "--draft", "--title", self.tag.capitalize() + " recipes",
-                 "--notes", "Independent recipe snapshots. Stable entry point: " + index_url)
+        release = self.api(API + "/releases", {
+            "tag_name": self.tag, "draft": True, "name": self.tag.capitalize() + " recipes",
+            "body": "Independent recipe snapshots. Stable entry point: " + index_url,
+        }, method="POST")
+        return self.bind(release)
 
     def upload(self, path):
-        self.run("release", "upload", self.tag, str(path), "--repo", REPOSITORY)
+        if self.release_id is None:
+            raise RuntimeError(f"No Release selected for {self.tag}")
+        url = f"https://uploads.github.com/{API}/releases/{self.release_id}/assets?name={quote(path.name)}"
+        self.run("api", url, "--method", "POST", "--input", str(path), "-H", "Content-Type: application/octet-stream")
 
     def download(self, asset):
         return self.run("api", f"{API}/releases/assets/{asset['id']}", "-H", "Accept: application/octet-stream")
@@ -462,9 +487,8 @@ def stage(state):
     """Upload immutable files and a temporary index. Leave the stable name intact."""
     github, tag, output = state["github"], state["tag"], state["output"]
     if state["release"] is None:
-        github.create()
-        state["release"] = github.release()
-        if not state["release"] or not state["release"]["draft"] or state["release"]["assets"]:
+        state["release"] = github.create()
+        if not state["release"] or state["release"].get("draft") is not True or state["release"].get("assets") != []:
             raise RuntimeError(f"Cannot identify the new {tag} draft, retry the same revision")
     pending = assets(state["manifest"], tag)
     data = state["data"]
@@ -483,11 +507,18 @@ def stage(state):
                 index = Path(staging) / name
                 index.write_bytes(data)
                 github.upload(index)
-    # One listing after the entire batch, including retries with existing files.
-    release = current(state)
+    # Retry only reads when the asset listing still lags a successful upload.
+    for delay in (0, 1, 2, 4):
+        if delay:
+            time.sleep(delay)
+        release = current(state)
+        if pending.keys() <= {a["name"] for a in release["assets"]}:
+            break
+    else:
+        raise RuntimeError(f"Staged {tag} assets are not visible yet, retry the same revision")
     for name, checksum in pending.items():
         asset = asset_named(release, name)
-        if asset is None or sha(github.download(asset)) != checksum:
+        if sha(github.download(asset)) != checksum:
             raise ValueError(f"Uploaded asset differs: {tag}/{name}. Existing assets are never overwritten")
         if name == state.get("stage_name"):
             state["replacement"] = asset

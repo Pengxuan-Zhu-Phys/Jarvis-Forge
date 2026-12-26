@@ -46,6 +46,7 @@ class FakeGitHub:
     def create(self):
         self.state = dict(id=1, draft=True, immutable=False, assets=[])
         self.events.append("create")
+        return self.release()
 
     def upload(self, file):
         if self.fail_stage and file.name.startswith("recipes-index-"):
@@ -158,6 +159,82 @@ def test_first_publish_exposes_verified_catalog_and_immutable_archive(source, tm
     old = copy.deepcopy(github.state)
     publisher.publish(json.loads((first / "recipes.json").read_text()), first, github, github.verify)
     assert github.state == old  # Retry is idempotent.
+
+
+@pytest.mark.parametrize("tag", publisher.CATALOGS)
+@pytest.mark.parametrize("existing", [False, True])
+def test_draft_stays_bound_to_its_id_even_when_listings_lag(tag, existing, tmp_path, monkeypatch):
+    client = publisher.GitHub(tag)
+    endpoint = publisher.API + "/releases"
+    draft = dict(id=42, tag_name=tag, draft=True, assets=[])
+    requests = []
+
+    def run(command, url, *options, payload=None):
+        assert command == "api"
+        requests.append(url)
+        if url == endpoint and payload is None:
+            assert requests == [endpoint]  # Never rediscover after creating a draft.
+            return json.dumps([[], [draft] if existing else []])
+        if url == endpoint:
+            assert not existing and payload["tag_name"] == tag and payload["draft"] is True
+            assert options == ("--method", "POST", "--input", "-")
+            return json.dumps(draft)
+        if url == endpoint + "/42":
+            return json.dumps(draft)
+        if url == endpoint + "/42/assets":
+            return "[[], []]"
+        assert url == f"https://uploads.github.com/{endpoint}/42/assets?name=asset%2B1.yaml"
+        assert options[:4] == ("--method", "POST", "--input", str(tmp_path / "asset+1.yaml"))
+        return "{}"
+
+    monkeypatch.setattr(client, "run", run)
+    selected = client.release()
+    if not existing:
+        assert selected is None
+        selected = client.create()
+    assert selected == draft
+    client.upload(tmp_path / "asset+1.yaml")
+    assert client.release() == draft
+    assert requests[-2:] == [endpoint + "/42", endpoint + "/42/assets"]
+
+
+def test_release_lookup_refuses_ambiguous_or_changed_identity(monkeypatch):
+    client = publisher.GitHub()
+    row = dict(id=1, tag_name=client.tag)
+    monkeypatch.setattr(client, "listing", lambda url: [row, dict(row, id=2)])
+    with pytest.raises(RuntimeError, match="Multiple Releases"):
+        client.release()
+    client.bind(row)
+    for changed in (dict(row, id=2), dict(row, tag_name="another")):
+        monkeypatch.setattr(client, "api", lambda url: changed)
+        with pytest.raises(RuntimeError, match="Unexpected Release identity"):
+            client.release()
+
+
+@pytest.mark.parametrize("lag", [1, 4])
+def test_staging_retries_only_the_missing_asset_listing(source, tmp_path, monkeypatch, lag):
+    client = FakeGitHub()
+    manifest = publisher.build("r1", source, tmp_path)
+    read = client.release
+    waits = []
+
+    def delayed_assets():
+        result = read()
+        if result and result["assets"] and len(waits) < lag:
+            result["assets"] = []
+        return result
+
+    monkeypatch.setattr(client, "release", delayed_assets)
+    monkeypatch.setattr(publisher.time, "sleep", waits.append)
+    if lag == 4:
+        with pytest.raises(RuntimeError, match="retry the same revision"):
+            publisher.publish(manifest, tmp_path, client, client.verify)
+        assert waits == [1, 2, 4]
+        assert client.state["draft"] and not publisher.asset_named(client.state, "recipes.json")
+        monkeypatch.setattr(client, "release", read)
+    publisher.publish(manifest, tmp_path, client, client.verify)
+    assert waits and client.events.count("create") == 1
+    assert sum(event.startswith("upload:") for event in client.events) == 2
 
 
 def test_update_stages_before_switch_then_keeps_only_the_latest_assets(source, tmp_path):
