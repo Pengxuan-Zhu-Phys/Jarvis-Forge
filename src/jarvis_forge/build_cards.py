@@ -196,7 +196,7 @@ def normalize(config, path, home=None, library_files=None):
             _keys(installation, {"cmake", "source", "packages", "environment", "cmake_dir", "features", "required_files", "in_place"}, "installation")
             settings = installation.get("cmake", {})
             has_cmake = "cmake" in installation
-            _keys(settings, {"preset", "build_preset", "test_preset", "options", "targets", "phases", "includes", "libraries", "runtime", "binary_dir", "lock"}, "installation.cmake")
+            _keys(settings, {"preset", "build_preset", "test_preset", "options", "targets", "phases", "includes", "libraries", "runtime", "native_search_paths", "binary_dir", "lock"}, "installation.cmake")
             if settings.get("binary_dir") not in (None, "preset"):
                 raise ForgeError("installation.cmake.binary_dir must be preset.")
             if settings.get("lock") not in (None, "source"):
@@ -226,7 +226,7 @@ def normalize(config, path, home=None, library_files=None):
                             for variable, values in defaults["cmake"]["export"]["paths"].items():
                                 step["with"]["export"].setdefault("paths", {}).setdefault(variable, deepcopy(values))
                         step["with"].setdefault("cache", {}).update(overrides)
-                        for key in ("build_preset", "test_preset", "targets", "phases"):
+                        for key in ("build_preset", "test_preset", "targets", "phases", "native_search_paths"):
                             if key in settings:
                                 step["with"][key] = settings[key]
                         if settings.get("preset"):
@@ -292,7 +292,7 @@ def normalize(config, path, home=None, library_files=None):
                     if not source:
                         raise ForgeError(f"CMake module {name} requires path or installation.source.")
                     if isinstance(source, dict):
-                        _keys(source, {"url", "sha256", "subdir", "timeout_seconds", "shared"}, "installation.source")
+                        _keys(source, {"url", "sha256", "subdir", "timeout_seconds", "shared", "archives"}, "installation.source")
                         source = deepcopy(source)
                         source.setdefault("timeout_seconds", defaults["source"]["timeout_seconds"])
                         result["sources"][name] = source
@@ -307,6 +307,8 @@ def normalize(config, path, home=None, library_files=None):
                                "export": {**deepcopy(defaults["cmake"]["export"]), "package": name, "version": str(module.get("version", "0"))}}
                     if installation.get("in_place"):
                         options["in_place"] = True
+                    if "native_search_paths" in settings:
+                        options["native_search_paths"] = settings["native_search_paths"]
                     if settings.get("binary_dir"):
                         options["binary_dir"] = settings["binary_dir"]
                     if settings.get("lock"):

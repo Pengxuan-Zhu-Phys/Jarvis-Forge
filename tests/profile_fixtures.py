@@ -10,7 +10,7 @@ from jarvis_forge.profile_entry import tools_identity, tools_text
 from jarvis_forge.storage import ForgeHome,digest,read_json,write_json,write_text
 
 
-def project_profile(base,name='default',*,select=True):
+def project_profile(base,name='default',*,select=True,real_compiler=False):
     base.initialize()
     scope=profiles._scoped_home(base,'profiles',name)
     platform_home=ForgeHome(scope.root/'tools')
@@ -19,9 +19,20 @@ def project_profile(base,name='default',*,select=True):
     if not (platform_home.root/'metadata.json').exists():
         profiles._initialize_scope(base,platform_home)
         drivers={key:shutil.which(command) or '/usr/bin/'+command for key,command in [('CC','cc'),('CXX','c++')]}
-        chain={'schema_version':3,'id':platform,'version':'test','target':None,'prefix':'/usr',
+        version = 'test'
+        if real_compiler:
+            import subprocess
+            from jarvis_forge.toolchains import DRIVERS, spack_requirements
+            drivers = {key: shutil.which(command) for key, command in DRIVERS.items()}
+            for key, path in drivers.items():
+                if not path:
+                    raise RuntimeError(f"Missing test compiler {key} ({DRIVERS[key]})")
+            version = subprocess.check_output([drivers['CC'], '-dumpfullversion'], text=True).strip()
+        chain={'schema_version':3,'id':platform,'version':version,'target':None,'prefix':'/usr',
                'profile':str(platform_home.root),'drivers':drivers,'tools':{},'runtimes':{},'external':True,
                'fingerprints':{path:digest(Path(path)) for path in drivers.values()}}
+        if real_compiler:
+            spack_requirements(chain, {})
         script=platform_home.root/'activate.sh'
         write_json(platform_home.root/'metadata.json',{'schema_version':3,'kind':'tool-suite','id':platform,
                     'preset':'ubuntu24','revision':1,'backend':'spack','host':profiles.host(),'target':None,
@@ -110,7 +121,9 @@ def enabled_app(home,scope,name,*,version='1.0',apps=(),packages=(),enabled=True
     published_receipt(home,scope,{'artifact_id':identity,'build_id':name,'version':version},apps=apps,packages=bound)
     marker=scope.root/'metadata.json'
     data=read_json(marker) if marker.is_file() else {'kind':'test-fixture'}
-    data.setdefault('apps',[]).append({'name':name,'build_id':name,'output':'installation','version':version,'artifact_id':identity,'enabled':enabled})
+    activation=scope.root/'apps'/identity/'activate.sh'
+    write_text(activation,'return 0\n')
+    data.setdefault('apps',[]).append({'activation':str(activation),'name':name,'build_id':name,'output':'installation','version':version,'artifact_id':identity,'enabled':enabled})
     write_json(marker,data)
     return {'app':name,'version':version,'artifact_id':identity,'output':'installation',
             'manifest_sha256':digest(home.root/'builds/artifacts'/identity/'manifest.json')}

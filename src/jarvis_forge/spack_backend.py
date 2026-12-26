@@ -247,14 +247,19 @@ def run(home, args, op, label, *, envdir=None, timeout=3600, progress=None, patc
         patch_jobs = args[args.index("-j") + 1]
     if sys.platform == "linux" and patch_jobs is not None:
         from .bootstrap_patch import bin_dir
+        from .toolchains import binding, runtime_bins
 
+        if extra := runtime_bins(binding(home) or {}):
+            env["PATH"] = os.pathsep.join(dict.fromkeys([*extra, *env.get("PATH", os.defpath).split(os.pathsep)]))
+            keys.append("PATH")
+            script = op / "spack-source-context.sh"
         if patch_dir := bin_dir(home, op, env, jobs=patch_jobs, timeout=timeout, progress=progress):
             env["PATH"] = str(patch_dir) + os.pathsep + env.get("PATH", os.defpath)
             keys.append("PATH")
             script = op / "spack-source-context.sh"
     script.write_text(
         "unset SPACK_ENV SPACK_ENV_VIEW SPACK_ROOT SPACK_DISABLE_LOCAL_CONFIG\n"
-        + "\n".join("export " + k + "=" + shlex.quote(env[k]) for k in keys)
+        + "\n".join("export " + k + "=" + shlex.quote(env[k]) for k in dict.fromkeys(keys))
         + "\n"
     )
     if progress:
@@ -281,6 +286,10 @@ def run(home, args, op, label, *, envdir=None, timeout=3600, progress=None, patc
             if path.is_file():
                 with path.open(encoding="utf-8", errors="replace") as lines:
                     missing = missing or any(lookup_error.search(line) for line in lines)
+        if planning and planning.get("diagnostic") and Path(planning["diagnostic"]).is_file():
+            from .dependency_planning import explain
+            evidence = read_json(Path(planning["diagnostic"]))
+            raise explain(home, current(home), evidence["locked_differences"], exc) from exc
         if missing:
             raise ForgeError(str(exc), code=exc.code,
                              hint="Use native Spack package names. Run jforge apt search <term>."
@@ -1481,6 +1490,7 @@ def transact(
     expected_packages=None,
     select=False,
     scoped=False,
+    reselect=(),
 ):
     """Plan or commit one change of the package graph.
 
@@ -1493,6 +1503,10 @@ def transact(
     from .apt_profiles import validate_active
     from .parallelism import policy
 
+    from . import dependency_planning
+    batch = dependency_planning.current() if select and not dry_run and action == "install" else None
+    if reselect and (not dry_run or not scoped or action != "install" or from_history):
+        raise ForgeError("A change of root bindings requires an explicit environment plan.")
     parallel = policy()
     jobs = parallel["build_jobs"] if jobs is None else min(jobs, parallel["build_jobs"])
     parallel.update(build_jobs=jobs, cmake_jobs=min(jobs, 16), homebrew_make_jobs=min(jobs, 16))
@@ -1581,6 +1595,24 @@ def transact(
         envdir = _candidate(home, op, roots, previous, reuse_buildcache=cache != "never", target=target,
                             expected_packages=expected_packages, preserve_lock=additive,
                             historical_tool_hashes=historical_hashes)
+        replay = selected_history is not None or batch is not None
+        if batch is not None:
+            graph, reselect = batch.step(home, before, roots, translated)
+            write_json(envdir / "spack.lock", graph)
+        if reselect:
+            if not additive or not committed_lock:
+                raise ForgeError("Reselection requires an existing Spack lock.")
+            permitted = dependency_planning.reselection(home, before, translated, reselect)
+            result["reselected"] = permitted
+            for name in reselect:
+                protected_roots.pop(name, None)
+            if batch is None:
+                candidate = read_json(committed_lock)
+                candidate["roots"] = [row for row in candidate["roots"] if name_of(row["spec"]) not in reselect]
+                # Tool-reuse trials must start from the same reduced set of anchors.
+                committed_lock = op / "retained-roots.lock"
+                write_json(committed_lock, candidate)
+                shutil.copy2(committed_lock, envdir / "spack.lock")
         if selected_history:
             shutil.copy2(selected_history/'spack.lock',envdir/'spack.lock')
             document=yaml.safe_load((envdir/'spack.yaml').read_text())
@@ -1621,7 +1653,9 @@ def transact(
                 planning={"policy": policy, "overwrite": overwrite,
                           "omit_cached_build_deps": omit_cached_build_deps,
                           "source_if_uncached": cache_first and policy == "only",
-                          "from_lock":bool(selected_history),
+                          "from_lock": replay,
+                          "locked_requests": translated if additive and not replay and not reselect and not suffix else [],
+                          "diagnostic": str(op / ("locked-differences" + suffix + ".json")),
                           "historical_tool_hashes": sorted(tool_reuse.excluded_hashes if historical_tool_hashes is None
                                                            else historical_tool_hashes),
                           "database_checkpoint":str(op/'database-before.json')})
@@ -1647,7 +1681,7 @@ def transact(
                                    "build-tool-candidates", json.dumps(options)], op, label,
                              envdir=envdir, timeout=timeout), "build-tool candidates")
         tool_reuse = Planner(home, envdir, op, tool_candidates, resolve_plan, progress=progress,
-                             replay=bool(selected_history), enabled=bool(toolchain) and not removing,
+                             replay=replay, enabled=bool(toolchain) and not removing,
                              allow_new=cache != "only", committed_lock=committed_lock,
                              historical=historical_tools, excluded_hashes=historical_hashes)
 
@@ -1662,7 +1696,7 @@ def transact(
             try:
                 _validate_name_only_plan(plan, envdir)
             except ForgeError:
-                if selected_history or runtime_retried or action not in {"install", "check", "reinstall"}:
+                if replay or reselect or runtime_retried or action not in {"install", "check", "reinstall"}:
                     raise
                 installed = _pin_installed_gcc_runtime(plan, envdir, expected_target=target)
                 if installed is None:
@@ -1688,16 +1722,21 @@ def transact(
             if expected_packages is not None:
                 from .profile_exports import compare
                 compare(expected_packages, dag)
+            if batch is not None:
+                if {row["hash"] for row in dag if row.get("root")} != {row["hash"] for row in graph["roots"]}:
+                    raise ForgeError("The resolved roots differ from the approved batch.")
+            for entry in result.get("reselected", []):
+                selected_node = next((p for p in dag if p.get("root") and p["name"] == entry["name"]), None)
+                if not selected_node:
+                    raise ForgeError(f"Reselection lost the root {entry['name']}.")
+                entry.update(selected_version=selected_node["version"], selected_hash=selected_node["hash"])
             if protected_roots:
                 resolved = {row["name"]: row["hash"] for row in dag if row.get("root")}
                 changed_roots = sorted(name for name, old in protected_roots.items() if resolved.get(name) != old)
                 if changed_roots:
                     raise ForgeError("Incremental installation would change installed roots: " + ", ".join(changed_roots),
                                      hint="Review the requested constraints and preview an explicit upgrade if needed.")
-            for row in plan["packages"]:
-                old = protected_prefixes.get(row["prefix"])
-                if not row["external"] and old is not None and row["hash"] != old:
-                    raise ForgeError(f"Incremental installation would replace the active package {row['name']} at {row['prefix']}.")
+            dependency_planning.check_prefixes(plan["packages"], protected_prefixes, result.get("reselected", []))
             tool_reuse.validate(dag)
             evidence = envdir / "build-tool-reuse.json"
             if evidence.is_file():
@@ -1857,7 +1896,7 @@ def transact(
                             document = yaml.safe_load(manifest.read_text())
                             document["spack"]["concretizer"]["reuse"] = _python_reuse(buildcache=False)
                             manifest.write_text(yaml.safe_dump(document, sort_keys=False))
-                            if not selected_history:
+                            if not replay:
                                 _restore_candidate_lock(envdir, previous, op / "spack-before-cache-retry.lock")
                             # Keep completed binaries eligible for local reuse, even on upgrade.
                             retry_flags = [flag for flag in flags if flag != "--fresh"]
@@ -1903,6 +1942,8 @@ def transact(
             refresh_activation(home)
             sync_definition(home)
             committed = True
+            if batch is not None:
+                batch.previous = digest(root(home) / "spack.lock")
             transaction.finish()
             result.update(
                 backend="spack",

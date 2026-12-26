@@ -41,6 +41,37 @@ def spec(archive):
             'shared': {'name': 'demo', 'version': '1.0'}}
 
 
+def test_nested_archives_are_pinned_and_never_replace_files(tmp_path, archive):
+    scope = ForgeHome(tmp_path / "profile")
+    item = {"url": "https://example.invalid/dist/package.tgz", "sha256": digest(archive)}
+    source = {**spec(archive), "archives": {"build/cache/package.tgz": item}}
+    calls = []
+
+    def download(row):
+        calls.append(row["url"])
+        return archive
+
+    build_sources.preview(scope, source)
+    assert not scope.root.exists()
+    target = build_sources.acquire(scope, source, download)
+    nested = target / "build/cache/package.tgz"
+    assert nested.read_bytes() == archive.read_bytes() and not nested.samefile(archive)
+    build_sources.acquire(scope, source, download)
+    assert calls == [archive.as_uri(), item["url"]]
+    nested.write_text("preserve this")
+    with pytest.raises(ForgeError, match="conflicting"):
+        build_sources.preview(scope, source)
+    with pytest.raises(ForgeError, match="conflicting"):
+        build_sources.acquire(scope, source, download)
+    assert nested.read_text() == "preserve this"
+    for invalid in ("../outside", "/tmp/outside", "sub/link", "metadata.json", "a//b", "."):
+        with pytest.raises(ForgeError, match="archive"):
+            build_sources.acquire(scope, {**source, "archives": {invalid: item}}, download)
+    with pytest.raises(ForgeError, match="SHA-256"):
+        build_sources.acquire(scope, {**source, "archives": {"another": {**item, "sha256": "0" * 64}}}, download)
+    assert not (target / "another").exists()
+
+
 def test_concurrent_source_users_download_and_extract_once(tmp_path, archive):
     scope = ForgeHome(tmp_path / 'forge/profiles/ubuntu24')
     scope.initialize()

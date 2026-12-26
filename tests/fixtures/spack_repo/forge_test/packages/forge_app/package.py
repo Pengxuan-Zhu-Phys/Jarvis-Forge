@@ -7,6 +7,7 @@ class ForgeApp(Package):
     has_code = False
     version("1.0")
     version("2.0")
+    variant("extra", default=False, description="Exercise an optional runtime capability")
     depends_on("forge-lib", type=("build", "link", "run"))
 
     def install(self, spec, prefix):

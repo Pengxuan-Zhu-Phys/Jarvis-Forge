@@ -191,11 +191,11 @@ def _activation_text(name, scripts, *, managed=None, activation=None, native=Non
 
 
 def _profile_tracking(managed, scripts, activation, *, native=False, exports=None):
-    from .builds import BUILD_ENV_KEYS
+    from .builds import PROFILE_ENV_KEYS
 
     # A worker has no access to the parent shell's restore function. Include the
     # recipe's own settings so it can undo them before loading a different one.
-    keys = sorted(BUILD_ENV_KEYS | {"JFORGE_PROFILE_INSTANCE"} | set(exports or {}))
+    keys = sorted(PROFILE_ENV_KEYS | {"JFORGE_PROFILE_INSTANCE"} | set(exports or {}))
     probe = (f"import json,os,re; print(json.dumps({{k:os.environ[k] for k in {keys!r} if k in os.environ}})); "
              "print('\\n'.join(k for k in sorted(os.environ) "
              "if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',k) and not k.startswith('_JFORGE_') "

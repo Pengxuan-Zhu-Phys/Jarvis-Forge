@@ -4,6 +4,17 @@ project_id: jarvis-forge
 scope:
   component: spack-integration
 definitions:
+- id: forge.spack-integration.reselection
+  title: Explicit reselection keeps other roots and the historical prefix
+  purpose: Verify native evidence and preservation across two versions of a managed root.
+  binding: {adapter: pytest, selector: 'tests/test_spack_integration.py::test_real_reselection_preserves_old_build_and_unrelated_roots'}
+  scenario:
+    inputs: {environment: Disposable Spack store with two environment roots.}
+    action: Compare locked and explicitly reselected plans, commit the latter and run both executables. Request an additional capability on the unreferenced root at the same version and run it again.
+  criteria:
+  - {id: preservation, expected: Only the requested root changes and both builds work., verification: automated}
+  failure_meaning: The solver lost an immutable root or changed a retained prefix.
+  limitations: [Requires real Spack and host compilers.]
 - id: forge.spack-integration.real-plan-keeps-build-tools-out-of-the-runtime
   title: Real plan and runtime closure
   purpose: A build-only dependency is planned and built but not selected; prefixes
@@ -60,3 +71,14 @@ definitions:
   - The host compilers are used as found; no compiler is bootstrapped.
   review:
     status: draft
+- id: forge.spack-integration.batch-first-root
+  title: The first transaction uses the joint concrete root
+  purpose: Reproduce an unconstrained first request followed by a restrictive request.
+  binding: {adapter: pytest, selector: 'tests/test_spack_integration.py::test_real_batch_replays_the_joint_root_from_step_one'}
+  scenario:
+    inputs: {environment: A disposable profile with the pinned real solver and local recipes.}
+    action: Solve the two requests together and commit them one step at a time.
+  criteria:
+  - {id: root, expected: Both steps select the same root and the private package appears only in the second step., verification: automated}
+  failure_meaning: Installation lost the joint solution or published unrelated software early.
+  limitations: [Requires the opt-in Spack integration environment.]

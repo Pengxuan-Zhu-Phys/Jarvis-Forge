@@ -35,10 +35,27 @@ def prepare(draft: dict, project: Path, *, cancelled=False, runtime=None, execut
     if cancelled:
         problem = {"code": "module.cancelled", "message": "Cancelled before preparation."}
     bindings = {}
+    isolated = (runtime or {}).get("tools", {})
+    processes = {}
+    for node in draft["nodes"]:
+        keys = {u["tool"] for u in node["uses"] if u["tool"] in isolated}
+        if keys:
+            if len(node["uses"]) != 1 or node["uses"][0]["capability"] != "command":
+                problem = {"code": "environment.unmet", "message": "The tool requires a shared environment."}
+            else:
+                processes[node["path"]] = isolated[node["uses"][0]["tool"]]["process"]
     for tool in draft["tools"]:
         row = {k: tool[k] for k in ("id", "role", "kind", "name")}
-        info = problem or _bind_tool(tool, draft, project, runtime=runtime)
+        info = problem or _bind_tool(tool, draft, project, runtime=isolated.get(tool["id"], runtime))
         bindings[tool["id"]] = {**row, "status": "blocked", **info}
+    for node in draft["nodes"]:
+        child = processes.get(node["path"], process)
+        libraries = [path for use in node["uses"] if use["capability"] == "command"
+                     for path in bindings[use["tool"]].get("runtime_libraries", [])]
+        if child is not None and libraries:
+            inherited = child.get("LD_LIBRARY_PATH", "").split(os.pathsep)
+            paths = dict.fromkeys([*libraries, *filter(None, inherited)])
+            processes[node["path"]] = {**child, "LD_LIBRARY_PATH": os.pathsep.join(paths)}
     resources, published = ([], {}) if problem else _bind_resources(draft, project)
     python = env.get("python", {})
     runtimes = [b for b in bindings.values() if b.get("python_version")]
@@ -67,7 +84,7 @@ def prepare(draft: dict, project: Path, *, cancelled=False, runtime=None, execut
         }
     return {
         "bindings": bindings, "resources": resources, "published": published,
-        "resolved": (runtime or {}).get("resolved"),
+        "resolved": (runtime or {}).get("resolved"), "processes": processes,
         "environment": environment, "builtin": builtin, "block": problem, "process": process,
     }
 
@@ -162,6 +179,34 @@ def bundle_member(resolved, name, member):
     return None
 
 
+def _runtime_libraries(resolved, bundle_name, member):
+    """A package command can build and launch children with no embedded rpath."""
+    if not sys.platform.startswith("linux") or not member.get("hash"):
+        return []
+    nodes = {row["hash"]: row for bundle in resolved["bundles"] if bundle["name"] == bundle_name
+             for row in bundle["nodes"] if row.get("hash")}
+    pending, seen, paths = [member["hash"]], set(), []
+    while pending:
+        key = pending.pop()
+        if key in seen:
+            continue
+        seen.add(key)
+        row = nodes[key]
+        pending.extend(edge["hash"] for edge in row.get("dependencies", [])
+                       if set(edge["types"]).intersection(("link", "run")) and edge["hash"] in nodes)
+        if row.get("external"):
+            continue
+        prefix = Path(row["prefix"]).resolve()
+        for directory in row.get("library_directories", {}).values():
+            target = directory["target"]
+            if not any(str(Path(name).parent) == target for name in row.get("libraries", {})):
+                continue
+            path = (prefix / target).resolve()
+            if path.is_relative_to(prefix) and path.is_dir() and str(path) not in paths:
+                paths.append(str(path))
+    return paths
+
+
 def _entry(tool, draft, prefix, identity):
     command = any(use["tool"] == tool["id"] and use["capability"] == "command"
                   for node in draft["nodes"] for use in node["uses"])
@@ -228,10 +273,13 @@ def _bind_tool(tool: dict, draft: dict, project: Path, *, runtime=None) -> dict:
             return {"code": "software.missing", "message": f"{tool['name']} has no usable installation."}
         if tool.get("version") and not _version_ok(row["version"], tool["version"]):
             return {"code": "software.version", "message": f"{tool['name']} does not satisfy {tool['version']}."}
-        return _entry(tool, draft, row["prefix"], {
-            "status": "verified", "prefix": row["prefix"], "version": row["version"],
-            "native": True, "digest": digest_text(canonical(row)),
-        })
+        identity = {"status": "verified", "prefix": row["prefix"], "version": row["version"],
+                    "native": True, "digest": digest_text(canonical(row))}
+        if kind == "app" and tool.get("package"):
+            libraries = _runtime_libraries(resolved, tool["name"], row)
+            if libraries:
+                identity["runtime_libraries"] = libraries
+        return _entry(tool, draft, row["prefix"], identity)
     if kind == "package":
         return _probe_package(tool, project)
     return {"code": "software.unsupported", "message": f"Cannot verify {tool['name']!r} locally."}

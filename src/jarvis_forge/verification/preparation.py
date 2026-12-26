@@ -10,6 +10,7 @@ Jarvis-Books Docs/Jarvis-Forge/VERIFICATION_DESIGN.md, section 自动准备环�
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 import os
 import re
@@ -19,7 +20,7 @@ from .. import env_service
 from ..storage import ForgeError, ForgeHome, read_json
 from .binding import _bind_tool, _bind_resource, executable, _probe_package, _probe_python, _version_ok
 from .identity import file_digest
-from .subject import Requirement, from_draft, native
+from .subject import NATIVE_KINDS, Requirement, from_draft, native
 
 ACTIONS = ("reuse", "install", "build", "download", "blocked")
 _ENV_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
@@ -94,7 +95,8 @@ class ServiceInventory:
         except ForgeError as exc:
             return {
                 "status": "blocked", "dry_run": True, "profile": profile.root.name,
-                "plans": [], "error": str(exc), "hint": exc.hint,
+                "plans": [], "error": str(exc), "hint": exc.hint, "problems": exc.details.get("problems", []),
+                "requests": exc.details.get("requests", []),
             }
 
     def visible(self, home, profile, target):
@@ -134,12 +136,31 @@ def plan_preparation(draft, *, project, home, profile=None, env=None, install=Tr
     selection = _select_profile(
         home, explicit=profile, groups=groups, probed=probed, fixed=env,
     )
+    native_plans = [
+        [(key, _collect_native(item, part, project=project, home=home, selection=selection,
+                               env_name=env, inventory=inventory, suffix=key))
+         for key, part in _process_groups(item, needs, env)]
+        for item, needs in groups
+    ]
+    pending = {row.name: row.target for group in native_plans for _, row in group if isinstance(row, _Pending)}
+    report = inventory.plan(home, selection["chosen"]["profile"], list(pending.values())) if pending else None
     records = []
-    for item, requirements in groups:
-        records.append(_record_plan(
-            item, requirements, project=project, home=home, selection=selection,
-            env_name=env, install=install, inventory=inventory, probed=probed,
-        ))
+    for (item, requirements), group in zip(groups, native_plans):
+        actions, tools = [], {}
+        for key, row in group:
+            if isinstance(row, _Pending):
+                try:
+                    row = _actions_from_plan(item, report, row.packages, row.apps, row.excludes, row.name, row.source)
+                except ForgeError as exc:
+                    row = [_gap("blocked", "environment", row.name, str(exc), row.source, item, code="environment.unmet")]
+            actions.extend(row)
+            if key and (name := _record_environment(row)):
+                tools[key] = name
+        record = _record_plan(item, requirements, actions=actions, project=project, home=home, selection=selection,
+                              env_name=env, install=install, inventory=inventory, probed=probed)
+        if tools:
+            record["tool_environments"] = tools
+        records.append(record)
     actions = _merge([row for record in records for row in record["actions"]])
     blocked = any(record["blocked"] for record in records)
     environment = _environment_summary(records)
@@ -357,7 +378,44 @@ def _profile_code(status: str) -> str:
     return "profile.absent"
 
 
-def _record_plan(draft, requirements, *, project, home, selection, env_name, install, inventory, probed) -> dict:
+@dataclass
+class _Pending:
+    target: object
+    packages: list
+    apps: list
+    excludes: list
+    name: str
+    source: str
+
+
+def _process_groups(draft, requirements, fixed):
+    """Split independent executable tools only. Explicit environments remain indivisible.
+
+    A tool sharing a module with any other use is never isolated from that
+    module's other dependencies. Explicit record-wide requirements apply to
+    every subprocess. One joint solve still covers the underlying inventory.
+    """
+    if fixed or draft.get("environment", {}).get("form") != "inline":
+        return [(None, requirements)]
+    apps = [r for r in requirements if r.kind == "app" and r.detail.get("id")]
+    if not any(r.detail.get("role") == "subject" for r in apps):
+        return [(None, requirements)]
+    groups = []
+    for app in apps:
+        key = app.detail["id"]
+        if app.detail.get("role") != "tool":
+            continue
+        uses = [node["uses"] for node in draft["nodes"]
+                if any(u["tool"] == key for u in node["uses"])]
+        if uses and all(len(row) == 1 and row[0]["capability"] == "command" for row in uses):
+            common = [r for r in requirements if not r.detail.get("id") and r.kind in NATIVE_KINDS]
+            groups.append((key, [*common, app]))
+    isolated = {key for key, _ in groups}
+    main = [r for r in requirements if r.detail.get("id") not in isolated]
+    return [(None, main), *groups]
+
+
+def _collect_native(draft, requirements, *, project, home, selection, env_name, inventory, suffix=None):
     actions = []
     chosen = selection["chosen"]
     profile = None if chosen is None else chosen["profile"]
@@ -380,13 +438,19 @@ def _record_plan(draft, requirements, *, project, home, selection, env_name, ins
             ))
     elif managed and profile is not None:
         try:
-            actions.extend(_native_actions(
-                draft, requirements, project=project, home=home, profile=profile,
-                env_name=env_name, inventory=inventory,
-            ))
+            return _native_actions(draft, requirements, project=project, home=home, profile=profile,
+                                   env_name=env_name, inventory=inventory, suffix=suffix)
         except ForgeError as exc:
             actions.append(_gap("blocked", "environment", env_name or draft["environment"].get("recipe", "environment"),
                                 str(exc), _source(draft, "environment"), draft, code="environment.unmet"))
+    return actions
+
+
+def _record_plan(draft, requirements, *, actions, project, home, selection, env_name, install, inventory, probed):
+    chosen = selection["chosen"]
+    profile = None if chosen is None else chosen["profile"]
+    managed = native(requirements) or bool(env_name)
+    usable = selection["status"] in {"explicit", "selected", "unique"}
     actions.extend(_external_actions(
         draft, requirements, project=project, managed=managed, pending=any(item["action"] in ("build", "install") for item in actions),
         home=home, profile=profile if usable else None, env_name=env_name or _record_environment(actions), inventory=inventory, probed=probed,
@@ -417,7 +481,7 @@ def _record_plan(draft, requirements, *, project, home, selection, env_name, ins
     }
 
 
-def _native_actions(draft, requirements, *, project, home, profile, env_name, inventory):
+def _native_actions(draft, requirements, *, project, home, profile, env_name, inventory, suffix=None):
     packages = [item for item in requirements if item.kind == "package"]
     apps = [item for item in requirements if item.kind == "app"]
     excludes = [item for item in requirements if item.kind == "exclude"]
@@ -463,7 +527,7 @@ def _native_actions(draft, requirements, *, project, home, profile, env_name, in
             draft, packages, apps, excludes, variables, home=home, profile=profile,
             env_name=env_name, origin=origin, inventory=inventory,
         )
-    name = named.name if named else _env_name(draft["source"]["name"], draft["selection"]["plan"])
+    name = named.name if named else _env_name(draft["source"]["name"], draft["selection"]["plan"], suffix)
     return _planned_target(
         draft, name, packages=packages, apps=apps, excludes=excludes, variables=variables,
         home=home, profile=profile, origin=origin, inventory=inventory, named=named,
@@ -537,8 +601,7 @@ def _planned_target(draft, name, *, packages, apps, excludes, variables, home, p
             return actions
         reason = "Recorded software has no usable prefix or receipt: " + ", ".join(missing) + "."
         return [_gap("blocked", "environment", getattr(target, "name", name), reason, source, draft, code="environment.damaged")]
-    report = inventory.plan(home, profile, [target])
-    return _actions_from_plan(draft, report, packages, apps, excludes, name, source)
+    return _Pending(target, packages, apps, excludes, name, source)
 
 
 def _declaration(name, origin, packages, apps, excludes, variables, *, inventory):
@@ -578,12 +641,27 @@ def _actions_from_plan(draft, report, packages, apps, excludes, name, source):
             if report.get("hint"):
                 reason = (reason + " " + report["hint"]).strip()
         reason = reason or "The environment planner could not produce a plan."
+        problems = (report or {}).get("problems") or []
+        paths = [p for p in problems if p.get("path") and p["path"][0] == name]
+        if paths:
+            reason = " ".join(dict.fromkeys(p["message"] for p in paths))
+        elif problems:
+            reason = f"{name} was not evaluated because another request stopped the batch."
         actions = [_gap("blocked", "environment", name, reason, source, draft, code="planner.unavailable")]
         for item in (*packages, *apps):
-            actions.append(_gap("blocked", _public_kind(item), item.name, reason, item.source, draft, code="planner.unavailable"))
+            related = [p for p in paths if item.name in p["path"][1:]]
+            if related:
+                detail = " ".join(dict.fromkeys(p["message"] for p in related))
+                code = "planner.unavailable" if any(p["path"][-1] == item.name for p in related) else "planner.upstream"
+            else:
+                detail = f"{item.name} has no independent result because the environment plan stopped."
+                code = "planner.unevaluated"
+            actions.append(_gap("blocked", _public_kind(item), item.name, detail, item.source, draft, code=code))
         return actions
-    check_changes(report, packages)
-    plan = report["plans"][0]
+    plan = next((p for p in report["plans"] if p.get("name") == name), None)
+    if plan is None:
+        raise ForgeError(f"Missing environment plan for {name}.")
+    check_changes({**report, "plans": [plan]}, packages)
     package_rows = {row.get("request"): row for row in plan.get("packages") or []}
     app_rows = {row.get("name"): row for row in plan.get("apps") or []}
     actions = []

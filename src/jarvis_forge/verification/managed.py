@@ -6,7 +6,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from .. import apt_profiles, env_service
-from ..storage import ForgeError, ForgeHome
+from ..storage import ForgeError, ForgeHome, fingerprint
 from .preparation import ServiceInventory, check_changes, _drafts, _home, plan_preparation, prefixes
 
 
@@ -37,10 +37,30 @@ def _load(home, profile, expected, stack, owner):
     return {"binding": expected, "process": child, "prefixes": prefixes(row), "resolved": row["resolved"]}
 
 
+def _compose(main, tools):
+    """Freeze every binding, without combining process variables or search paths."""
+    if not tools:
+        return main
+    bindings = {key: child["binding"] for key, child in tools.items()}
+    constituents = {"primary": main["binding"], "tools": bindings}
+    return {**main, "tools": tools,
+            "binding": {**constituents, "profile": main["binding"]["profile"],
+                        "name": main["binding"]["name"], "identity": fingerprint(constituents)}}
+
+
 def reopen(expected, home=None, *, stack=None):
     """Recover only from the caller's own Forge home. Status never sources an activation script."""
     home = _home(home)
-    return _load(home, _profile(home, expected["profile"]), expected, stack, "verification resume")
+    scope = _profile(home, expected["profile"])
+    if "primary" in expected:
+        main = _load(home, scope, expected["primary"], stack, "verification resume")
+        tools = {key: _load(home, scope, entry, stack, "verification resume")
+                 for key, entry in expected["tools"].items()}
+        runtime = _compose(main, tools)
+        if runtime["binding"] != expected:
+            raise ForgeError("The frozen tool environments have changed.")
+        return runtime
+    return _load(home, scope, expected, stack, "verification resume")
 
 
 @contextmanager
@@ -84,14 +104,18 @@ def provision(draft, project, *, home, profile, env, install, inventory=None, in
                 name = row["environment"]
                 if not name:
                     continue
-                if name not in active:
-                    bound = env_service.prepare(home, scope, name, install=False)["binding"]
-                    proof = next(a["binding"] for a in row["actions"] if a["kind"] == "environment")
-                    if bound.get("identity") != proof.get("identity"):
-                        raise ForgeError(f"Environment {name} changed while preparing the project.")
-                    active[name] = _load(home, scope, bound, stack, f"verification {row['record']}")
-                runtimes[item["digest"]] = active[name]
-                row["binding"] = active[name]["binding"]
+                tools = row.get("tool_environments", {})
+                for target in (name, *tools.values()):
+                    proof = next(a["binding"] for a in row["actions"]
+                                 if a["kind"] == "environment" and a["name"] == target)
+                    if target not in active:
+                        bound = env_service.prepare(home, scope, target, install=False)["binding"]
+                        active[target] = _load(home, scope, bound, stack, f"verification {row['record']}")
+                    if active[target]["binding"].get("identity") != proof.get("identity"):
+                        raise ForgeError(f"Environment {target} changed while preparing the project.")
+                runtime = _compose(active[name], {key: active[value] for key, value in tools.items()})
+                runtimes[item["digest"]] = runtime
+                row["binding"] = runtime["binding"]
         if verify and not inputs_only:
             from .binding import prepare
             for item, row in zip(_drafts(draft), records):

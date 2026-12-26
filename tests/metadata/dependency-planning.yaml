@@ -1,0 +1,128 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: dependency-planning
+  preconditions: Disposable profile and local test recipes.
+definitions:
+- id: forge.planning.command-libraries
+  title: Resolve runtime libraries of a command from a package set
+  purpose: Run child executables compiled by a package command without a global loader override.
+  binding: {adapter: pytest, selector: 'tests/test_dependency_planning.py::test_command_library_paths_follow_only_recorded_runtime_edges'}
+  scenario:
+    inputs: {environment: One managed command with independent build and runtime dependencies.}
+    action: Resolve its library search paths from a package set with an unrelated root.
+  criteria:
+  - {id: closure, expected: Only runtime dependencies with recorded libraries supply paths., verification: automated}
+  failure_meaning: The command lost a runtime library or exposed an unrelated package.
+  limitations: [Simulated Linux library records.]
+- id: forge.planning.native-paths
+  title: Scope compiler search paths to selected direct packages
+  purpose: Support child configure scripts that ignore CMake package discovery.
+  binding: {adapter: pytest, selector: 'tests/test_dependency_planning.py::test_build_paths_use_only_direct_managed_prefixes'}
+  scenario:
+    inputs: {environment: Direct, transitive and external package prefixes.}
+    action: Derive development paths and repeat with a missing concrete node.
+  criteria:
+  - {id: scope, expected: Only direct managed paths are used and missing evidence stops the step., verification: automated}
+  failure_meaning: Build steps can see undeclared compiler paths.
+  limitations: [Synthetic package records.]
+- id: forge.planning.tool-runtime
+  title: Managed tools retain verified runtime executables
+  purpose: Protect nested command dependencies when the caller environment is cleaned.
+  binding: {adapter: pytest, selector: 'tests/test_dependency_planning.py::test_tool_runtime_uses_only_verified_run_edges'}
+  scenario:
+    inputs: {environment: Synthetic tool suite with run, build and link dependencies.}
+    action: Read the executable closure then change an interpreter owner receipt.
+  criteria:
+  - {id: scope, expected: Only run edges add paths and a changed identity is rejected., verification: automated}
+  failure_meaning: A build may use an undeclared or missing tool.
+  limitations: [Uses synthetic receipts.]
+- id: forge.planning.candidate-retry
+  title: Reconsider a conflicting implicit application choice
+  purpose: Preserve exact constraints across search and installation.
+  binding: {adapter: pytest, selector: 'tests/test_dependency_planning.py::test_incompatible_implicit_choice_retries_but_exact_binding_stays_fixed'}
+  scenario:
+    inputs: {environment: A historical installation and a second version.}
+    action: Fail a runtime check on the first choice. Plan and install a second environment and try a pinned one.
+  criteria:
+  - {id: alternatives, expected: The implicit request can change and the exact version stays fixed., verification: automated}
+  failure_meaning: The planner stopped too early or lost an explicit choice.
+  limitations: [Simulates a runtime conflict.]
+- id: forge.planning.opposing-variants
+  title: Opposing requirements stop the whole request
+  purpose: Detect cross-target conflicts in both input orders.
+  binding: {adapter: pytest, selector: 'tests/test_dependency_planning.py::test_opposing_variants_stop_every_entry_before_work'}
+  scenario:
+    inputs: {environment: Two apps and two records with incompatible variants.}
+    action: Preview and execute through the build, environment and verification services.
+  criteria:
+  - {id: joint, expected: Each entry asks one joint question before any download or installation., verification: automated}
+  failure_meaning: Preview or preparation split a shared decision into independent calls.
+  limitations: [Uses a deterministic package solver.]
+- id: forge.planning.projection
+  title: A step replays only its selected subgraph
+  purpose: Protect the shared choice without exposing another step's packages.
+  binding: {adapter: pytest, selector: 'tests/test_dependency_planning.py::test_projection_keeps_concrete_identity_and_private_edges'}
+  scenario:
+    inputs: {environment: One shared root plus a private root.}
+    action: Project the wide request and then try an unplanned request and a broken edge.
+  criteria:
+  - {id: closure, expected: The shared build and its dependencies survive and invalid projections fail., verification: automated}
+  failure_meaning: The projection loses a selected build or exposes unrequested packages.
+  limitations: [Uses an in-memory lock.]
+- id: forge.planning.consumer-records
+  title: Incomplete compiler and activation records are diagnosed
+  purpose: Reject incomplete evidence at the operation that needs it.
+  binding: {adapter: pytest, selector: 'tests/test_dependency_planning.py::test_incomplete_records_fail_at_the_consumer'}
+  scenario:
+    inputs: {environment: Missing compiler driver and activation entry.}
+    action: Generate native requirements and the profile entry.
+  criteria:
+  - {id: diagnosis, expected: Each failure names the missing field., verification: automated}
+  failure_meaning: A consumer received incomplete metadata without an actionable error.
+  limitations: [Exercises validation without building software.]
+- id: forge.planning.root-ownership
+  title: Reselection preserves user roots
+  purpose: Limit explicit reselection to environment-owned requests.
+  binding: {adapter: pytest, selector: 'tests/test_dependency_planning.py::test_reselection_keeps_owners_and_refuses_default'}
+  scenario:
+    inputs: {environment: An existing named environment and simulated direct roots.}
+    action: Check a scoped request and then try unrequested and direct roots.
+  criteria:
+  - {id: owners, expected: Old consumers are listed and the direct roots stay protected., verification: automated}
+  failure_meaning: Reselection could change a root that the user did not authorize.
+  limitations: [Uses local simulated inventory.]
+- id: forge.planning.stale-step
+  title: Reject stale locks and changed requests
+  purpose: Limit the life of an execution plan to its original operation.
+  binding: {adapter: pytest, selector: 'tests/test_dependency_planning.py::test_stale_or_unplanned_step_never_replays'}
+  scenario:
+    inputs: {environment: Two owners and a planned shared request.}
+    action: Change the request and the profile lock independently.
+  criteria:
+  - {id: stale, expected: Neither step may consume the plan and context is restored on failure., verification: automated}
+  failure_meaning: A stale decision could be installed.
+  limitations: [Simulates a changed file rather than scheduling concurrent writers.]
+- id: forge.planning.cause
+  title: Preserve the originating dependency path
+  purpose: Keep unrelated applications out of a source failure.
+  binding: {adapter: pytest, selector: 'tests/test_dependency_planning.py::test_cause_does_not_propagate_to_independent_app'}
+  scenario:
+    inputs: {environment: One failing upstream and an independent sibling.}
+    action: Convert planner diagnostics to preparation actions.
+  criteria:
+  - {id: attribution, expected: Only the affected consumer reports the upstream failure., verification: automated}
+  failure_meaning: A resource failure was attributed to an unrelated application.
+  limitations: [Uses a synthetic planner result.]
+- id: forge.planning.independent-processes
+  title: Independent executables see only their own runtime closure
+  purpose: Pin and reopen the producer and consumer as distinct processes in one record.
+  binding: {adapter: pytest, selector: 'tests/test_dependency_planning.py::test_independent_commands_have_separate_environments_and_reopen'}
+  scenario:
+    inputs: {environment: Two local executables that reject each other's package variables.}
+    action: Plan and run both tools, then reopen the saved bindings and try a damaged binding.
+  criteria:
+  - {id: separate, expected: Both commands succeed in isolation and lost bindings block reopening., verification: automated}
+  failure_meaning: Process environments leaked or changed after execution.
+  limitations: [Local CMake projects and simulated package prefixes.]

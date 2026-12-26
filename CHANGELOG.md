@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.13 (unreleased)
+
+- Plan native dependencies together across application builds, environment recipes and selected project records. Spack installations reuse the selected part of the joint lock at each step.
+- Inspect conflicting locked choices in the environment preview. Use `env install --reselect PACKAGE` to request a compatible replacement for an environment-owned root while retaining protected installations.
+- Run command-line tools in their own recorded environment when a project record also prepares a different application.
+- Require gzip support for shower inputs and verify the requested event count in the MG5 and Pythia8 smoke test.
+- Allow builds to stage checksum-pinned archives and expose direct native headers and libraries to nested builds. Check compiler drivers and use the selected toolchain's runtime dependencies.
+
 ## 1.2.12 — 2026-12-20
 
 ### Added

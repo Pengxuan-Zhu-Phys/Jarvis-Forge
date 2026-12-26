@@ -54,6 +54,7 @@ groups:
   - tests/test_standard_checks.py
   - tests/test_build_cards.py
   inputs:
+  - src/jarvis_forge/dependency_planning.py
   - src/jarvis_forge/app_dependencies.py
   - src/jarvis_forge/install_log.py
   - src/jarvis_forge/cmake_progress.py
@@ -176,6 +177,7 @@ groups:
   - src/jarvis_forge/presentation.py
   - src/jarvis_forge/build_apps.py
   - src/jarvis_forge/scope_locks.py
+  - src/jarvis_forge/dependency_planning.py
   - src/jarvis_forge/spack*.py
   - src/jarvis_forge/bootstrap_patch.py
   - src/jarvis_forge/profile_fonts.py
@@ -217,6 +219,7 @@ groups:
   - tests/fixtures/spack_repo/forge_test/**
   - src/jarvis_forge/build_tool_reuse.py
   - src/jarvis_forge/toolchains.py
+  - src/jarvis_forge/dependency_planning.py
   - src/jarvis_forge/spack*.py
 - id: environments
   match:
@@ -226,6 +229,7 @@ groups:
   - tests/test_env_recipes.py
   - tests/test_env_catalog.py
   - tests/test_env_consumers.py
+  - tests/test_dependency_planning.py
   - tests/test_env_plans.py
   - tests/test_env_transactions.py
   - tests/test_env_service.py
@@ -237,6 +241,8 @@ groups:
   - tests/test_pyenv_setup.py
   - tests/test_shell_handoff.py
   inputs:
+  - src/jarvis_forge/dependency_planning.py
+  - src/jarvis_forge/verification/preparation.py
   - src/jarvis_forge/environment*.py
   - src/jarvis_forge/install_log.py
   - src/jarvis_forge/cmake_progress.py
@@ -297,8 +303,10 @@ groups:
   - tests/test_login_isolation.py
   - tests/env_fixtures.py
   - tests/metadata/env-recipes.yaml
+  - tests/metadata/dependency-planning.yaml
   - tests/test_env_recipes.py
   - tests/test_env_catalog.py
+  - tests/test_dependency_planning.py
   - tests/test_env_plans.py
   - tests/test_env_transactions.py
   - src/jarvis_forge/managed_envs.py
@@ -557,6 +565,7 @@ groups:
   - tests/test_verification_playback.py
   - tests/test_verification_handoff.py
   - tests/verification_examples.py
+  - src/jarvis_forge/dependency_planning.py
   - tests/metadata/verification.yaml
   - tests/metadata/verification-run.yaml
   - tests/metadata/verification-deliver.yaml

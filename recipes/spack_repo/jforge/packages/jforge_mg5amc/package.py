@@ -32,7 +32,8 @@ class JforgeMg5amc(Package):
     depends_on("perl@5.8:", type="run")
     depends_on("gmake", type="run")
     depends_on("lhapdf", type=("build", "run"))
-    depends_on("pythia8", when="+pythia8", type=("build", "run"))
+    # The shower interface consumes gzip-compressed Les Houches events.
+    depends_on("pythia8+gzip", when="+pythia8", type=("build", "run"))
     depends_on("hepmc3", when="+pythia8", type=("build", "run"))
     depends_on("cxx", when="+pythia8", type="build")
     depends_on("fortran", when="+pythia8", type="build")

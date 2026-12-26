@@ -55,6 +55,9 @@ def load(path, *, home=None, library_files=None):
             raise ForgeError(f"Build {config['id']} lists profiles outside its supported platforms.")
     for name in [*config.get("sources", {}), *config.get("requires", {}), *config.get("outputs", {})]:
         identifier(name)
+    from .build_sources import archive_paths
+    for source in config.get("sources", {}).values():
+        archive_paths(source)
     environment = config.get("environment", {})
     if environment.get("name") and environment.get("shell"):
         raise ForgeError("Build environment selects name or shell, not both.")
@@ -327,11 +330,13 @@ def process_environment(values):
         os.environ.update(previous)
 
 
-BUILD_ENV_KEYS = {"PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "CC", "CXX", "FC",
+# The tracked keys are part of the persisted shell entry format.
+PROFILE_ENV_KEYS = {"PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "CC", "CXX", "FC",
                   "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH", "LD_LIBRARY_PATH",
                   "CMAKE_PREFIX_PATH", "CMAKE_INCLUDE_PATH", "CMAKE_LIBRARY_PATH", "PKG_CONFIG_PATH",
                   "PYTHONHOME", "PYTHONPATH", "PYENV_ROOT", "PYENV_VERSION", "VIRTUAL_ENV", "LOADEDMODULES",
                   "MODULEPATH", "JFORGE_ACTIVE_OUTPUTS", "XDG_CACHE_HOME", "MPLCONFIGDIR"}
+BUILD_ENV_KEYS = PROFILE_ENV_KEYS | {"PYTHONUSERBASE", "PYTHONNOUSERSITE"}
 
 
 def safe_environment(values, extra=()):
@@ -1108,7 +1113,12 @@ def _step(home, step, options, work, logs, environment, observed, context, recor
     prefix_paths.extend(package["prefix"] for dependency in used for package in dependency.get("packages", []))
     if prefix_paths:
         paths.setdefault("CMAKE_PREFIX_PATH", []).extend(prefix_paths)
+    native_paths = {}
     if step["uses"] == "cmake.project":
+        if options.get("native_search_paths"):
+            native_paths = build_environment.native_search_paths(used)
+            for key, values in native_paths.items():
+                paths.setdefault(key, []).extend(values)
         write_json(logs / "dependency-paths.json", {key: list(dict.fromkeys(values)) for key, values in paths.items()})
         progress("Dependency paths: " + str(logs / "dependency-paths.json"), component="CMake", echo=verbose)
     archived_script = cmake.write_environment(logs / "environment.sh", base=environment, scripts=scripts, paths=paths)
@@ -1269,10 +1279,11 @@ def _step(home, step, options, work, logs, environment, observed, context, recor
         build.mkdir(parents=True, exist_ok=True)
         configured = json.loads(json.dumps(options))
         cache = configured.setdefault("cache", {})
-        if toolchain:
+        if toolchain or native_paths:
             from .toolchains import cmake_runtime_paths
 
-            cmake_runtime_paths(toolchain, cache)
+            cmake_runtime_paths(toolchain or {}, cache, libraries=native_paths.get("LIBRARY_PATH", ()))
+        if toolchain:
             if "cmake" in toolchain.get("tools", {}):
                 selected_cmake = toolchain["tools"]["cmake"]["commands"]["cmake"]
                 requested = options.get("executable", "cmake")

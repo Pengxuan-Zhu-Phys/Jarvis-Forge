@@ -316,13 +316,15 @@ def _options(ctx, dry_run):
 def install(ctx: typer.Context,
             references: list[str] = typer.Argument(..., help="Official names, directories or env.yaml files.", metavar="<ref>..."),
             yes: bool = typer.Option(False, "--yes", "-y", help="Accept the displayed plan."),
+            reselect: Optional[list[str]] = typer.Option(None, "--reselect", metavar="<package>",
+                help="Allow a different build of this environment-only Spack root. Preserve existing consumers."),
             dry_run: bool = typer.Option(False, "--dry-run", help="Solve and show the plan without installing.")):
     """Install what recipes declare. Repeat the same command to continue or to check."""
     from .env_transactions import install as run
 
     profile = _needed(ctx)
     with install_log.recording(ctx, "env install", dry_run=dry_run):
-        _finish(ctx, "env install", run(ctx.obj.home, profile, references, **_options(ctx, _dry(ctx, dry_run))))
+        _finish(ctx, "env install", run(ctx.obj.home, profile, references, reselect=reselect or (), **_options(ctx, _dry(ctx, dry_run))))
 
 
 @app.command("upgrade")

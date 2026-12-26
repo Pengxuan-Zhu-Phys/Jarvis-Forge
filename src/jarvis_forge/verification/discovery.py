@@ -52,7 +52,7 @@ def native_inventory(draft, project, runtime):
         bound = adapter.bind_runtime(node["uses"], prepared["bindings"])
         if "diagnostic" in bound:
             raise ForgeError(bound["diagnostic"]["message"])
-        call = {**bound, "inputs": values, "project": project, "process": prepared["process"],
+        call = {**bound, "inputs": values, "project": project, "process": prepared.get("processes", {}).get(node["path"], prepared["process"]),
                 "variables": draft["environment"].get("variables", {}),
                 "timeout": node.get("timeout_seconds") or draft["execution"].get("timeout_seconds") or 60}
         if rejected := adapter.reject(call):

@@ -235,6 +235,28 @@ def historical_build_tools(hashes):
         asp.SpackSolverSetup.define_concrete_input_specs = define
 
 
+def locked_differences(environment, requests):
+    """Ask Spack to compare each incoming constraint with the original concrete roots."""
+    from spack.spec import Spec
+    roots = {root.name: root for root in environment.concrete_roots()}
+    rows = []
+    for text in requests:
+        wanted = Spec(text)
+        locked = roots.get(wanted.name)
+        if locked is None or locked.satisfies(wanted):
+            continue
+        differences = []
+        if not locked.versions.satisfies(wanted.versions):
+            differences.append(f"version {locked.version} outside {wanted.versions}")
+        for name, variant in wanted.variants.items():
+            actual = locked.variants.get(name)
+            if actual is None or not actual.satisfies(variant):
+                differences.append(f"{variant} required, found {actual if actual is not None else 'unset'}")
+        rows.append({"name": wanted.name, "request": text, "hash": locked.dag_hash(),
+                     "version": str(locked.version), "differences": differences, "spec": str(locked)})
+    return rows
+
+
 def resolve_plan(options):
     """One engine import/solver session supplies DAG, cache status and plan."""
     import spack.main
@@ -246,6 +268,11 @@ def resolve_plan(options):
     if flags[0] != 'concretize' or set(flags[1:]) - {'--fresh', '--force'}:
         raise ValueError('Unsupported concretization flags')
     output=''
+    if options.get("locked_requests"):
+        # Only evidence, never a substitute for solving the full graph.
+        differences = locked_differences(ev.active_environment(), options["locked_requests"])
+        if differences:
+            Path(options["diagnostic"]).write_text(json.dumps({"locked_differences": differences}))
     if not options.get('from_lock'):
         command = spack.main.SpackCommand('concretize')
         try:

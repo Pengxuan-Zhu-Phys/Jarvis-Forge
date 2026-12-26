@@ -4,6 +4,17 @@ project_id: jarvis-forge
 scope:
   component: gambit-presets
 definitions:
+- id: forge.shared-source.nested-archives
+  title: Verify pinned archives for nested build systems
+  purpose: Stage the inputs of a nested build without replacing existing files.
+  binding: {adapter: pytest, selector: 'tests/test_build_sources.py::test_nested_archives_are_pinned_and_never_replace_files'}
+  scenario:
+    inputs: {environment: A shared local archive and a simulated nested download.}
+    action: Preview, acquire twice, then test content and path conflicts.
+  criteria:
+  - {id: identity, expected: Missing files are verified before use and conflicts preserve user files., verification: automated}
+  failure_meaning: The build could run against unverified content.
+  limitations: [The download callback returns a local archive.]
 - id: forge.presets.shared-checkout
   title: GAMBIT and CBS share an explicit checkout
   purpose: Both application cards use the same pinned source archive and native preset-owned build directory.

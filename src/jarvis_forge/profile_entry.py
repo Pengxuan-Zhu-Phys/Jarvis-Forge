@@ -32,9 +32,15 @@ def scripts(profile, data, *, exclude=None):
 
     found = [Path(environment_path(profile)), Path(tools_record(profile)["activation"])]
     # External apps stay out: the user sources their workspace entry.
-    found += [Path(app["activation"]) for app in data.get("apps", [])
-              if app.get("enabled") and not app.get("external")
-              and (exclude is None or app.get("artifact_id") != exclude)]
+    for app in data.get("apps", []):
+        if not app.get("enabled") or app.get("external") or (
+                exclude is not None and app.get("artifact_id") == exclude):
+            continue
+        entry = app.get("activation")
+        if not isinstance(entry, str) or not entry or not Path(entry).is_file():
+            raise ForgeError(f"Missing activation for enabled app {app.get('name')}: {entry}",
+                             hint=REPAIR)
+        found.append(Path(entry))
     return found
 
 

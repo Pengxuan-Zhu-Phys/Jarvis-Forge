@@ -245,6 +245,31 @@ def check_settings(base, node, profile, artifacts, own):
             permit.check(cache_values(options), f"The CMake cache of {step['id']}")
 
 
+def native_search_paths(dependencies):
+    """Expose development directories of this step's direct package requests only."""
+    paths = {}
+    for dependency in dependencies:
+        native = dependency.get("native") or {}
+        packages = {row["hash"]: row for row in native.get("packages", [])}
+        for request in native.get("requests", []):
+            row = packages.get(request["hash"])
+            if not row:
+                raise ForgeError(f"Missing native binding for {request['request']}.")
+            if row.get("external"):
+                continue
+            prefix = Path(row["prefix"]).resolve()
+            for directory, keys in (("include", ("CPATH", "CMAKE_INCLUDE_PATH")),
+                                    ("lib64", ("LIBRARY_PATH", "CMAKE_LIBRARY_PATH")),
+                                    ("lib", ("LIBRARY_PATH", "CMAKE_LIBRARY_PATH"))):
+                path = (prefix / directory).resolve()
+                if not path.is_dir() or not path.is_relative_to(prefix):
+                    continue
+                for key in keys:
+                    if str(path) not in paths.setdefault(key, []):
+                        paths[key].append(str(path))
+    return paths
+
+
 def search_paths(options):
     return {
         name: os.pathsep.join(values) for name, values in options.get("paths", {}).items()

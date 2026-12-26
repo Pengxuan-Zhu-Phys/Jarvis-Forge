@@ -86,9 +86,58 @@ def binding(profile):
     return None
 
 
+def runtime_bins(record):
+    """Executables needed by the suite itself, never other packages in its store."""
+    if not record.get("profile") or not record.get("tools"):
+        return []
+    root = Path(record["profile"])
+    inventory = root / "packages.json"
+    if not inventory.is_file():
+        return []
+    rows = read_json(inventory).get("spack", {}).get("packages", [])
+    by_hash = {row["hash"]: row for row in rows}
+    pending, seen, paths = [], set(), []
+    for name, tool in record["tools"].items():
+        if not tool.get("spec_sha256"):
+            continue
+        spec = Path(tool["prefix"]) / ".spack/spec.json"
+        if not spec.is_file() or digest(spec) != tool["spec_sha256"]:
+            raise ForgeError(f"Toolchain package changed: {spec}")
+        nodes = read_json(spec).get("spec", {}).get("nodes", [])
+        if not nodes or nodes[0].get("name") != name:
+            raise ForgeError(f"Missing toolchain package identity: {spec}")
+        pending.append(nodes[0])
+    while pending:
+        node = pending.pop()
+        for edge in node.get("dependencies", []):
+            if "run" not in edge.get("parameters", {}).get("deptypes", []):
+                continue
+            key = edge.get("hash")
+            if key in seen:
+                continue
+            seen.add(key)
+            row = by_hash.get(key)
+            if not row or row["name"] != edge["name"]:
+                raise ForgeError(f"Missing runtime dependency of {node['name']}: {edge['name']}")
+            if row.get("external") or row["name"] in {"python", "python-venv"}:
+                continue
+            prefix = Path(row["prefix"]).resolve()
+            spec = prefix / ".spack/spec.json"
+            if (not prefix.is_relative_to((root / "pkg").resolve()) or spec.is_symlink()
+                    or not spec.is_file()):
+                raise ForgeError(f"Invalid toolchain runtime prefix: {prefix}")
+            nodes = read_json(spec).get("spec", {}).get("nodes", [])
+            if not nodes or nodes[0].get("hash") != key or nodes[0].get("name") != row["name"]:
+                raise ForgeError(f"Toolchain runtime identity changed: {spec}")
+            pending.append(nodes[0])
+            if (prefix / "bin").is_dir():
+                paths.append(str(prefix / "bin"))
+    return paths
+
+
 def environment(record, base):
     path = base.get("PATH", os.defpath)
-    return {**base, **record["drivers"], "PATH": os.pathsep.join(dict.fromkeys([*bin_dirs(record), *path.split(os.pathsep)]))}
+    return {**base, **record["drivers"], "PATH": os.pathsep.join(dict.fromkeys([*bin_dirs(record), *runtime_bins(record), *path.split(os.pathsep)]))}
 
 
 def bin_dirs(record):
@@ -142,7 +191,11 @@ def suite(record):
 def spack_requirements(record, packages):
     selected = suite(record)
     compiler = "gcc@=" + selected["gcc"]["version"]
-    drivers = record["drivers"]
+    drivers = record.get("drivers") or {}
+    missing = [key for key in DRIVERS if not drivers.get(key)]
+    if missing:
+        raise ForgeError("Incomplete Spack compiler record. Missing drivers: " + ", ".join(missing),
+                         hint="Check the profile tool suite before installing packages.")
     external = {"spec": compiler + " languages=c,c++,fortran", "prefix": selected["gcc"]["prefix"],
                 "extra_attributes": {"compilers": {"c": drivers["CC"], "cxx": drivers["CXX"],
                                                     "fortran": drivers["FC"]}}}
@@ -187,9 +240,10 @@ def check_tools(record):
                 raise ForgeError(f"Expected {tool['version']} from {path}; got {version}.", code=1)
 
 
-def cmake_runtime_paths(record, cache):
-    """Prepend compiler runtime paths without stringifying typed CMake lists."""
-    directories = list(dict.fromkeys(str(Path(path).parent) for path in record.get("runtimes", {}).values()))
+def cmake_runtime_paths(record, cache, *, libraries=()):
+    """Prepend compiler and direct native library paths without flattening lists."""
+    compiler = [str(Path(path).parent) for path in record.get("runtimes", {}).values()]
+    directories = list(dict.fromkeys([*compiler, *libraries]))
     if directories:
         for name in ("CMAKE_BUILD_RPATH", "CMAKE_INSTALL_RPATH"):
             value = cache.get(name, {}).get("value", "")

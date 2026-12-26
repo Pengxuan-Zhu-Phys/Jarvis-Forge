@@ -191,7 +191,11 @@ class Scripted:
 
 
 def _install_report(targets):
-    target = targets[0]
+    return {"status": "planned", "dry_run": True, "profile": "alpha",
+            "plans": [_install_target(target) for target in targets]}
+
+
+def _install_target(target):
     name = getattr(target, "name", str(target))
     recipe = getattr(target, "recipe", None)
     packages = [] if recipe is None else [
@@ -205,16 +209,8 @@ def _install_report(targets):
         }
         for app in recipe.apps
     ]
-    return {
-        "status": "planned", "dry_run": True, "profile": "alpha",
-        "plans": [{
-            "name": name,
-            "action": "install",
-            "reason": "The environment is not installed.",
-            "packages": packages,
-            "apps": apps,
-        }],
-    }
+    return {"name": name, "action": "install", "reason": "The environment is not installed.",
+            "packages": packages, "apps": apps}
 
 
 def _ready_row(prefix: Path, *, apps=None):

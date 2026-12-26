@@ -1,5 +1,6 @@
 """Cards and acceptance helpers added for in-place CBS and MG5+Pythia8."""
 
+import gzip
 import importlib.util
 from pathlib import Path
 import json
@@ -58,6 +59,9 @@ def test_mg5_card_requires_the_pythia8_variant():
     loaded = builds.load(ROOT / "builds/mg5-pythia8.yaml")
     specs = next(item["with"]["specs"] for item in loaded["config"]["steps"] if item["uses"] == "apt.install")
     assert "jforge-mg5amc@3.6.3 +pythia8" in specs
+    assert "pythia8@8.316 +hepmc3 +lhapdf +gzip" in specs
+    assert any("six" in row["with"]["spec"]["python"]["modules"]
+               for row in loaded["config"]["steps"] if row["uses"] == "check")
     assert builds.host_requirements(loaded["config"])["platforms"] == ["linux"]
 
 
@@ -84,6 +88,14 @@ def test_mg5_acceptance_rejects_an_update_enabled_configuration(tmp_path):
     assert "p p > t t~" in proc.read_text()
     assert "shower=Pythia8" in launch.read_text()
     assert "set nevents 100" in launch.read_text()
+    events = tmp_path / "sample.hepmc"
+    events.touch()
+    assert module.count_events(events) == 0
+    events.write_bytes(b"HepMC::Version 2.06.11\nE 1 ...\nP 1 ...\nE 2 ...\n")
+    assert module.count_events(events) == 2
+    compressed = events.with_suffix(".hepmc.gz")
+    compressed.write_bytes(gzip.compress(events.read_bytes()))
+    assert module.count_events(compressed) == 2
 
 
 @pytest.mark.parametrize("app,program", [("gambit", "gambit"), ("cbs", "CBS")])
@@ -103,6 +115,7 @@ def test_gambit_and_cbs_automatically_share_profile_sources(home, tmp_path, app,
     assert options["in_place"] and options["lock"] == "source"
     assert options["configure_preset"] == options["build_preset"] == app + "-gnu"
     assert options["required_files"] == [program]
+    assert options["native_search_paths"] is True
     argv = cmake.commands(options, source, source / "build", source)
     assert "-B" not in argv["configure"] and "--fresh" not in argv["configure"]
     assert argv["build"][1:4] == ["--build", "--preset", app + "-gnu"]

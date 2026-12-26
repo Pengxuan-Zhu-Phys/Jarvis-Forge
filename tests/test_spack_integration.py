@@ -36,7 +36,7 @@ def accept(plan):
 def real_profile(tmp_path):
     """A selected ubuntu24 profile whose package backend is real Spack."""
     base = ForgeHome(tmp_path / "forge")
-    scope = project_profile(base, "ubuntu24", select=False)
+    scope = project_profile(base, "ubuntu24", select=False, real_compiler=True)
     # Drop the stand-in engine and package state; bootstrap installs the pinned ones.
     shutil.rmtree(base.root / "spack")
     shutil.rmtree(scope.root / "spack")
@@ -128,6 +128,63 @@ case "$PATH" in *forge-app*) exit 13 ;; esac
     assert names(removed["packages"]) == {"forge-lib"}
     assert "forge-app" in names(removed["removed"])
     assert Path(rows["forge-lib"]["prefix"]).is_dir()
+
+
+@pytest.mark.parametrize("order", [("forge-app", "forge-app@=1.0"), ("forge-app@=1.0", "forge-app")])
+def test_real_batch_replays_the_joint_root_from_step_one(tmp_path, order):
+    from jarvis_forge import dependency_planning
+    _, profile = real_profile(tmp_path)
+    requirements = [(order[0], "first"), (order[1], "second"), ("forge-builder", "second")]
+    batch = dependency_planning.solve(profile, requirements, scoped=True)
+    batch.check_order(profile, [[order[0]], [order[1], "forge-builder"]], scoped=True)
+    chosen = next(r["hash"] for r in batch.lock["roots"] if r["spec"] == "forge-app")
+    assert batch.lock["concrete_specs"][chosen]["version"] == "1.0"
+    with batch.executing():
+        first = b.transact(profile, "install", [order[0]], scoped=True, select=True, confirm=accept)
+        assert first["selection"]["requests"][0]["hash"] == chosen
+        assert names(first["packages"]) == {"forge-app", "forge-lib"}
+        assert not list((profile.root / "pkg").glob("forge-builder-*"))
+        second = b.transact(profile, "install", [order[1], "forge-builder"],
+                            scoped=True, select=True, confirm=accept)
+        assert second["selection"]["requests"][0]["hash"] == chosen
+        assert names(second["packages"]) == {"forge-app", "forge-builder", "forge-lib"}
+    assert not dependency_planning.current()
+
+
+def test_real_reselection_preserves_old_build_and_unrelated_roots(tmp_path):
+    from jarvis_forge import dependency_planning
+    _, profile = real_profile(tmp_path)
+    initial = b.transact(profile, "install", ["forge-app", "forge-builder"], scoped=True,
+                         select=True, confirm=accept)
+    old = {row["name"]: row for row in initial["packages"]}
+    want = "1.0" if old["forge-app"]["version"] != "1.0" else "2.0"
+    spec = "forge-app@=" + want
+    before = (profile.root / "spack/spack.lock").read_bytes()
+    with pytest.raises(ForgeError) as error:
+        dependency_planning.solve(profile, [(spec, "client")], scoped=True)
+    difference, = error.value.details["locked_differences"]
+    assert difference["request"] == spec and difference["differences"]
+    assert error.value.details["comparison"]["status"] == "planned"
+    batch = dependency_planning.solve(profile, [(spec, "client")], scoped=True, reselect=["forge-app"])
+    batch.check_order(profile, [[spec]], scoped=True)
+    assert (profile.root / "spack/spack.lock").read_bytes() == before
+    with batch.executing():
+        result = b.transact(profile, "install", [spec], scoped=True, select=True, confirm=accept)
+    now = {row["name"]: row for row in result["packages"]}
+    assert now["forge-app"]["version"] == want
+    assert now["forge-builder"]["hash"] == old["forge-builder"]["hash"]
+    for app in (old["forge-app"], now["forge-app"]):
+        assert subprocess.check_output([Path(app["prefix"]) / "bin/forge-fixture"]) == b"fixture-ok\n"
+
+    # A failed producer may leave an environment-only root without a receipt.
+    request = spec + "+extra"
+    batch = dependency_planning.solve(profile, [(request, "client")], scoped=True, reselect=["forge-app"])
+    assert [node["name"] for node in batch.result["changes"]["rebuild"]] == ["forge-app"]
+    with batch.executing():
+        result = b.transact(profile, "install", [request], scoped=True, select=True, confirm=accept)
+    updated = next(row for row in result["packages"] if row["name"] == "forge-app")
+    assert updated["hash"] != now["forge-app"]["hash"] and updated["prefix"] == now["forge-app"]["prefix"]
+    assert subprocess.check_output([Path(updated["prefix"]) / "bin/forge-fixture"]) == b"fixture-ok\n"
 
 
 def test_real_incremental_build_tool_reuse(tmp_path):

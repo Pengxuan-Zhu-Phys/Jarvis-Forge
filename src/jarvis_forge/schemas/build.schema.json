@@ -96,6 +96,19 @@
                 "type": "number",
                 "exclusiveMinimum": 0
               },
+              "archives": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "url": {"type": "string", "pattern": "^https://"},
+                    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+                  },
+                  "required": ["url", "sha256"],
+                  "additionalProperties": false
+                }
+              },
               "shared": {
                 "type": "object",
                 "properties": {
@@ -282,6 +295,7 @@
                       "type": "string",
                       "minLength": 1
                     },
+                    "native_search_paths": {"type": "boolean"},
                     "binary_dir": {
                       "enum": [
                         "preset"

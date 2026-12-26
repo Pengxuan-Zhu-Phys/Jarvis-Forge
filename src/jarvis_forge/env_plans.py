@@ -99,6 +99,7 @@ class Plan:
     rows: list = field(default_factory=list)
     packages: list = field(default_factory=list)
     released: list = field(default_factory=list)
+    reselected: list = field(default_factory=list)
     request: object = None
     edges: dict = field(default_factory=dict)
 
@@ -151,6 +152,8 @@ class Planner:
 
     def __init__(self, base, profile):
         self.base, self.profile, self.data = base, profile, profiles.record(profile)
+        self.excluded = {}
+        self.expected = {}
         self.verified, self.apps, self.cards, self.offers, self.prepared, self.problems = {}, {}, {}, {}, {}, []
 
     # --- what can provide an app ------------------------------------------
@@ -291,7 +294,10 @@ class Planner:
         if record and not target.upgrade and record["source"].get("request") == recipe.identity:
             # The same request keeps its versions; another version is a decision of the user.
             pinned = {row["name"]: row["version"] for row in record["resolved"]["apps"]}
+        if self.expected:
+            pinned.update({name: choice.version for name, choice in self.expected.items()})
         search = _Search(self, set(recipe.exclude), bound, target.upgrade, pinned)
+        search.excluded = self.excluded.get(recipe.name, set())
         # An upgrade may build what is newer. A new binding first looks for a set without any build.
         for budget in (REPLACE - 1, 10**9) if target.upgrade else (*range(12), REPLACE - 1, 10**9):
             search.notes, search.limited = {}, False
@@ -458,19 +464,28 @@ class Planner:
 
     # --- packages of the whole command --------------------------------------
 
-    def packages(self, plans, *, progress=None):
+    def packages(self, plans, *, progress=None, reselect=()):
         """Let the native backend solve all requests together; they share one profile."""
         from .apt_profiles import backend_name
 
         active = [plan for plan in plans if plan.action != "reuse"]
-        specs = list(dict.fromkeys(row["request"] for plan in active for row in plan.packages if row["solve"]))
-        if not specs:
-            return {"install": [], "rebuild": [], "remove": []}
+        from . import dependency_planning
+        requirements = [(row["request"], plan.name if name == plan.name else f"{plan.name} → {name}")
+                        for plan in active for row in plan.packages if row["solve"]
+                        for name in row["required_by"]]
+        self.batch = dependency_planning.solve(self.profile, requirements, scoped=True, progress=progress,
+                                                reselect=reselect)
+        steps = []
+        for plan in active:
+            steps.append([row["request"] for row in plan.packages if row["direct"]])
+            steps.extend(step["with"]["specs"] for row in plan.builds for step in row["node"]["ordered"]
+                         if step["uses"] == "apt.install")
+        self.batch.check_order(self.profile, steps, scoped=True)
         if backend_name(self.profile) == "spack":
             from . import spack_backend as driver
         else:
             from . import homebrew_backend as driver
-        result = driver.transact(self.profile, "install", specs, dry_run=True, scoped=True, progress=progress)
+        result = self.batch.result
         changes = {key: [dict(row) for row in result["changes"].get(key, [])] for key in ("install", "rebuild", "remove")}
         owners = {}
         for plan in active:
@@ -479,10 +494,11 @@ class Planner:
                     label = plan.name if name == plan.name else f"{plan.name} → {name}"
                     owners.setdefault(driver.name_of(row["request"]), []).append(label)
         rows = [*result.get("packages", []), *result.get("resolved_packages", []), *changes["install"], *changes["rebuild"]]
-        reached = _reached(rows, owners)
+        exact = self.batch.owners()
+        reached = {} if exact else _reached(rows, owners)
         touched = set()
         for row in (*changes["install"], *changes["rebuild"]):
-            row["required_by"] = reached.get(row["name"], [])
+            row["required_by"] = exact.get(row.get("hash"), reached.get(row["name"], []))
             touched.add(row["name"])
         for plan in active:
             for row in plan.packages:
@@ -496,7 +512,10 @@ class Planner:
         for plan in plans:
             used = [(row["name"], plan.choices[row["name"]].document["native"]["packages"]) for row in plan.rows
                     if row["name"] in plan.choices and plan.choices[row["name"]].document]
-            names = {driver.name_of(row["request"]) for row in plan.packages if row["direct"]}
+            for name, choice in plan.choices.items():
+                if choice.bundle:
+                    used.append((name, choice.bundle.get("nodes", [])))
+            names = {driver.name_of(row["request"]) for row in plan.packages if row["solve"]}
             roots = [row["hash"] for row in result.get("packages", []) if row.get("hash") and row["name"] in names]
             try:
                 nodes = app_dependencies.closure(result.get("packages", []), roots)[0] if roots else []
@@ -534,18 +553,26 @@ def _reached(rows, owners):
     return found
 
 
+def signature(choices):
+    return tuple(sorted((key, item.version, item.artifact_id, str(item.source))
+                        for key, item in choices.items()))
+
+
 class _Search:
     """Depth-first search over the candidates of each app; one version per app and environment."""
 
     def __init__(self, planner, exclude, bound, upgrade, pinned):
         self.planner, self.exclude, self.bound, self.upgrade, self.pinned = planner, exclude, bound, upgrade, pinned
         self.notes, self.limited, self.origin = {}, False, {}
+        self.excluded = set()
 
     def note(self, need, message, *, conflict=False):
         self.notes.setdefault((need.path, message), conflict)
 
     def run(self, chosen, pending, budget):
         if not pending:
+            if self.excluded and signature(chosen) in self.excluded:
+                return None
             return chosen
         need, rest = pending[0], pending[1:]
         if need.name in self.exclude:
@@ -561,6 +588,10 @@ class _Search:
             return self.run(chosen, rest, budget)
         refused, accepted = [], False
         for choice in self.planner.options(need, self.bound, self.upgrade):
+            if expected := self.planner.expected.get(need.name):
+                if expected.artifact_id and choice.artifact_id != expected.artifact_id:
+                    refused.append(f"The selected build of {need.name} is no longer available.")
+                    continue
             version = self.pinned.get(need.name, choice.version)
             if reason := self.planner.refuse(choice, need):
                 refused.append(reason)

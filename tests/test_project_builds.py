@@ -1027,6 +1027,9 @@ def test_build_failure_shows_stage_diagnostic_and_resume_once(home, tmp_path, mo
     operation = tmp_path / ("operation-" + "x" * 100)
 
     def install(target, action, specs, **kwargs):
+        if kwargs.get("dry_run"):
+            from profile_fixtures import NativeStore
+            return NativeStore({"gsl": ("2.8", {})}).transact(target, action, specs, **kwargs)
         kwargs["progress"]("[1/4] Resolve dependencies")
         raise ForgeError(message, code=1, hint=f"Operation logs: {operation}")
 

@@ -43,6 +43,7 @@ import sys,json,os
 assert sys.argv[1:] == ["--report","full","run.yaml"]
 cfg = json.loads(Path("run.yaml").read_text())
 s = cfg["settings"]
+assert s["nominal_weight_name"] == "Weight"
 n = 1
 if "processes" in s:
     assert [p["name"] for p in s["processes"]] == ["W", "Z"]

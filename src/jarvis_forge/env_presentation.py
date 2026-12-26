@@ -246,6 +246,10 @@ def plan(console, values, *, verbose=False):
         if row.get("note"):
             _row(console, "Note", row["note"])
             line(console, "            " + row["hint"], style="dim")
+    for root in values.get("reselected", []):
+        _row(console, "Reselect", f"{root['name']} {root['version']} → {root['selected_version']}")
+        for consumer in root["retained_by"]:
+            _row(console, "Keep", consumer)
     changes = values["changes"]
     if any(changes.values()):
         line(console, "Packages to change", style="bold")

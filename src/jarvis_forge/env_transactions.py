@@ -6,6 +6,7 @@ Docs/Jarvis-Forge/ENV_RECIPE_DESIGN.md, section 事务与恢复.
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from pathlib import Path
 
 from . import app_dependencies, build_apps, build_checks, builds
@@ -160,14 +161,53 @@ def upgrade(base, profile, names, **options):
         names or instances.names(profile), lambda item: _upgrade_target(base, profile, item, named=bool(names))), **options)
 
 
-def _plans(base, profile, targets):
+def _plans(base, profile, targets, *, reselect=(), stack=None):
     """Plan every target against the same inventory, then report all problems at once."""
-    planner = env_plans.Planner(base, profile)
-    plans = [plan for target in targets if (plan := planner.plan(target))]
-    planner.report()
-    changes = planner.packages(plans)
-    planner.report()
+    planner, plans, changes = _compatible(base, profile, targets, reselect)
+    if stack is not None:
+        stack.enter_context(planner.batch.executing())
+    if reselect and plans:
+        plans[0].reselected = planner.batch.result.get("reselected", [])
     return plans, changes
+
+
+def _compatible(base, profile, targets, reselect):
+    """Try alternative application bindings only on evidence of incompatibility."""
+    from collections import deque
+
+    pending = deque([{}])
+    visited = set()
+    first = None
+    while pending:
+        excluded = pending.popleft()
+        planner = env_plans.Planner(base, profile)
+        planner.excluded = excluded
+        plans = [plan for target in targets if (plan := planner.plan(target))]
+        if first is not None and (planner.problems or len(plans) != len(targets)):
+            continue
+        planner.report()
+        state = tuple((p.name, env_plans.signature(p.choices)) for p in plans)
+        if state in visited:
+            continue
+        if len(visited) >= 32:
+            raise ForgeError("Application search stopped after 32 combinations.",
+                             hint="Select explicit versions in the environment recipe.",
+                             details=first.details) from first
+        visited.add(state)
+        try:
+            changes = planner.packages(plans, reselect=reselect)
+            planner.report()
+            return planner, plans, changes
+        except ForgeError as exc:
+            # A transport failure, missing evidence or solver crash cannot
+            # justify silently choosing a different release.
+            if not planner.problems and not exc.details.get("locked_differences"):
+                raise
+            first = first or exc
+        for name, choice in state:
+            if choice:
+                pending.append({**excluded, name: {*excluded.get(name, ()), choice}})
+    raise first
 
 
 def _notes(profile, plan):
@@ -191,7 +231,8 @@ def _selected(base, profile, name):
     return choice["type"] == "recipe" and choice["name"] == name and choice["profile"] == profile.root.name
 
 
-def _apply(base, profile, command, gather, *, dry_run=False, confirm=None, verbose=False, as_json=False, progress=None):
+def _apply(base, profile, command, gather, *, dry_run=False, confirm=None, verbose=False, as_json=False,
+           progress=None, reselect=()):
     from .apt_profiles import using_profile, validate_active
 
     validate_active(profile)
@@ -202,12 +243,12 @@ def _apply(base, profile, command, gather, *, dry_run=False, confirm=None, verbo
         found = gather()  # A missing catalog is downloaded here, before any lock is taken.
         env_plans.fetch_recipes(base, profile, _targets(found))
         if dry_run:
-            plans, changes = _plans(base, profile, _targets(found))
+            plans, changes = _plans(base, profile, _targets(found), reselect=reselect)
             return _report(base, profile, plans, changes, _skipped(found), dry_run=True)
-        with build_apps.locked(profile):
+        with build_apps.locked(profile), ExitStack() as stack:
             recover(base, profile)
             found = gather()
-            plans, changes = _plans(base, profile, _targets(found))
+            plans, changes = _plans(base, profile, _targets(found), reselect=reselect, stack=stack)
             report = _report(base, profile, plans, changes, _skipped(found), dry_run=False)
             active = [plan for plan in plans if plan.action != "reuse"]
             if not active:
@@ -222,6 +263,7 @@ def _apply(base, profile, command, gather, *, dry_run=False, confirm=None, verbo
                 try:
                     if index:  # The environments before this one changed the inventory.
                         planner = env_plans.Planner(base, profile)
+                        planner.expected = plan.choices
                         plan = planner.plan(plan.target)
                         planner.report()
                     row = _install(base, profile, command, plan, changes, show,
@@ -251,6 +293,7 @@ def _report(base, profile, plans, changes, skipped, *, dry_run):
             "plans": [{**plan.report(), **_notes(profile, plan), "selected": _selected(base, profile, plan.name)}
                       for plan in plans],
             "changes": changes, "skipped": skipped, "committed": [], "activation": entry, "cleanup_error": None,
+            "reselected": [row for plan in plans for row in plan.reselected],
             "pending_recovery": interrupted(profile), "reload": False}
 
 

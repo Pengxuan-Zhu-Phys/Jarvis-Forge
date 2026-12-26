@@ -5,6 +5,7 @@ Checks the installed MadGraph configuration, then generates 100 showered
 process happens here, on a machine that can run MadGraph.
 """
 
+import gzip
 from pathlib import Path
 import re
 import subprocess
@@ -39,6 +40,12 @@ def configuration_errors(text):
     if values.get("automatic_html_opening") not in (None, "False"):
         errors.append("automatic_html_opening must be False")
     return errors
+
+
+def count_events(path):
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rb") as stream:
+        return sum(line.startswith(b"E ") for line in stream)
 
 
 def write_smoke(work):
@@ -80,10 +87,14 @@ def main(argv=None):
     completed = subprocess.run([str(binary), str(launch.name)], cwd=work, check=False)
     if completed.returncode != 0:
         raise SystemExit("MadGraph Pythia8 shower failed")
-    events = list((work / "PROC").glob("Events/run_01/*pythia8_events.hepmc*"))
-    if not events:
-        raise SystemExit("MadGraph did not write showered HepMC events")
-    print(f"MG5+Pythia8 events: {events[0]}", flush=True)
+    events = [path for path in (work / "PROC/Events/run_01").glob("*pythia8_events.hepmc*")
+              if path.name.endswith((".hepmc", ".hepmc.gz"))]
+    if len(events) != 1:
+        raise SystemExit(f"Expected one showered HepMC file, found {len(events)}")
+    count = count_events(events[0])
+    if count != 100:
+        raise SystemExit(f"Expected 100 showered HepMC events, found {count}")
+    print(f"MG5+Pythia8 events: {events[0]} ({count})", flush=True)
     return 0
 
 

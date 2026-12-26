@@ -171,7 +171,7 @@ def _dispatch_one(attempt_dir, deadline, node, draft, prepared, preds, states, b
         "run_dir": str(run_dir),
         "timeout": remaining,
         "home": prepared.get("home"), "plan": draft["selection"]["plan"],
-        "process": prepared.get("process"),
+        "process": prepared.get("processes", {}).get(node["path"], prepared.get("process")),
         "variables": draft["environment"].get("variables", {}),
         "cancel": cancel,
         "project": prepared.get("project"),

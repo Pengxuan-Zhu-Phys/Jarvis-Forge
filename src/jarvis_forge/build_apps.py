@@ -19,7 +19,7 @@ from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
 from . import app_dependencies, build_checks, build_environment, builds, build_catalog, build_workspace, env_instances, env_requests
-from . import unified_profiles as profiles
+from . import dependency_planning, unified_profiles as profiles
 from .build_names import app_name
 from .package_operations import _inside, operation
 from .paths import semantic_name, sequence
@@ -678,6 +678,24 @@ def _decide(base, scope, workspace, node, bindings, *, rebuild=False):
     """
     name = app_name(node["config"]["id"])
     version = builds._declared_version(node["config"])
+    from .build_sources import preview
+    for key, source in node["config"].get("sources", {}).items():
+        try:
+            if source.get("shared"):
+                preview(scope, source)
+            if "path" in source:
+                path = (Path(node["path"]).parent / Path(source["path"]).expanduser()).resolve()
+                if not path.is_dir():
+                    raise ForgeError(f"Local source directory missing: {path}")
+        except ForgeError as exc:
+            path = Path(node["path"])
+            row = next((r for r in build_catalog.entries(base) if r["id"] == name
+                        and build_catalog.cached_recipe(base, r) == path), None)
+            revision = row["revision"] if row else None
+            label = f"{name} ({revision})" if revision else name
+            raise ForgeError(f"{label} sources.{key} in {path}: {exc}",
+                             hint="Check the recipe source and its companion files before installing.",
+                             details={"recipe": str(path), "revision": revision, "field": f"sources.{key}"}) from exc
     inputs = builds.request_inputs(base, node, profiles.record(scope)["python"])
     data = read_json(workspace / "metadata.json") if workspace else {}
     row = next(iter(_matches(base, scope, f"{name}@{version}")), None)
@@ -1588,7 +1606,7 @@ def _plan(
             own = builds.own_paths(scope, node, workspace)
             build_environment.check_settings(base, node, scope, present, own)
     rows.append(
-        {**decision, "node": node, "provides": build_checks.from_recipe(node, brings)}
+        {**decision, "node": node, "path": path, "provides": build_checks.from_recipe(node, brings)}
     )
     unique = {}
     for row in rows:
@@ -1655,8 +1673,10 @@ def install_all(
                     _recover(base, workspace, progress)
             options = {"parameters": parameters, "rebuild": rebuild}
             plans = _survey(base, scope, [(source, options) for source in sources])
+            batch = _native_plan(scope, plans)
             if dry_run:
-                return [_solved(scope, rows) for rows in plans]
+                return [_solved(scope, rows, batch) for rows in plans]
+            locks.enter_context(batch.executing())
             _preflight(base, scope, [row for rows in plans for row in rows])
             results = []
             for reference, source in zip(references, sources):
@@ -1724,27 +1744,25 @@ def preview(base, scope, source, **options):
     return _solved(scope, rows)
 
 
-def _solved(scope, rows):
-    from . import spack_backend, homebrew_backend
+def _native_plan(scope, plans):
+    requirements, steps = [], []
+    for rows in plans:
+        for row in rows:
+            if not _builds(row):
+                continue
+            owner = " → ".join(row.get("path") or (row["name"],))
+            for step in row["node"]["ordered"]:
+                if step["uses"] == "apt.install":
+                    steps.append(step["with"]["specs"])
+                    requirements.extend((spec, owner) for spec in steps[-1])
+    batch = dependency_planning.solve(scope, requirements)
+    batch.check_order(scope, steps, scoped=False)
+    return batch
 
-    specs = [
-        spec
-        for row in rows
-        if _builds(row)
-        for step in row["node"]["ordered"]
-        if step["uses"] == "apt.install"
-        for spec in step["with"]["specs"]
-    ]
-    driver = (
-        spack_backend
-        if profiles.record(scope)["backend"] == "spack"
-        else homebrew_backend
-    )
-    packages = (
-        driver.transact(scope, "install", list(dict.fromkeys(specs)), dry_run=True)
-        if specs
-        else {"changes": {"install": [], "rebuild": [], "remove": []}}
-    )
+
+def _solved(scope, rows, batch=None):
+    batch = batch or _native_plan(scope, [rows])
+    packages = batch.view({" → ".join(row.get("path") or (row["name"],)) for row in rows if _builds(row)})
     return {
         "status": "planned",
         "dry_run": True,
@@ -2078,7 +2096,7 @@ def upgrade(base, references=(), *, dry_run=False, confirm=None, progress=None, 
     from .apt_profiles import using_profile
 
     scope = selected(base, write=not dry_run, progress=progress, confirm=confirm)
-    with using_profile(base, scope), nullcontext() if dry_run else locked(scope):
+    with using_profile(base, scope), (nullcontext() if dry_run else locked(scope)), ExitStack() as stack:
         active = [row for row in registered(scope) if row.get("enabled")]
         if not dry_run:
             for row in active:
@@ -2100,9 +2118,11 @@ def upgrade(base, references=(), *, dry_run=False, confirm=None, progress=None, 
             problems,
         )
         plans = []
+        batch = _native_plan(scope, surveyed)
         if dry_run:
-            plans = [_solved(scope, rows) for rows in surveyed if rows[-1]["action"] != "reuse"]
+            plans = [_solved(scope, rows, batch) for rows in surveyed if rows[-1]["action"] != "reuse"]
         else:
+            stack.enter_context(batch.executing())
             _preflight(base, scope, [row for rows in surveyed for row in rows])
         results = []
         for source, workspace, copies, changed in () if dry_run else found:
