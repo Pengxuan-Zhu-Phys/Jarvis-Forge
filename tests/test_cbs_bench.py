@@ -46,6 +46,7 @@ from pathlib import Path
 import sys
 config = json.loads(Path(sys.argv[-1]).read_text())
 settings = config["settings"]
+assert settings["nominal_weight_name"] == "Weight"
 if "processes" in settings:
     processes = settings["processes"]
     assert [process["name"] for process in processes] == ["W", "Z"]
@@ -180,6 +181,20 @@ else:
     assert run["status"] == "reported"
     first = run["cases"][0]["steps"][-1]["items"][0]
     assert first["reason"] == "no baseline" and "expected" not in first
+    for step in ("generate-w", "generate-z"):
+        result = bench.verify(home, physics, step=step)
+        assert result["checked"] == 1 and result["failed"] == 0
+        slot = work / "outputs/steps/cbs-madgraph/acceptance/atlas-bh" / step / "0001-repeat"
+        assert not (slot / "cbs_benchmark.py").exists()
+    helper = work / "deps/scripts/cbs_benchmark.py"
+    original = helper.read_bytes()
+    done = slot / ".jforge/done.json"
+    previous = done.read_bytes()
+    helper.write_bytes(original + b"\nraise RuntimeError('should not run')\n")
+    with pytest.raises(ForgeError, match="Staged inputs changed"):
+        bench.verify(home, physics, step="generate-z")
+    assert done.read_bytes() == previous
+    helper.write_bytes(original)
     assert bench.card_status(home, physics)["accepted"]
     run = bench.run(home, physics, no_build=True, baseline=run["run_id"])
     assert run["status"] == "reported"

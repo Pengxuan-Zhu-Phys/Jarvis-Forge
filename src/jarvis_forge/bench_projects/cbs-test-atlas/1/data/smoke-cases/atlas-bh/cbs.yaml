@@ -1,4 +1,5 @@
 settings:
+  nominal_weight_name: Weight
   jet_collection_taus: antikt_R04
   jet_collections:
     antikt_R04: {algorithm: antikt, R: 0.4, recombination_scheme: E_scheme, strategy: Best}

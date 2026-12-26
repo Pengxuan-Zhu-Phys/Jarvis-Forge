@@ -626,6 +626,25 @@ definitions:
   - Does not certify a real GCC bootstrap, NAS installation or Homebrew installation.
   review:
     status: draft
+- id: forge.profiles.short-public-keyring-paths
+  title: GnuPG commands use short private paths for long profile homes
+  purpose: Keep the managed keyring on shared storage while meeting the socket path limit.
+  binding:
+    adapter: pytest
+    selector: tests/test_socket_runtime.py::test_spack_subprocesses_use_short_private_aliases_for_long_keyrings
+  scenario:
+    inputs:
+      environment: Separate tool and package keyrings under a long multibyte path.
+    action: Prepare both command wrappers, check isolation and clean up their temporary links.
+  criteria:
+  - id: contract
+    expected: Both executables reach the same profile with short paths. Cleanup retains the shared data.
+    verification: automated
+  failure_meaning: A long NAS path can prevent cache key import or mix the trust state of separate stores.
+  limitations:
+  - A real key import requires a compute node with GnuPG and a Spack installation.
+  review:
+    status: draft
 - id: forge.profiles.runtime-uses-short-private-directory-and-rejects-symlinks
   title: Runtime uses short private directory and rejects symlinks
   purpose: Runtime uses short private directory and rejects symlinks.

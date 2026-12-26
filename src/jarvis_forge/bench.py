@@ -7,7 +7,7 @@ comparison and trend do too.
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -26,7 +26,7 @@ from packaging.version import Version
 
 from . import __version__, app_dependencies, bench_cards, bench_project, builds, cmake, env_runtime
 from .build_names import app_name
-from .paths import record_path, named_path, logical_name
+from .paths import record_path, named_path, logical_name, temporary_directory
 from .storage import ForgeError, digest, identifier, new_id, now, read_json, write_json, write_text
 from .recipe_values import UniqueLoader
 
@@ -164,6 +164,35 @@ def verify(home, path, *, step, profile=None, cases=(), tags=(), environment_nam
         return _verify_repeats(prepared, spec, run)
 
 
+@contextmanager
+def _verification_directory(slot, spec, bindings, done):
+    """Recover cleaned inputs in private scratch space. Keep large outputs in place."""
+    if not spec["clean"] or not (spec.get("files") or spec.get("templates")):
+        yield slot
+        return
+    with temporary_directory(slot / ".jforge", "verify") as scratch:
+        work = scratch / "task"
+        work.mkdir()
+        files = _stage(spec, bindings, work, write=True)
+        if files != done["inputs"]["files"]:
+            raise ForgeError(f"Staged inputs changed since {spec['name']} ran.",
+                             hint="Restore the original files or regenerate the step.")
+        outputs = {bench_project.relative(item["path"].rstrip("/"))
+                   for records in done["outputs"].values() for item in records}
+        for relative in sorted(outputs):
+            if any(parent in outputs for parent in relative.parents):
+                continue
+            target = work / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # A command can replace one of its inputs with a declared output.
+            if target.is_dir():
+                shutil.rmtree(target)
+            elif target.exists():
+                target.unlink()
+            target.symlink_to((slot / relative).absolute())
+        yield work
+
+
 def _verify_repeats(prepared, spec, run):
     step = spec["name"]
     checked = failed = 0
@@ -180,6 +209,7 @@ def _verify_repeats(prepared, spec, run):
                 continue
             inputs = done.get("inputs", {})
             env_runtime.check(inputs.get("environment"), _binding(prepared))
+            env_runtime.check(inputs.get("runtime_libraries", {}), _step_libraries(prepared, spec))
             for name in spec["software"]:
                 item = prepared["software"][name]
                 if item["kind"] in {"package", "build"}:
@@ -187,10 +217,13 @@ def _verify_repeats(prepared, spec, run):
             if base is None:
                 base = _base_environment(prepared, run)
             checked += 1
-            bindings = _task_bindings(prepared, case, spec, index, count, slot)
-            code, output = _invoke(spec["verify"], bindings, slot, prepared,
-                                   log=slot / ".jforge" / "verify-again.log",
-                                   env=_command_env(base, prepared, spec, case, slot, bindings))
+            upstream = _previous(prepared, case["name"], step)
+            bindings = _task_bindings(prepared, case, spec, index, count, slot, produced=upstream)
+            with _verification_directory(slot, spec, bindings, done) as work:
+                bindings = {**bindings, "task": {"dir": str(work)}}
+                code, output = _invoke(spec["verify"], bindings, work, prepared,
+                                       log=slot / ".jforge" / "verify-again.log",
+                                       env=_command_env(base, prepared, spec, case, work, bindings))
             if code == 0:
                 done.pop("verify_status", None)
                 done["verify"] = {"exit": 0, "summary": _summary_line(output)}
@@ -584,7 +617,7 @@ def _prepare(home, path, *, profile, cases, tags, redo, keep, verify_full, envir
 
 def _software_binding(prepared):
     """Concrete installations to recheck when another process resumes this run."""
-    return {name: {"id": item["id"], "path": item["path"]}
+    return {name: {key: item[key] for key in ("id", "path", "runtime_libraries") if key in item}
             for name, item in prepared["software"].items() if item["kind"] in {"package", "build"}}
 
 
@@ -676,6 +709,15 @@ def _in_closure(item, closure):
     return item.get("artifact") in closure["artifacts"]
 
 
+def _package_features(row):
+    """Concrete Spack records abbreviate the display spec to name@version/hash."""
+    parameters = (row.get("node") or {}).get("parameters")
+    if isinstance(parameters, dict):
+        return sorted(name for name, value in parameters.items() if value is True)
+    spec = row.get("spec") or row.get("provenance", {}).get("spec") or ""
+    return re.findall(r"\+([\w-]+)", spec.partition("^")[0])
+
+
 def _resolve_profile_software(home, name, spec, *, closure=None):
     from . import homebrew_backend, spack_backend, unified_profiles
     from .apt_profiles import active_home, backend_name, validate_active
@@ -696,8 +738,7 @@ def _resolve_profile_software(home, name, spec, *, closure=None):
             for row in state["packages"]:
                 if row["name"] != package or not Path(row["prefix"]).is_dir():
                     continue
-                variants = (row.get("spec") or row.get("provenance", {}).get("spec") or "").split("^", 1)[0]
-                features = re.findall(r"\+([\w-]+)", variants)
+                features = _package_features(row)
                 install_id = env_runtime.installation_id(row)
                 item = {"name": name, "kind": "package", "action": "reuse",
                         "path": row["prefix"], "id": f"{backend}:{install_id}",
@@ -745,6 +786,14 @@ def _resolve_profile_software(home, name, spec, *, closure=None):
         ids = ", ".join(item["artifact"] for item in matches)
         raise ForgeError(f"Multiple installed matches for {name} in profile {profile.root.name}: {ids}",
                          hint=f"Set software.{name}.artifact in the bench card.")
+    if package and spec.get("entrypoint") and backend == "spack" and sys.platform.startswith("linux"):
+        member = next(row for row in state["packages"] if row["name"] == package
+                      and row["prefix"] == matches[0]["path"] and env_runtime.installation_id(row) == matches[0]["artifact"])
+        if member.get("hash"):
+            nodes, _ = app_dependencies.closure(state["packages"], [member["hash"]])
+            paths = app_dependencies.command_libraries(nodes, member, inspect_installed=True)
+            if paths:
+                matches[0]["runtime_libraries"] = paths
     return {**matches[0], "apt_profile": str(profile.root)}
 
 
@@ -1001,6 +1050,9 @@ def _own_changes(old, new):
     for key in sorted(set(old_fetch) | set(new_fetch)):
         if old_fetch.get(key) != new_fetch.get(key):
             changes.append({"kind": "fetch", "name": key, "old": old_fetch.get(key), "new": new_fetch.get(key)})
+    if old.get("runtime_libraries", {}) != new.get("runtime_libraries", {}):
+        changes.append({"kind": "environment", "name": "runtime_libraries",
+                        "old": old.get("runtime_libraries"), "new": new.get("runtime_libraries")})
     if old.get("environment") != new.get("environment"):
         changes.append({"kind": "environment", "name": "environment", "old": old.get("environment"),
                         "new": new.get("environment")})
@@ -1058,6 +1110,11 @@ def _repeat_count(card, case, step, software):
     return bench_cards.step_repeat(step, bindings)
 
 
+def _step_libraries(prepared, step):
+    return {name: paths for name in step["software"]
+            if (paths := prepared["software"][name].get("runtime_libraries"))}
+
+
 def _inputs(prepared, case, step, index, count, produced, task=None):
     bindings = _task_bindings(prepared, case, step, index, count, task=task, produced=produced)
     files = _stage(step, bindings, dest=None, write=False)
@@ -1080,6 +1137,7 @@ def _inputs(prepared, case, step, index, count, produced, task=None):
     return {"definition": bench_cards.definition(step),
             "variables": bench_cards.recorded_values(step, bindings),
             "files": files, "software": {name: prepared["software"][name]["id"] for name in step["software"]},
+            "runtime_libraries": _step_libraries(prepared, step),
             "upstream": upstream, "fetch": fetch,
             "environment": _binding(prepared)}
 
@@ -1513,6 +1571,8 @@ def _command_env(base, prepared, step, case, task, bindings):
     env.pop("_JFORGE_PLAYLIST_BENCH_BINDING", None)
     for script in scripts:
         env = cmake.capture(script, environment=env)
+    libraries = [path for paths in _step_libraries(prepared, step).values() for path in paths]
+    env = app_dependencies.command_environment(env, libraries)
     seed = bindings.get("seed")
     env.update({
         "BENCH_DIR": prepared["card"]["dir"],
@@ -2342,6 +2402,7 @@ def _without_subject(inputs, subject):
     software = clone.get("software")
     if subject and isinstance(software, dict):
         software.pop(subject, None)
+        clone.get("runtime_libraries", {}).pop(subject, None)
     return clone
 
 

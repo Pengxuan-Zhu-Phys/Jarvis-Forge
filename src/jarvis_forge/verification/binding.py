@@ -17,6 +17,7 @@ import sys
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
+from .. import app_dependencies
 from .errors import Diagnostics
 from .identity import canonical, digest_text, file_digest, seal
 from .layout import attempt_name
@@ -53,9 +54,7 @@ def prepare(draft: dict, project: Path, *, cancelled=False, runtime=None, execut
         libraries = [path for use in node["uses"] if use["capability"] == "command"
                      for path in bindings[use["tool"]].get("runtime_libraries", [])]
         if child is not None and libraries:
-            inherited = child.get("LD_LIBRARY_PATH", "").split(os.pathsep)
-            paths = dict.fromkeys([*libraries, *filter(None, inherited)])
-            processes[node["path"]] = {**child, "LD_LIBRARY_PATH": os.pathsep.join(paths)}
+            processes[node["path"]] = app_dependencies.command_environment(child, libraries)
     resources, published = ([], {}) if problem else _bind_resources(draft, project)
     python = env.get("python", {})
     runtimes = [b for b in bindings.values() if b.get("python_version")]
@@ -180,31 +179,8 @@ def bundle_member(resolved, name, member):
 
 
 def _runtime_libraries(resolved, bundle_name, member):
-    """A package command can build and launch children with no embedded rpath."""
-    if not sys.platform.startswith("linux") or not member.get("hash"):
-        return []
-    nodes = {row["hash"]: row for bundle in resolved["bundles"] if bundle["name"] == bundle_name
-             for row in bundle["nodes"] if row.get("hash")}
-    pending, seen, paths = [member["hash"]], set(), []
-    while pending:
-        key = pending.pop()
-        if key in seen:
-            continue
-        seen.add(key)
-        row = nodes[key]
-        pending.extend(edge["hash"] for edge in row.get("dependencies", [])
-                       if set(edge["types"]).intersection(("link", "run")) and edge["hash"] in nodes)
-        if row.get("external"):
-            continue
-        prefix = Path(row["prefix"]).resolve()
-        for directory in row.get("library_directories", {}).values():
-            target = directory["target"]
-            if not any(str(Path(name).parent) == target for name in row.get("libraries", {})):
-                continue
-            path = (prefix / target).resolve()
-            if path.is_relative_to(prefix) and path.is_dir() and str(path) not in paths:
-                paths.append(str(path))
-    return paths
+    nodes = [row for bundle in resolved["bundles"] if bundle["name"] == bundle_name for row in bundle["nodes"]]
+    return app_dependencies.command_libraries(nodes, member)
 
 
 def _entry(tool, draft, prefix, identity):

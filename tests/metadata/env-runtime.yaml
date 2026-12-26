@@ -71,6 +71,39 @@ definitions:
   - {id: contract, expected: 'Only the selected software is protected and a changed installation blocks resume.', verification: automated}
   failure_meaning: Direct software escapes protection or blocks the entire profile.
   limitations: ['Uses a probe in place of the benchmark chain.']
+- id: forge.env.run-command-libraries
+  title: Resolve loader paths for one benchmark step
+  purpose: Allow a managed package command to launch compiled children without exposing unrelated libraries.
+  binding: {adapter: pytest, selector: 'tests/test_env_runs.py::test_bench_command_libraries_are_scoped_to_the_step'}
+  scenario:
+    inputs: {environment: 'A package command, runtime library, build tool and unrelated package in one profile'}
+    action: Resolve a package entry point, prepare two different steps and add another runtime library directory.
+  criteria:
+  - {id: contract, expected: 'Only the consuming step receives deduplicated paths. Changed paths invalidate its reuse and resume.', verification: automated}
+  failure_meaning: A child loses a required library or receives paths from an unrelated installation.
+  limitations: ['Uses a temporary installation tree and simulated Linux package inventory.']
+- id: forge.env.run-variants
+  title: Resolve capabilities from the installed package
+  purpose: Recognize concrete features when a package display string omits variants.
+  binding: {adapter: pytest, selector: 'tests/test_env_runs.py::test_bench_checks_concrete_package_variants_before_display_specs'}
+  scenario:
+    inputs: {environment: 'A native package with true, false and non-boolean parameters and abbreviated specs'}
+    action: Resolve an enabled feature, reject a disabled one and check a spec with a dependency.
+  criteria:
+  - {id: contract, expected: 'Only enabled root variants count. A display spec is used only without structured parameters.', verification: automated}
+  failure_meaning: A benchmark rejects valid installations or accepts capabilities of other packages.
+  limitations: ['Uses a simulated installation record and real benchmark resolution.']
+- id: forge.env.run-bench-reverify
+  title: Verify published outputs after cleaning the task directory
+  purpose: Preserve the declared nominal weight and check generated samples with the original staged helper.
+  binding: {adapter: pytest, selector: 'tests/test_cbs_bench.py::test_cbs_fixed_and_madgraph_benches'}
+  scenario:
+    inputs: {environment: 'Packaged CBS cards, small local generator and analysis tools and cached project inputs.'}
+    action: Run the fixed sample and both generator steps, recheck cleaned outputs, then change the staged helper.
+  criteria:
+  - {id: contract, expected: 'Both cards select the nominal weight. Unchanged inputs allow verification and reuse. A changed helper cannot rewrite the result.', verification: automated}
+  failure_meaning: Rechecking a cleaned repeat loses inputs or executes a different helper.
+  limitations: ['Simulated programs verify the file contracts. Physics results require real software.']
 - id: forge.env.run-queue
   title: Revalidate queued benchmark bindings
   purpose: Detect changes between playlist dispatch and child startup.

@@ -9,6 +9,7 @@ read the profile-wide lock or runtime files, which every package commit rewrites
 from dataclasses import dataclass, field
 import os
 import re
+import sys
 from pathlib import Path
 
 from .build_names import app_name
@@ -277,6 +278,50 @@ def _libraries(node):
             elif name not in files and file.is_file():
                 files[name] = file_record(file)
     return files, links, directories
+
+
+def command_libraries(packages, member, *, inspect_installed=False):
+    """Directories for children compiled by one package command without an embedded rpath.
+
+    Published receipts supply recorded library names. For a direct package
+    selection the caller supplies the live concrete runtime graph instead.
+    """
+    if not sys.platform.startswith("linux") or not member.get("hash"):
+        return []
+    nodes = {row["hash"]: row for row in packages if row.get("hash")}
+    pending, seen, paths = [member["hash"]], set(), []
+    while pending:
+        key = pending.pop()
+        if key in seen:
+            continue
+        seen.add(key)
+        row = nodes[key]
+        pending.extend(edge["hash"] for edge in row.get("dependencies", [])
+                       if RUNTIME.intersection(edge["types"]) and edge["hash"] in nodes)
+        if row.get("external"):
+            continue
+        prefix = Path(row["prefix"]).resolve()
+        if inspect_installed:
+            libraries, _, directories = _libraries(row)
+        else:
+            libraries, directories = row.get("libraries", {}), row.get("library_directories", {})
+        for directory in directories.values():
+            target = directory["target"]
+            if not any(str(Path(name).parent) == target for name in libraries):
+                continue
+            path = (prefix / target).resolve()
+            if path.is_relative_to(prefix) and path.is_dir() and str(path) not in paths:
+                paths.append(str(path))
+    return paths
+
+
+def command_environment(environment, libraries):
+    """Limit loader overrides to this child, retaining the caller's path order."""
+    if not libraries:
+        return environment
+    inherited = environment.get("LD_LIBRARY_PATH", "").split(os.pathsep)
+    paths = dict.fromkeys([*libraries, *filter(None, inherited)])
+    return {**environment, "LD_LIBRARY_PATH": os.pathsep.join(paths)}
 
 
 def consumed(steps, records, producer):

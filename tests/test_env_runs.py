@@ -213,6 +213,75 @@ def test_direct_bench_software_pins_the_selected_roots(setting, monkeypatch, sou
             bench._prepare_saved(setting.home, request)
 
 
+def test_bench_command_libraries_are_scoped_to_the_step(setting, monkeypatch):
+    from jarvis_forge import apt_profiles
+
+    setting.store.transact(setting.profile, "install", ["liba", "unrelated", "tool"])
+    monkeypatch.setattr(apt_profiles, "active_home", lambda home: setting.profile)
+    monkeypatch.setattr(apt_profiles, "validate_active", lambda profile: None)
+    monkeypatch.setattr(sys, "platform", "linux")
+    prefix = Path(setting.store.row(setting.profile, "liba")["prefix"])
+    dependency = Path(setting.store.row(setting.profile, "libc")["prefix"])
+    (prefix / "bin").mkdir()
+    command = prefix / "bin/tool"
+    command.write_text("#!/bin/sh\nexit 0\n")
+    command.chmod(0o755)
+    spec = {"package": "liba", "entrypoint": "bin/tool", "features": []}
+    item = bench._resolve_profile_software(setting.home, "tool", spec)
+    prepared = {"environment": {"name": None}, "software": {"tool": item}, "card": {"dir": str(setting.path)}}
+    base = {"LD_LIBRARY_PATH": f"{dependency}/lib:/original"}
+    step = {"name": "run", "software": ["tool"]}
+    case, bindings = {"name": "case"}, {"repeat": {"index": 0}}
+    monkeypatch.setattr(cmake, "capture", lambda path, environment: dict(environment))
+    env = bench._command_env(base, prepared, step, case, setting.path, bindings)
+    assert env["LD_LIBRARY_PATH"] == f"{prefix}/lib:{dependency}/lib:/original"
+    assert item["runtime_libraries"] == [str(prefix / "lib"), str(dependency / "lib")]
+    sibling = bench._command_env(base, prepared, dict(step, software=[]), case, setting.path, bindings)
+    assert sibling["LD_LIBRARY_PATH"] == f"{dependency}/lib:/original"
+
+    # A new loader directory changes execution even under the same installation ID.
+    saved = {"software_binding": bench._software_binding(prepared)}
+    original = {"software": {"tool": item["id"]}, "runtime_libraries": bench._step_libraries(prepared, step)}
+    (dependency / "lib64").mkdir()
+    (dependency / "lib64/libextra.so").write_bytes(b"extra")
+    updated = bench._resolve_profile_software(setting.home, "tool", spec)
+    assert updated["id"] == item["id"]
+    prepared["software"]["tool"] = updated
+    with pytest.raises(ForgeError, match="changed"):
+        bench._check_saved_environment(saved, prepared)
+    current = dict(original, runtime_libraries=bench._step_libraries(prepared, step))
+    change, = bench._own_changes(original, current)
+    assert change["name"] == "runtime_libraries"
+    assert bench._without_subject(original, "tool") == bench._without_subject(current, "tool")
+
+
+def test_bench_checks_concrete_package_variants_before_display_specs(setting, monkeypatch):
+    from jarvis_forge import apt_profiles
+    from jarvis_forge.storage import write_json
+
+    setting.store.transact(setting.profile, "install", ["liba"])
+    monkeypatch.setattr(apt_profiles, "validate_active", lambda profile: None)
+    path = setting.profile.root / "packages.json"
+    data = read_json(path)
+    row = next(item for item in data["spack"]["packages"] if item["name"] == "liba")
+    row["spec"] = f"liba@1.0/{row['hash']}"
+    row["node"]["parameters"] = {"shared": True, "debug": False, "arch": "native", "cflags": ["-O2"]}
+    write_json(path, data)
+    spec = {"package": "liba", "features": ["shared"]}
+    found = bench._resolve_profile_software(setting.home, "library", spec)
+    assert found["features"] == ["shared"]
+
+    row["spec"] = "liba@1.0+debug ^other+shared"
+    write_json(path, data)
+    with pytest.raises(ForgeError, match="missing features: debug"):
+        bench._resolve_profile_software(setting.home, "library", dict(spec, features=["debug"]))
+    del row["node"]["parameters"]
+    write_json(path, data)
+    with pytest.raises(ForgeError, match="missing features: shared"):
+        bench._resolve_profile_software(setting.home, "library", spec)
+    assert bench._resolve_profile_software(setting.home, "library", dict(spec, features=["debug"]))["features"] == ["debug"]
+
+
 def test_queued_bench_rechecks_the_submitted_binding_inside_the_worker(setting, monkeypatch):
     from jarvis_forge import env_runtime
     from jarvis_forge.storage import fingerprint
