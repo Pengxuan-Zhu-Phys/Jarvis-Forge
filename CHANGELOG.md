@@ -1,7 +1,6 @@
 # Changelog
 
-## Unreleased
-
+## 1.2.13 — 2026-12-27
 ### Added
 
 - Preview how environments and application builds will share native packages. When requirements conflict, the plan identifies the applications that need different installations. Use `jforge env install --reselect PACKAGE` to reconsider an environment-owned package while respecting other installations that still need it.
