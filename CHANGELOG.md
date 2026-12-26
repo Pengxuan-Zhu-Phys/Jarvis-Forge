@@ -1,14 +1,28 @@
 # Changelog
 
-## 1.2.13 (unreleased)
+## Unreleased
 
-- Protect packages and application builds while tests, discovery, benchmarks and playlist workers use them. Queued benchmarks check the submitted environment again when the worker starts.
-- Stage and validate environment catalogs offline against build and package manifests. Recheck cached recipes on update and retain resource requirements for unedited copies obtained with `env fetch`.
-- Plan native dependencies together across application builds, environment recipes and selected project records. Spack installations reuse the selected part of the joint lock at each step.
-- Inspect conflicting locked choices in the environment preview. Use `env install --reselect PACKAGE` to request a compatible replacement for an environment-owned root while retaining protected installations.
-- Run command-line tools in their own recorded environment when a project record also prepares a different application.
-- Require gzip support for shower inputs and verify the requested event count in the MG5 and Pythia8 smoke test.
-- Allow builds to stage checksum-pinned archives and expose direct native headers and libraries to nested builds. Check compiler drivers and use the selected toolchain's runtime dependencies.
+### Added
+
+- Preview how environments and application builds will share native packages. When requirements conflict, the plan identifies the applications that need different installations. Use `jforge env install --reselect PACKAGE` to reconsider an environment-owned package while respecting other installations that still need it.
+- Build recipes can pin additional source archives by SHA-256 and expose native headers and libraries to nested build tools.
+
+### Changed
+
+- Tests, discovery, benchmarks and playlist workers protect the software they use from removal or replacement. Queued benchmarks recheck the selected environment when the worker starts.
+- Environment recipes check the required build and package revisions before installation. Catalog updates verify cached recipes again. An unedited copy from `jforge env fetch` retains its original requirements.
+- Project records run command-line tools with their own runtime dependencies, even when another application in the same project needs different libraries.
+
+### Fixed
+
+- On Linux, benchmark steps now check the variants recorded by Spack and pass the selected package's runtime libraries to its child processes. This lets MadGraph and Pythia8 run without adding their libraries to unrelated steps.
+- Rechecking a cleaned benchmark restores verified inputs in temporary storage. The bundled CBS benchmark selects the named HepMC weight for both fixed and generated events.
+- Spack can import public cache keys under long shared filesystem paths on compute nodes that lack a short login runtime directory.
+
+### Compatibility and upgrade notes
+
+- The new build and environment catalogs require Jarvis-Forge 1.2.13 or later. Once the catalogs are published, upgrade Forge first, then run `jforge apt update`, `jforge build update` and `jforge env update`. Refreshing catalogs leaves existing installations in place.
+- The updated MadGraph recipe requires Pythia8 with gzip support. The HiggsTools 1.4.0 recipe includes both GMFit bridges and uses HBDataSet 1.8 and HSDataSet 1.2.
 
 ## 1.2.12 — 2026-12-20
 

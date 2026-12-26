@@ -33,10 +33,10 @@ definitions:
   scenario:
     inputs:
       project: A temporary package source tree with additional local files.
-    action: Build offline and compare both archives with the Dashboard and benchmark manifests.
+    action: Build offline, check runtime manifests and regenerate the three recipe catalogs from the source archive.
   criteria:
   - id: resources
-    expected: Required assets match their hashes and local files stay outside the distributions.
+    expected: Runtime assets match their hashes. Catalogs are byte-identical to the source build. Local files stay outside both distributions.
     verification: automated
   failure_meaning: Installed dashboards or benchmarks may be incomplete, or a local file may be published.
   limitations:

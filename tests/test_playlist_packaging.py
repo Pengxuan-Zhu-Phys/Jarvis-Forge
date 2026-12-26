@@ -70,13 +70,14 @@ def test_sdist_and_wheel_resources(tmp_path):
     source = Path(__file__).resolve().parents[1]
     root = tmp_path / "package"
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.egg-info", ".DS_Store", ".env*")
-    for folder in ("src", "tests", "tools", "examples"):
+    for folder in ("src", "tests", "tools", "examples", "recipes", "builds", "envs"):
         shutil.copytree(source / folder, root / folder, ignore=ignore)
     for name in ("pyproject.toml", "MANIFEST.in", "LICENSE", "README.md", "CHANGELOG.md", "jfrecipes"):
         shutil.copyfile(source / name, root / name)
     dashboard = "jarvis_forge/dashboard/"
     static = dashboard + "static/"
     probes = {"jfrel", ".pypirc", ".env", "tests/metadata/.env.local.yaml",
+              "envs/local.env", "builds/build.log", "builds/work/settings.yaml", "recipes/cache.json",
               "src/" + static + "scratch.js", "src/" + static + "tmp/scratch.json",
               "src/" + static + "fixtures/v2/large-9-attempt-1.html",
               "src/" + static + "contracts/v1/fixtures/cases.json",
@@ -90,9 +91,19 @@ def test_sdist_and_wheel_resources(tmp_path):
     assert built.returncode == 0, built.stdout[-2000:] + built.stderr
     with tarfile.open(next((root / "dist").glob("*.tar.gz"))) as archive:
         sources = {member.name.split("/", 1)[1] for member in archive if member.isfile()}
+        archive.extractall(tmp_path / "unpacked", filter="data")
     assert not probes & sources
     assert {"tests/fixtures/test_reports/v1/fixtures.json", "tests/checker.yaml",
             "src/" + static + "test-contract.d.ts"} <= sources
+    unpacked, = (tmp_path / "unpacked").iterdir()
+
+    # Regenerate from the archive itself, including native patches and data files.
+    def catalogs(directory, output):
+        subprocess.run([sys.executable, "jfrecipes", "package-check", "--dry", "--output", str(output)],
+                       cwd=directory, check=True, timeout=120)
+        return {p.relative_to(output): p.read_bytes() for p in output.glob("*/*")}
+
+    assert catalogs(unpacked, tmp_path / "from-archive") == catalogs(root, tmp_path / "from-source")
     with zipfile.ZipFile(next((root / "dist").glob("*.whl"))) as wheel:
         packaged = set(wheel.namelist())
         assert all(path.startswith("jarvis_forge/") or ".dist-info/" in path for path in packaged)

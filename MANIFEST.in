@@ -1,5 +1,5 @@
 # Source-only files. Runtime resources are declared in pyproject.toml.
-# Deliberately avoid recursive inclusion of the workspace, builds or recipes.
+# Keep local workspace data out of both distributions.
 include CHANGELOG.md
 include examples/plot-library/library.yaml examples/plot-library/playlists/plot-*.json
 include examples/forge-validation/jarvis.forge.yaml examples/forge-validation/bin/[a-z]*.yaml
@@ -24,6 +24,13 @@ include src/jarvis_forge/dashboard/static/test-contract.d.ts
 
 # Sources used by the development tests, separate from the local jfrel entry point.
 include jfrecipes
+# The offline publisher and its tests need the catalog inputs in the sdist.
+# Only Python package data enters the wheel.
+include envs/release.json envs/[a-z]*.yaml
+include builds/release.json builds/[a-zA-Z0-9]*.yaml builds/scripts/[a-zA-Z0-9]*.py
+include builds/library/[a-zA-Z0-9]*.yaml
+include recipes/release.json recipes/spack_repo/jforge/repo.yaml
+include recipes/spack_repo/jforge/packages/*/package.py recipes/spack_repo/jforge/packages/*/OFL.txt
 include tools/build_test_report_fixtures.py
 include tools/build_validation_catalog.py tools/validation/*.yaml
 include tools/build_recipe_assets.py

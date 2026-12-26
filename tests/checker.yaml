@@ -186,6 +186,7 @@ groups:
   - src/jarvis_forge/scope_locks.py
   - src/jarvis_forge/dependency_planning.py
   - src/jarvis_forge/spack*.py
+  - src/jarvis_forge/socket_runtime.py
   - src/jarvis_forge/bootstrap_patch.py
   - src/jarvis_forge/profile_fonts.py
   - src/jarvis_forge/apt*.py
@@ -382,12 +383,21 @@ groups:
   - jfrecipes
   - recipes/release.json
   - recipes/spack_repo/**
+  - envs/release.json
+  - envs/*.yaml
+  - src/jarvis_forge/env*.py
+  - src/jarvis_forge/release_catalog.py
+  - src/jarvis_forge/build*.py
+  - src/jarvis_forge/schemas/build.schema.json
+  - src/jarvis_forge/unified_profiles.py
+  - src/jarvis_forge/spack_backend.py
+  - src/jarvis_forge/card/apt_profiles.json
+  - tests/metadata/env-assets.yaml
   - builds/release.json
   - builds/*.yaml
   - builds/library/*.yaml
   - builds/scripts/*.py
   - src/jarvis_forge/recipe_releases.py
-  - src/jarvis_forge/build_catalog.py
   - src/jarvis_forge/__init__.py
   - tools/build*assets.py
   - tests/test_recipe_releases.py
@@ -458,6 +468,16 @@ groups:
   - src/jarvis_forge/bench_projects/**/*
   - tests/metadata/packaging.yaml
   - MANIFEST.in
+  - jfrecipes
+  - tools/build*assets.py
+  - recipes/release.json
+  - recipes/spack_repo/**
+  - builds/release.json
+  - builds/*.yaml
+  - builds/library/*.yaml
+  - builds/scripts/*.py
+  - envs/release.json
+  - envs/*.yaml
   - src/jarvis_forge/cli.py
   - src/jarvis_forge/presentation.py
   - src/jarvis_forge/testing.py
@@ -491,6 +511,8 @@ groups:
   - src/jarvis_forge/env_entries.py
   - src/jarvis_forge/profile_entry.py
   - src/jarvis_forge/bench_projects/**
+  - src/jarvis_forge/spack_backend.py
+  - tests/metadata/env-runtime.yaml
   - tests/test_cbs_bench.py
   - src/jarvis_forge/executor*.py
   - src/jarvis_forge/schemas/*.json
