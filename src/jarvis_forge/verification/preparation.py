@@ -16,14 +16,13 @@ import os
 import re
 import shutil
 
-from .. import env_service
+from .. import env_recipes, env_service
 from ..storage import ForgeError, ForgeHome, read_json
 from .binding import _bind_tool, _bind_resource, executable, _probe_package, _probe_python, _version_ok
 from .identity import file_digest
 from .subject import NATIVE_KINDS, Requirement, from_draft, native
 
 ACTIONS = ("reuse", "install", "build", "download", "blocked")
-_ENV_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 _PERFORMED = {"install", "build", "download"}
 
 
@@ -64,7 +63,8 @@ class ServiceInventory:
     def remember(self, target):
         previous = self.targets.setdefault(target.name, target)
         if (previous.source != target.source or previous.recipe.identity != target.recipe.identity):
-            raise ForgeError(f"Different records would own environment {target.name}. Give the records distinct names.")
+            raise ForgeError(f"Multiple declarations would own environment {target.name}. "
+                             "Use distinct record, plan and tool names.")
 
     def inspect(self, home, profile, target):
         try:
@@ -490,7 +490,7 @@ def _native_actions(draft, requirements, *, project, home, profile, env_name, in
     origin = str((project / draft["source"]["path"]).resolve())
     named = None
     if recipe:
-        from .. import env_catalog, env_instances, env_recipes, env_transactions
+        from .. import env_catalog, env_instances, env_transactions
         if reason := env_recipes.check_name(recipe.name):
             raise ForgeError(f"{recipe.name}: {reason}")
         if env_instances.exists(profile, recipe.name):
@@ -520,8 +520,7 @@ def _native_actions(draft, requirements, *, project, home, profile, env_name, in
         variables = Requirement("environment", "variables", recipe.source, recipe.record, {"variables": base.variables})
     if env_name:
         if env_name != "default":
-            from ..env_recipes import check_name
-            if problem := check_name(env_name):
+            if problem := env_recipes.check_name(env_name):
                 raise ForgeError(f"Invalid fixed environment name. {problem}")
         return _fixed_environment(
             draft, packages, apps, excludes, variables, home=home, profile=profile,
@@ -530,7 +529,7 @@ def _native_actions(draft, requirements, *, project, home, profile, env_name, in
     name = named.name if named else _env_name(draft["source"]["name"], draft["selection"]["plan"], suffix)
     return _planned_target(
         draft, name, packages=packages, apps=apps, excludes=excludes, variables=variables,
-        home=home, profile=profile, origin=origin, inventory=inventory, named=named,
+        home=home, profile=profile, origin=origin, inventory=inventory, named=named, tool=suffix,
     )
 
 
@@ -568,7 +567,7 @@ def _fixed_environment(draft, packages, apps, excludes, variables, *, home, prof
     return actions
 
 
-def _planned_target(draft, name, *, packages, apps, excludes, variables, home, profile, origin, inventory, named):
+def _planned_target(draft, name, *, packages, apps, excludes, variables, home, profile, origin, inventory, named, tool):
     source = _source(draft, "environment")
     record = draft["source"]["name"]
     target = named or _declaration(name, origin, packages, apps, excludes, variables, inventory=inventory)
@@ -576,6 +575,10 @@ def _planned_target(draft, name, *, packages, apps, excludes, variables, home, p
         return _fixed_environment(draft, packages, apps, excludes, variables, home=home, profile=profile,
                                   env_name="default", origin=origin, inventory=inventory)
     if isinstance(inventory, ServiceInventory):
+        if not named:
+            # A readable, bounded name is not proof of ownership.
+            owner = {"record": record, "plan": draft["selection"]["plan"], "tool": tool}
+            target = env_service.Declaration(target.recipe, {**target.source, "binding": owner})
         inventory.remember(target)
     row = inventory.inspect(home, profile, target)
     changed = (row.get("installed") and row.get("source") == "project" and row.get("status") == "ready"
@@ -1072,15 +1075,23 @@ def _spec_name(spec: str) -> str:
 
 
 def _env_name(record: str, plan: str, suffix: str | None = None) -> str:
-    raw = "-".join(part for part in (record, plan, suffix) if part)
-    cleaned = re.sub(r"[^a-z0-9]+", "-", raw.lower()).strip("-")
-    cleaned = re.sub(r"-{2,}", "-", cleaned)
-    if not cleaned or not cleaned[0].isalpha():
-        cleaned = "plan-" + cleaned
-    cleaned = cleaned[:64].strip("-")
-    if cleaned in {"default", "apt"} or not _ENV_NAME.fullmatch(cleaned or ""):
-        cleaned = ("plan-" + cleaned)[:64].strip("-")
-    return cleaned
+    """Keep each component visible, sharing space between long components."""
+    parts = [re.sub(r"[^a-z0-9]+", "-", part.lower()).strip("-")
+             for part in (record, plan, suffix) if part]
+    parts = list(filter(None, parts))
+    if not parts or not parts[0][0].isalpha() or "-".join(parts) in env_recipes.RESERVED:
+        parts.insert(0, "plan")
+    budget = env_recipes.MAX_NAME_LENGTH - (len(parts) - 1)
+    # Accommodate short names first. Preserve both ends of long identifiers
+    # so roles differing at the end of a common stem stay distinguishable.
+    for remaining, index in enumerate(sorted(range(len(parts)), key=lambda i: len(parts[i]))):
+        limit = budget // (len(parts) - remaining)
+        part = parts[index]
+        if len(part) > limit:
+            left = limit // 2
+            parts[index] = part[:left].rstrip("-") + "-" + part[-(limit - left - 1):].lstrip("-")
+        budget -= len(parts[index])
+    return "-".join(parts)
 
 
 def _source(draft, field):

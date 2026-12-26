@@ -549,6 +549,10 @@ def check_source(profile, record, source):
     """An installed name keeps its source; replacing it is always an explicit step."""
     previous, name = record["source"], record["name"]
     if previous["kind"] == source["kind"] and (source["kind"] == "official" or previous.get("path") == source["path"]):
+        if (source["kind"] == "project" and "binding" in previous
+                and previous["binding"] != source.get("binding")):
+            raise ForgeError(f"Environment {name} already belongs to {previous['binding']}. "
+                             "Use distinct record, plan and tool names.")
         return
     own = str(profile.root / "src/envs" / name / env_recipes.FILE)
     if source["kind"] == "local" and source["path"] == own:

@@ -21,6 +21,7 @@ from .storage import ForgeError, fingerprint
 
 FILE = "env.yaml"
 NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
+MAX_NAME_LENGTH = 64
 RESERVED = ("default", "apt")
 APP = re.compile(r"[a-z0-9][a-z0-9_.-]{0,100}")
 VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -213,8 +214,8 @@ def is_path(reference):
 
 def check_name(name):
     """Return why a text cannot name an environment, or None."""
-    if not isinstance(name, str) or len(name) > 64 or not NAME.fullmatch(name):
-        return "Use lowercase letters, digits and single hyphens, starting with a letter (at most 64)."
+    if not isinstance(name, str) or len(name) > MAX_NAME_LENGTH or not NAME.fullmatch(name):
+        return f"Use lowercase letters, digits and single hyphens, starting with a letter (at most {MAX_NAME_LENGTH})."
     if name in RESERVED:
         return f"{name} is reserved by Forge."
     return None

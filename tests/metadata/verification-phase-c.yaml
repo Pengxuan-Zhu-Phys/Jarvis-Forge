@@ -43,6 +43,17 @@ definitions:
   - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
   review:
     status: draft
+- id: forge.verification.consumed-environments
+  title: Scope producer reuse to consumed environments
+  purpose: Let an independent producer survive downstream changes without accepting changed dependencies.
+  binding: {adapter: pytest, selector: 'tests/test_verification_collider.py::test_reuse_tracks_only_consumed_environments'}
+  scenario:
+    inputs: {project: Two branches with a shared isolated tool and an independent analysis environment.}
+    action: Change the analysis receipt and then the isolated generator binding.
+  criteria:
+  - {id: projection, expected: Both branches reuse only across the analysis change., verification: automated}
+  failure_meaning: A downstream change invalidated a producer or a changed tool supplied stale outputs.
+  limitations: [Local process fixtures and synthetic environment receipts.]
 - id: forge.verification.cbs-rejects-mixed-samples-and-partial-channels
   title: CBS rejects mixed samples and partial channels
   purpose: One failed branch blocks analysis, a mismatched channel cannot supply a sample.

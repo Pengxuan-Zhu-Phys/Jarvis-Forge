@@ -119,6 +119,28 @@ class Batch:
                 raise ForgeError(f"Step would change the unselected root {row['name']}.")
         return graph, allowed
 
+    def can_resume(self, profile, specs, native, *, scoped):
+        """Skipping an install must preserve the batch DAG and root ownership."""
+        from . import spack_backend as backend
+
+        if not self.lock:
+            return False
+        translated = list(dict.fromkeys(map(backend.normalize, specs)))
+        before = backend.current(profile)
+        roots = backend._requested_roots(before, "install", translated, scoped)
+        # Run the same stale-plan and unselected-root guards as a real commit.
+        graph, _ = self.step(profile, before, roots, translated)
+        owned = backend._environment_roots(before, "install", translated, roots, scoped)
+        if set(roots) != set(before["roots"]) or set(owned) != set(before.get("environment_roots", ())):
+            return False
+        active = {row["hash"] for row in before["packages"] if row.get("root")}
+        if active != {row["hash"] for row in graph["roots"]}:
+            return False
+        # A Spack root hash identifies the entire concrete dependency graph.
+        selected = project_lock(self.lock, translated)
+        expected = [(row["spec"], row["hash"]) for row in selected["roots"]]
+        return expected == [(row.get("request"), row.get("hash")) for row in native.get("requests", ())]
+
 
 def _revision(profile):
     lock = profile.root / "spack/spack.lock"

@@ -201,6 +201,8 @@ def test_stale_or_unplanned_step_never_replays(tmp_path, monkeypatch):
     (scope.root / "spack/spack.lock").write_text("{}")
     with pytest.raises(ForgeError, match="lock changed"):
         batch.step(scope, before, ["liba"], ["liba"])
+    with pytest.raises(ForgeError, match="lock changed"):
+        batch.can_resume(scope, ["liba"], {"requests": []}, scoped=True)
 
 
 def test_cause_does_not_propagate_to_independent_app():
@@ -235,7 +237,53 @@ def test_command_library_paths_follow_only_recorded_runtime_edges(tmp_path, monk
     assert binding._runtime_libraries(scope, "set", {"name": "legacy"}) == []
 
 
-def test_independent_commands_have_separate_environments_and_reopen(tmp_path, monkeypatch):
+def test_resume_uses_the_current_batch_root(tmp_path, monkeypatch):
+    """A valid old prefix alone cannot authorize a different concrete build."""
+    from jarvis_forge import app_dependencies
+
+    setting = Setting(tmp_path, monkeypatch)
+    home, profile, store = setting.home, setting.profile, setting.store
+    gate = tmp_path / "ready"
+    setting.software.publish(setting.software.card("primary", packages=["libc"], check=f'test -f "{gate}"'))
+
+    def install(**options):
+        return build_apps.install(home, "primary", scope=profile, confirm=lambda plan: None, **options)
+
+    failed = install()
+    assert failed["status"] == "failed" and failed["runs"][0]["failed_step"]["id"] == "check"
+    original = store.row(profile, "libc")
+
+    def solve(scope, *args, **options):
+        result = store.transact(scope, *args, **options)
+        if options.get("dry_run"):
+            # This unconstrained request resolves to the currently installed root.
+            result["lockfile"] = str(scope.root / "spack/spack.lock")
+        return result
+
+    monkeypatch.setattr(spack_backend, "transact", solve)
+    store.calls.clear()
+    assert install()["status"] == "failed"
+    assert not any(action == "install" for action, _ in store.calls)
+    store.catalog["libc"]["version"] = "2.0"
+    store.transact(profile, "upgrade", ["libc"])
+    assert store._ready(original)
+    preview = install(dry_run=True)
+    assert preview["apps"][0]["action"] == "resume"
+    expected = preview["packages"]["packages"][0]["hash"]
+    assert expected == store.hash("libc") != original["hash"]
+    gate.touch()
+    resumed = install()
+    assert resumed["status"] == "passed"
+    assert resumed["runs"][0]["run_id"] == failed["runs"][0]["run_id"]
+    app, = build_apps.installed(home, profile)
+    receipt = read_json(app_dependencies.receipt_path(home, app["artifact_id"]))
+    native = app_dependencies.load(home, receipt)["native"]
+    assert [row["hash"] for row in native["steps"][0]["requests"]] == [expected]
+    assert [row["hash"] for row in native["packages"]] == [expected]
+
+
+@pytest.mark.parametrize("record", ["isolated", "a" * 58])
+def test_independent_commands_have_separate_environments_and_reopen(tmp_path, monkeypatch, record):
     from jarvis_forge.verification.managed import reopen
     from jarvis_forge.verification.planning import compile_target
     from jarvis_forge.verification.preparation import _process_groups
@@ -279,7 +327,7 @@ cases:
   both: {title: Run both, target: check}
 plans:
   daily: [both]
-""")
+""".replace("name: isolated", "name: " + record))
     draft = compile_target(path, plan="daily", cwd=project)
     needs = from_draft(draft)
     assert len(_process_groups(draft, needs, "fixed")) == 1
@@ -287,13 +335,18 @@ plans:
     assert len(_process_groups(mixed, needs, None)) == 1
     preview = commands.run_command(path, cwd=project, home=setting.home, dry_run=True)
     assert preview["exit"] == 0, preview
-    assert preview["payload"]["records"][0]["tool_environments"] == {"extra": "isolated-daily-extra"}
+    row = preview["payload"]["records"][0]
+    names = row["environment"], row["tool_environments"]["extra"]
+    assert names[0] != names[1] and all(len(name) <= 64 for name in names)
+    assert names[1].endswith("-daily-extra")
+    if record == "isolated":
+        assert names == ("isolated-daily", "isolated-daily-extra")
     run = commands.run_command(path, cwd=project, home=setting.home)
     assert run["exit"] == 0, run
     from jarvis_forge import env_service
     from jarvis_forge.verification.managed import _compose
     primary, extra = [{"binding": env_service.bind(setting.home, setting.profile, name)}
-                      for name in ("isolated-daily", "isolated-daily-extra")]
+                      for name in names]
     binding = _compose(primary, {"extra": extra})["binding"]
     assert reopen(binding, setting.home)["binding"] == binding
     with pytest.raises(ForgeError):

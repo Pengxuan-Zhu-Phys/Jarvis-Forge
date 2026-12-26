@@ -243,6 +243,8 @@ groups:
   inputs:
   - src/jarvis_forge/dependency_planning.py
   - src/jarvis_forge/verification/preparation.py
+  - src/jarvis_forge/verification/managed.py
+  - src/jarvis_forge/verification/binding.py
   - src/jarvis_forge/environment*.py
   - src/jarvis_forge/install_log.py
   - src/jarvis_forge/cmake_progress.py
@@ -566,6 +568,9 @@ groups:
   - tests/test_verification_handoff.py
   - tests/verification_examples.py
   - src/jarvis_forge/dependency_planning.py
+  - src/jarvis_forge/env_instances.py
+  - src/jarvis_forge/env_recipes.py
+  - src/jarvis_forge/env_service.py
   - tests/metadata/verification.yaml
   - tests/metadata/verification-run.yaml
   - tests/metadata/verification-deliver.yaml

@@ -80,10 +80,11 @@ def simulation(tmp_path):
                             "packages": {"nodes": []},
                             "bundles": [{"name": "mg5-pythia8", "nodes": [
                                 {"name": "jforge-mg5amc", "version": "3.6.3", "prefix": str(tmp_path)}]}]}}
-    def run(plan="physics", force=False):
+    def run(plan="physics", force=False, *, bindings=None):
         card.write_text(yaml.safe_dump(d, sort_keys=False).replace("revision: 1.0.0", 'revision: "1.0.0"'))
         draft = compile_target(CARD, cwd=project, plan=plan)
-        result = execute_plan(draft, project=project, parent=project/".jforge/runs", runtime=runtime, force=force)
+        selected = bindings(runtime) if bindings else runtime
+        result = execute_plan(draft, project=project, parent=project/".jforge/runs", runtime=selected, force=force)
         folder = Path(result["directory"])
         read_result(folder)
         return result, folder
@@ -134,6 +135,36 @@ def test_cbs_reuse_is_per_channel(simulation, tmp_path):
     assert set(regenerated["cases"][0]["origin"]["reused"]) == {"w/simulate"}
     fresh, _ = run(force=True)
     assert "reused" not in fresh["cases"][0]["origin"]
+
+
+def test_reuse_tracks_only_consumed_environments(simulation):
+    """A producer uses its own frozen environment independently of a downstream rebuild."""
+    from jarvis_forge.verification.managed import _compose
+    from jarvis_forge.storage import fingerprint
+
+    _, run = simulation
+
+    def execute(subject, generator):
+        def bindings(runtime):
+            resolved = runtime["resolved"]
+
+            def environment(name, apps, bundles):
+                selection = {**resolved, "apps": apps, "bundles": bundles}
+                binding = {"name": name, "profile": "ubuntu24", "kind": "recipe",
+                           "identity": fingerprint(selection)}
+                return {**runtime, "binding": binding, "resolved": selection}
+
+            primary = environment("primary", [dict(resolved["apps"][0], artifact_id=subject)], [])
+            tool = environment("tool", [], [dict(resolved["bundles"][0], revision=generator)])
+            return _compose(primary, {"generator": tool})
+
+        result, _ = run(bindings=bindings)
+        assert result["summary"]["status"] == "reported"
+        return set(result["cases"][0]["origin"].get("reused", {}))
+
+    assert not execute("one", "first")
+    assert execute("two", "first") == {"w/simulate", "z/simulate"}
+    assert not execute("two", "second")
 
 
 def test_cbs_rejects_mixed_samples_and_partial_channels(simulation):

@@ -115,14 +115,25 @@ definitions:
   - {id: attribution, expected: Only the affected consumer reports the upstream failure., verification: automated}
   failure_meaning: A resource failure was attributed to an unrelated application.
   limitations: [Uses a synthetic planner result.]
+- id: forge.planning.resume-selection
+  title: Resume only with the planned native roots
+  purpose: Check the package identities published after a failed build resumes.
+  binding: {adapter: pytest, selector: 'tests/test_dependency_planning.py::test_resume_uses_the_current_batch_root'}
+  scenario:
+    inputs: {environment: Two valid versions of a managed library and a gated CMake build.}
+    action: Resume with an unchanged lock and then switch the active version while retaining both prefixes.
+  criteria:
+  - {id: match, expected: A stable plan skips installation and the changed plan supplies the published root and closure., verification: automated}
+  failure_meaning: A saved step bypassed the approved native selection or repeated unchanged work.
+  limitations: [Local package inventory with a simulated Spack solve.]
 - id: forge.planning.independent-processes
   title: Independent executables see only their own runtime closure
   purpose: Pin and reopen the producer and consumer as distinct processes in one record.
   binding: {adapter: pytest, selector: 'tests/test_dependency_planning.py::test_independent_commands_have_separate_environments_and_reopen'}
   scenario:
     inputs: {environment: Two local executables that reject each other's package variables.}
-    action: Plan and run both tools, then reopen the saved bindings and try a damaged binding.
+    action: Plan and run both tools with short and long record names, then reopen the saved bindings and try a damaged binding.
   criteria:
-  - {id: separate, expected: Both commands succeed in isolation and lost bindings block reopening., verification: automated}
+  - {id: separate, expected: Distinct bounded names keep both commands isolated and lost bindings block reopening., verification: automated}
   failure_meaning: Process environments leaked or changed after execution.
   limitations: [Local CMake projects and simulated package prefixes.]

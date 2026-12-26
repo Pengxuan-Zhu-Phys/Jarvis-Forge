@@ -16,15 +16,21 @@ from .layout import attempt_path
 from .plan_links import boundary_members
 
 
-def _environment(prepared, consumers):
-    """Remove only a downstream application receipt from a managed producer key.
+def _environment(prepared, consumers, *, primary):
+    """Project the frozen binding onto the producer and its upstream tools.
 
-    The complete process environment, other apps, package closure, bundle
-    hashes and every consumed executable still participate in the key.
+    The archive still pins the whole plan. An isolated command consumes its
+    own environment in full, including libraries not named in the record.
     """
     environment = prepared["environment"]
     managed = environment.get("managed")
     resolved = prepared.get("resolved")
+    if managed and "primary" in managed:
+        tools = {key: value for key, value in managed["tools"].items() if key in consumers}
+        if not primary and consumers <= tools.keys():
+            return {"status": environment["status"], "managed": {"tools": tools}}
+        managed = managed["primary"]
+        environment = {**environment, "managed": managed, "tools": tools}
     if not managed or not resolved:
         return environment
     omitted = {row["name"] for key, row in prepared["bindings"].items()
@@ -83,13 +89,14 @@ def key_for(call, node, draft, prepared, predecessors, states=None, graph=None):
     # unclassified variable conservatively requires a fresh execution.
     process = {**(call["process"] or os.environ), **call["variables"]}
     consumers = {use["tool"] for path in [node["path"], *parents] for use in nodes[path]["uses"]}
+    environment = _environment(prepared, consumers, primary=not node["uses"])
     return digest_text(canonical({
         "version": 3, "upstream": parents,
         "record": [draft["source"]["path"], draft["source"]["name"], draft["source"]["revision"]],
         "instance": node["path"], "contract": call["contract"], "implementation": call["implementation"],
         "inputs": call["inputs"], "origins": call["origins"],
         "tools": {use["slot"]: prepared["bindings"][use["tool"]] for use in node["uses"]},
-        "environment": _environment(prepared, consumers), "process": process,
+        "environment": environment, "process": process,
         "machine": [platform.system(), platform.release(), platform.machine(), platform.node()],
         "execution": draft["execution"], "resources": node.get("resources"),
         "timeout": node.get("timeout_seconds"),

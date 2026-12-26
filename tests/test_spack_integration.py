@@ -142,12 +142,18 @@ def test_real_batch_replays_the_joint_root_from_step_one(tmp_path, order):
     with batch.executing():
         first = b.transact(profile, "install", [order[0]], scoped=True, select=True, confirm=accept)
         assert first["selection"]["requests"][0]["hash"] == chosen
+        assert batch.can_resume(profile, [order[0]], first["selection"], scoped=True)
+        # The same graph still needs a transaction to acquire direct ownership.
+        assert not batch.can_resume(profile, [order[0]], first["selection"], scoped=False)
         assert names(first["packages"]) == {"forge-app", "forge-lib"}
         assert not list((profile.root / "pkg").glob("forge-builder-*"))
         second = b.transact(profile, "install", [order[1], "forge-builder"],
                             scoped=True, select=True, confirm=accept)
         assert second["selection"]["requests"][0]["hash"] == chosen
         assert names(second["packages"]) == {"forge-app", "forge-builder", "forge-lib"}
+        assert batch.can_resume(profile, [order[0]], first["selection"], scoped=True)
+        wrong = {**first["selection"]["requests"][0], "hash": "another-build"}
+        assert not batch.can_resume(profile, [order[0]], {"requests": [wrong]}, scoped=True)
     assert not dependency_planning.current()
 
 

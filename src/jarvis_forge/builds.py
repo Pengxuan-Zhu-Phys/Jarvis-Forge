@@ -1159,10 +1159,16 @@ def _step(home, step, options, work, logs, environment, observed, context, recor
                     message += "\n" + detail
             raise ForgeError(message, code=exc.code) from exc
     if step["uses"] == "apt.install":
+        from . import dependency_planning
         from . import spack_backend as backend
 
         _require_spack_profile(scope)
         project_python = observed.get("python", {}).get("path", "python3")
+        batch = dependency_planning.current()
+        scoped = env_requests.current() is not None
+        if previous and batch and not batch.can_resume(scope, options["specs"], previous["native"], scoped=scoped):
+            progress(f"Apply the current package plan for {step['id']}.", component="APT")
+            previous = None
         if previous:
             try:
                 for node in previous["native"]["packages"]:
@@ -1197,7 +1203,7 @@ def _step(home, step, options, work, logs, environment, observed, context, recor
                 installed = backend.transact(target, "install", options["specs"], jobs=jobs,
                                              timeout=step.get("timeout_seconds", 86400), progress=reporter,
                                              project_python=project_python, confirm=confirm, select=True,
-                                             scoped=env_requests.current() is not None)
+                                             scoped=scoped)
             display.close(success=True)
         finally:
             display.close()

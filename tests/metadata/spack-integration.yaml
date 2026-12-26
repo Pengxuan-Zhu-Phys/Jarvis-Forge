@@ -77,8 +77,9 @@ definitions:
   binding: {adapter: pytest, selector: 'tests/test_spack_integration.py::test_real_batch_replays_the_joint_root_from_step_one'}
   scenario:
     inputs: {environment: A disposable profile with the pinned real solver and local recipes.}
-    action: Solve the two requests together and commit them one step at a time.
+    action: Solve jointly, commit one step at a time and check resume before and after the second commit.
   criteria:
+  - {id: resume, expected: Resume requires matching root identities and no pending ownership change., verification: automated}
   - {id: root, expected: Both steps select the same root and the private package appears only in the second step., verification: automated}
   failure_meaning: Installation lost the joint solution or published unrelated software early.
   limitations: [Requires the opt-in Spack integration environment.]
