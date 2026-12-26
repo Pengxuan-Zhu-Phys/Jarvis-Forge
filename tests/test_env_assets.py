@@ -56,6 +56,12 @@ def test_offline_catalog_matches_sources_and_profiles(sample, tmp_path, monkeypa
 
 def test_staged_release_uses_independent_revisions_and_fixed_urls(assets, tmp_path, monkeypatch):
     builds, native = assets.offline_indexes(tmp_path)
+    # 1.2.12 rejects source.archives and cmake.native_search_paths. Reject
+    # that client at catalog update, before it downloads an unusable card.
+    with monkeypatch.context() as old:
+        old.setattr(release_catalog, "__version__", "1.2.12")
+        with pytest.raises(ForgeError, match="requires Jarvis-Forge"):
+            release_catalog.check_index(builds, rows="builds", kind="build", command="jforge build update")
     for row in builds["builds"]:
         row["revision"] = "r-" + row["id"]
     native["version"] = "r-native"
@@ -94,6 +100,37 @@ def test_staged_release_uses_independent_revisions_and_fixed_urls(assets, tmp_pa
         with pytest.raises(ForgeError, match="Invalid asset URL"):
             env_catalog.update(setting.home)
         assert tree(setting.home.root / "envs") == cached
+
+
+@pytest.mark.parametrize("package", ["jforge_mg5amc", "neofetch"])
+def test_native_archive_must_match_only_the_consumed_recipes(assets, tmp_path, monkeypatch, package):
+    from tools import build_recipe_assets
+    from jarvis_forge.storage import read_json
+
+    builds, current = assets.offline_indexes(tmp_path)
+    mirror = tmp_path / "other-source"
+    source = shutil.copytree(ROOT / "recipes", mirror / "recipes")
+    recipe = source / "spack_repo/jforge/packages" / package / "package.py"
+    recipe.write_text(recipe.read_text() + "\n# Different source\n")
+    with monkeypatch.context() as changed:
+        changed.setattr(build_recipe_assets, "__file__", str(mirror / "tools/build_recipe_assets.py"))
+        archive = build_recipe_assets.build("different", tmp_path / "published")
+    published = read_json(archive.parent / "recipes.json")
+    assert published["packages"] == current["packages"]
+    output = tmp_path / "stage"
+    with pytest.raises(ForgeError, match="--recipe-archive"):
+        assets.build("candidate", output, build_index=builds, recipe_index=published)
+    with pytest.raises(ForgeError, match="digest"):
+        assets.build("candidate", output, build_index=builds, recipe_index=current, recipe_archive=archive)
+    assert not output.exists()
+    options = dict(build_index=builds, recipe_index=published, recipe_archive=archive)
+    if package == "jforge_mg5amc":
+        with pytest.raises(ForgeError, match="jforge_mg5amc/package.py"):
+            assets.build("candidate", output, **options)
+        assert not output.exists()
+    else:
+        index = assets.build("candidate", output, **options)
+        assert index["envs"][0]["requires_recipes"] == "different"
 
 
 @pytest.mark.parametrize("change, message", [

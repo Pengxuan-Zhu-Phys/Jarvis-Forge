@@ -1,14 +1,5 @@
 #!/usr/bin/env python3
-"""Publish all independent package and build recipes with one command.
-
-No Forge imports, PyPI operations, local Git operations or jfrel invocation.
-Build YAML parsing requires PyYAML; publication requires GitHub CLI.
-A successful publication leaves only the stable index and the current payloads
-on the recipes and builds Releases. Older archives and previous indexes are removed
-after the new catalog is publicly verified. A failed publication keeps the previous
-catalog and its payloads.
-Maintainer documentation: Jarvis-Books/Docs/Jarvis-Forge/RELEASING.md.
-"""
+"""Prepare and publish package, build and environment recipes together."""
 
 import argparse
 import ast
@@ -23,14 +14,40 @@ import sys
 import tarfile
 import tempfile
 import time
+from typing import NamedTuple
 from urllib.request import Request, urlopen
 
+ROOT = Path(__file__).resolve().parent
 REPOSITORY = "Pengxuan-Zhu-Phys/Jarvis-Forge"
-TAG = "recipes"
-BASE_URL = f"https://github.com/{REPOSITORY}/releases/download/{TAG}/"
-INDEX_URL = BASE_URL + "recipes.json"
-BUILDS_URL = f"https://github.com/{REPOSITORY}/releases/download/builds/"
 API = f"repos/{REPOSITORY}"
+
+
+class Catalog(NamedTuple):
+    tag: str
+    update: str
+    groups: tuple = ()
+    single: str = ""
+    revision_key: str = ""
+
+    @property
+    def base(self):
+        return f"https://github.com/{REPOSITORY}/releases/download/{self.tag}/"
+
+    @property
+    def index(self):
+        return self.tag + ".json"
+
+
+# Dependency order. A consumer only becomes visible after its providers
+# have passed public download verification. Recovery runs in reverse.
+CATALOGS = {item.tag: item for item in (
+    Catalog("recipes", "apt", single="archive", revision_key="version"),
+    Catalog("builds", "build", groups=("builds", "libraries")),
+    Catalog("envs", "env", groups=("envs",), revision_key="revision"),
+)}
+BASE_URL = CATALOGS["recipes"].base
+INDEX_URL = BASE_URL + CATALOGS["recipes"].index
+BUILDS_URL = CATALOGS["builds"].base
 
 
 def sha(data):
@@ -51,7 +68,8 @@ def build(revision, source, output):
     if not isinstance(metadata, dict):
         raise ValueError("recipes/release.json must contain a metadata object")
     engines = metadata.get("engine_versions")
-    if (metadata.get("schema_version") != 1 or not isinstance(engines, list) or not engines
+    if (type(metadata.get("schema_version")) is not int or metadata["schema_version"] != 1
+            or not isinstance(engines, list) or not engines
             or any(not isinstance(v, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v) for v in engines)):
         raise ValueError("recipes/release.json must declare supported Spack engine_versions")
     repo = source / "spack_repo/jforge"
@@ -146,11 +164,14 @@ def identifier(value):
 def build_projects(revision, source, output):
     identifier(revision)
     metadata = json.loads((source / "release.json").read_text())
-    if (not isinstance(metadata, dict) or metadata.get("schema_version") != 1
-            or not isinstance(metadata.get("requires_forge"), str) or not metadata["requires_forge"]):
+    if (not isinstance(metadata, dict) or type(metadata.get("schema_version")) is not int
+            or metadata["schema_version"] != 1 or not isinstance(metadata.get("requires_forge"), str)
+            or not metadata["requires_forge"].strip()):
         raise ValueError("builds/release.json must declare schema_version and requires_forge")
     rows, libraries = [], []
     for file in sorted((source / "library").glob("*.yaml")):
+        if file.is_symlink() or not file.is_file():
+            raise ValueError(f"Expected a regular library card: {file}")
         card = read_card(file)
         library = card.get("Library")
         if (set(card) != {"Library"} or not isinstance(library, dict)
@@ -167,6 +188,8 @@ def build_projects(revision, source, output):
         write_asset(output / name, content)
         libraries.append(dict(id=file.stem, revision=revision, url=BUILDS_URL + name, sha256=sha(content)))
     for file in sorted(source.glob("*.yaml")):
+        if file.is_symlink() or not file.is_file():
+            raise ValueError(f"Expected a regular build card: {file}")
         card = read_card(file)
         if "name" in card:
             name = identifier(card["name"])
@@ -210,7 +233,7 @@ def build_projects(revision, source, output):
 
 
 class GitHub:
-    def __init__(self, tag=TAG):
+    def __init__(self, tag="recipes"):
         self.tag = tag
 
     def run(self, *args, payload=None):
@@ -235,7 +258,8 @@ class GitHub:
         return release
 
     def create(self):
-        index_url = f"https://github.com/{REPOSITORY}/releases/download/{self.tag}/{self.tag}.json"
+        catalog = CATALOGS[self.tag]
+        index_url = catalog.base + catalog.index
         self.run("release", "create", self.tag, "--repo", REPOSITORY, "--draft", "--title", self.tag.capitalize() + " recipes",
                  "--notes", "Independent recipe snapshots. Stable entry point: " + index_url)
 
@@ -280,151 +304,288 @@ def public_bytes(url, expected):
     raise RuntimeError(f"Anonymous download verification failed: {url}: {failure}")
 
 
+def entries(manifest, tag):
+    catalog = CATALOGS[tag]
+    for group in catalog.groups:
+        rows = manifest.get(group, [])
+        if not isinstance(rows, list) or (group == tag and not rows):
+            raise ValueError(f"Invalid or missing {group} entries in {catalog.index}")
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict) or identifier(row.get("id")) in seen:
+                raise ValueError(f"Duplicate or invalid {group} entry in {catalog.index}")
+            seen.add(row["id"])
+            yield row
+
+
 def payloads(manifest, tag):
-    if tag == "recipes":
-        return [manifest["archive"]]
-    if tag != "builds":
-        raise ValueError(f"Unknown recipe catalog: {tag}")
-    return [item for row in manifest["builds"] + manifest.get("libraries", [])
-            for item in [row, *row.get("files", [])]]
+    catalog = CATALOGS[tag]
+    if catalog.single:
+        yield manifest[catalog.single]
+    for row in entries(manifest, tag):
+        yield row
+        yield from row.get("files", [])
 
 
 def revision_of(manifest, tag):
-    if tag == "recipes":
-        return manifest["version"]
-    versions = {row["revision"] for row in manifest["builds"] + manifest.get("libraries", [])}
+    catalog = CATALOGS[tag]
+    versions = {identifier(row.get("revision")) for row in entries(manifest, tag)}
+    if catalog.revision_key:
+        versions.add(identifier(manifest.get(catalog.revision_key)))
     if len(versions) != 1:
-        raise ValueError("All entries in a build publication must use the same recipe revision")
-    return next(iter(versions))
+        raise ValueError(f"All entries in {catalog.index} must use the same recipe revision")
+    return versions.pop()
 
 
-def published_names(manifest, tag):
-    """Stable index plus the payloads named by the catalog being published."""
-    base = f"https://github.com/{REPOSITORY}/releases/download/{tag}/"
-    names = {tag + ".json"}
+def assets(manifest, tag):
+    """One checksum per immutable filename, shared by local checks, upload and cleanup."""
+    catalog = CATALOGS[tag]
+    if (not isinstance(manifest, dict) or type(manifest.get("schema_version")) is not int
+            or manifest["schema_version"] != 1):
+        raise ValueError(f"Unsupported schema in {catalog.index}")
+    revision_of(manifest, tag)
+    result = {}
     for row in payloads(manifest, tag):
-        name = row["url"][len(base):]
-        if not name or "/" in name:
-            raise ValueError("Recipe payload name escaped the Release")
-        names.add(name)
-    return names
+        url, checksum = row["url"], row["sha256"]
+        name = url.removeprefix(catalog.base) if isinstance(url, str) else ""
+        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", name)
+                or url != catalog.base + name or name == catalog.index
+                or not isinstance(checksum, str) or not re.fullmatch(r"[a-f0-9]{64}", checksum)):
+            raise ValueError(f"Expected a fixed {tag} Release URL and SHA-256: {url}")
+        if result.setdefault(name, checksum) != checksum:
+            raise ValueError(f"Conflicting checksums for {tag}/{name}")
+    return result
 
 
-def prune(state):
-    """Drop every Release asset that the verified catalog no longer names."""
-    keep = published_names(state["manifest"], state["tag"])
-    for asset in state["github"].release()["assets"]:
-        if asset["name"] not in keep:
-            print(f"Removing superseded {state['tag']} asset: {asset['name']}", flush=True)
-            state["github"].delete(asset)
+def validate(catalogs):
+    """Check the exact bytes that will be staged, before making any API call."""
+    revisions = set()
+    for tag, (manifest, directory) in catalogs.items():
+        index = directory / CATALOGS[tag].index
+        if index.is_symlink() or json.loads(index.read_bytes()) != manifest:
+            raise ValueError(f"Local index changed: {index}")
+        revisions.add(revision_of(manifest, tag))
+        for name, checksum in assets(manifest, tag).items():
+            path = directory / name
+            if path.is_symlink() or sha(path.read_bytes()) != checksum:
+                raise ValueError(f"Local asset differs from {index.name}: {path}")
+    if len(revisions) != 1:
+        raise ValueError("Publish all catalogs with one revision")
+    if "envs" in catalogs:
+        if not {"builds", "recipes"} <= catalogs.keys():
+            raise ValueError("Environment publication requires both build and package catalogs")
+        # Environment requirements use public app names, including historical
+        # build IDs. Keep this normalization in sync with build_names.app_name.
+        builds = {}
+        for build_row in catalogs["builds"][0]["builds"]:
+            key = build_row["id"].lower()
+            name = key.removesuffix("-build") or key
+            if name in builds:
+                raise ValueError(f"Ambiguous app name: {name}")
+            builds[name] = build_row["revision"]
+        native = catalogs["recipes"][0]["version"]
+        for row in catalogs["envs"][0]["envs"]:
+            if (row.get("requires_recipes", native) != native
+                    or any(builds.get(name) != wanted for name, wanted in row.get("requires_builds", {}).items())):
+                raise ValueError(f"Incompatible catalog requirements for environment {row['id']}")
 
 
-def stage(manifest, output, github, tag):
-    """Upload every immutable payload and stage the index without switching it."""
-    base_url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/"
-    index_name = tag + ".json"
-    revision = revision_of(manifest, tag)
+def prepare(args, root):
+    """Use the checkout's offline environment solver with this exact pair of inputs."""
+    recipes = build(args.revision, args.source, root / "recipes")
+    projects = build_projects(args.revision, args.build_source, root / "builds")
+    archive = root / "recipes" / recipes["archive"]["url"].rsplit("/", 1)[1]
+    command = [sys.executable, "-I", "-B", str(ROOT / "tools/build_env_assets.py"),
+               "--version", args.revision, "--output", root / "envs",
+               "--source", args.env_source, "--build-source", args.build_source, "--recipe-source", args.source,
+               "--build-index", root / "builds/builds.json", "--recipe-index", root / "recipes/recipes.json",
+               "--recipe-archive", archive]
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode:
+        message = result.stderr.strip().split("build_env_assets.py: error: ")[-1]
+        raise ValueError(f"Environment validation failed: {message}")
+    environments = json.loads((root / "envs/envs.json").read_bytes())
+    catalogs = {"recipes": (recipes, root / "recipes"), "builds": (projects, root / "builds"),
+                "envs": (environments, root / "envs")}
+    validate(catalogs)
+    return catalogs
+
+
+def save(catalogs, output):
+    """Refuse all conflicting destinations before writing any of the catalogs."""
+    files = []
+    for tag, (manifest, directory) in catalogs.items():
+        dest = output / tag
+        if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
+            raise ValueError(f"Expected a catalog directory: {dest}")
+        for name in [*assets(manifest, tag), CATALOGS[tag].index]:
+            target = dest / name
+            source = directory / name
+            if target.is_symlink() or (target.exists() and target.read_bytes() != source.read_bytes()):
+                raise ValueError(f"Local asset differs, choose a new output directory: {target}")
+            if not target.exists():
+                files.append((target, source))
+    for target, source in files:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as stream:
+            stream.write(source.read_bytes())
+
+
+def snapshot(tag, manifest, output, github):
+    """Read every old contract before creating a draft or staging any uploads."""
+    catalog = CATALOGS[tag]
     release = github.release()
-    if release is None:
-        github.create()
-        release = github.release()
-    if release is None:
-        raise RuntimeError(f"The created {tag} Release is not visible yet; retry the same revision")
-    if release.get("immutable"):
+    if release and release.get("immutable"):
         raise ValueError(f"The fixed {tag} Release must allow catalog updates")
-    old = asset_named(release, index_name)
-    data = (output / index_name).read_bytes()
+    old = asset_named(release, catalog.index) if release else None
+    data = (output / catalog.index).read_bytes()
     old_data = github.download(old) if old else None
-    if old_data:
+    if old is not None:
         previous = json.loads(old_data)
-        if previous.get("schema_version") != 1 or any(not row["url"].startswith(base_url) for row in payloads(previous, tag)):
-            raise ValueError("Refusing to break the existing index URL/schema")
-        if tag == "recipes" and not set(previous.get("engine_versions", [])) <= set(manifest["engine_versions"]):
+        assets(previous, tag)
+        if not set(previous.get("engine_versions", [])) <= set(manifest.get("engine_versions", [])):
             raise ValueError("Refusing to drop supported Spack engines")
-        if revision_of(previous, tag) == revision and previous != manifest:
-            raise ValueError("Recipe revision already exists with different metadata; choose a new revision")
-    verified = set()
-    for row in payloads(manifest, tag):
-        if (not row["url"].startswith(base_url) or "/" in row["url"][len(base_url):]
-                or not re.fullmatch(r"[a-f0-9]{64}", row["sha256"])):
-            raise ValueError("Recipe payload must have a fixed Release URL and SHA-256")
-        name = row["url"][len(base_url):]
-        if name in verified:
-            continue
-        asset = asset_named(github.release(), name)
-        if asset is None:
-            print(f"Uploading immutable {tag} asset: {name}", flush=True)
-            github.upload(output / name)
-            asset = asset_named(github.release(), name)
-        if asset is None or sha(github.download(asset)) != row["sha256"]:
-            raise ValueError("Uploaded asset differs; existing archives/assets are never overwritten")
-        verified.add(name)
-    replacement = old
-    if old_data != data:
-        stage_name = f"{tag}-index-{revision}-{sha(data)[:12]}.json"
-        staged = output / stage_name
-        write_asset(staged, data)
-        replacement = asset_named(github.release(), stage_name)
-        if replacement is None:
-            github.upload(staged)
-            replacement = asset_named(github.release(), stage_name)
-        if replacement is None or github.download(replacement) != data:
-            raise ValueError("Staged catalog verification failed; current catalog is unchanged")
+        if revision_of(previous, tag) == revision_of(manifest, tag) and previous != manifest:
+            raise ValueError(f"{tag} revision already exists with different metadata, choose a new revision")
     return dict(tag=tag, manifest=manifest, release=release, github=github, old=old, old_data=old_data,
-                data=data, replacement=replacement, switched=False, made_public=False)
+                output=output, data=data, replacement=old, switching=False, publishing=False)
 
 
-def activate(state):
-    github, old = state["github"], state["old"]
-    if state["old_data"] == state["data"]:
-        return
-    index_name = state["tag"] + ".json"
-    latest = asset_named(github.release(), index_name)
-    if (latest or {}).get("id") != (old or {}).get("id") or (latest and github.download(latest) != state["old_data"]):
-        raise ValueError("Another publisher changed the catalog; retry after it finishes")
-    if old:
-        github.rename(old, f"{state['tag']}-previous-{old['id']}.json")
-    try:
-        github.rename(state["replacement"], index_name)
-        state["switched"] = True
-    except Exception:
+def current(state):
+    release = state["github"].release()
+    if not release or release["id"] != state["release"]["id"]:
+        raise RuntimeError(f"{state['tag']} Release changed during publication")
+    return release
+
+
+def stage(state):
+    """Upload immutable files and a temporary index. Leave the stable name intact."""
+    github, tag, output = state["github"], state["tag"], state["output"]
+    if state["release"] is None:
+        github.create()
+        state["release"] = github.release()
+        if not state["release"] or not state["release"]["draft"] or state["release"]["assets"]:
+            raise RuntimeError(f"Cannot identify the new {tag} draft, retry the same revision")
+    pending = assets(state["manifest"], tag)
+    data = state["data"]
+    release = state["release"]
+    for name in pending:
+        if not asset_named(release, name):
+            print(f"Uploading {tag}/{name}", flush=True)
+            github.upload(output / name)
+    if state["old_data"] != data:
+        revision = revision_of(state["manifest"], tag)
+        name = f"{tag}-index-{revision}-{sha(data)[:12]}.json"
+        state["stage_name"] = name
+        pending[name] = sha(data)
+        if not asset_named(release, name):
+            with tempfile.TemporaryDirectory(prefix="jfrecipes-index-") as staging:
+                index = Path(staging) / name
+                index.write_bytes(data)
+                github.upload(index)
+    # One listing after the entire batch, including retries with existing files.
+    release = current(state)
+    for name, checksum in pending.items():
+        asset = asset_named(release, name)
+        if asset is None or sha(github.download(asset)) != checksum:
+            raise ValueError(f"Uploaded asset differs: {tag}/{name}. Existing assets are never overwritten")
+        if name == state.get("stage_name"):
+            state["replacement"] = asset
+
+
+def check_stable(state, release, asset, data):
+    tag = state["tag"]
+    latest = asset_named(release, CATALOGS[tag].index)
+    if ((latest or {}).get("id") != (asset or {}).get("id")
+            or (latest and state["github"].download(latest) != data)):
+        raise ValueError(f"Another publisher changed {tag}, retry after it finishes")
+
+
+def activate(state, verify):
+    tag, github = state["tag"], state["github"]
+    catalog = CATALOGS[tag]
+    release = current(state)
+    if release["draft"] != state["release"]["draft"]:
+        raise ValueError(f"Another publisher changed {tag} visibility")
+    check_stable(state, release, state["old"], state["old_data"])
+    if state["old_data"] != state["data"]:
+        # Mark intent before the API call. A lost reply can mean the mutation
+        # already happened, so recovery consults live asset IDs and names.
+        state["switching"] = True
+        old = state["old"]
         if old:
-            github.rename(old, index_name)
-        raise
+            github.rename(old, f"{tag}-previous-{old['id']}.json")
+        github.rename(state["replacement"], catalog.index)
+    if release["draft"]:
+        state["publishing"] = True
+        github.publish(release)
+    for name, checksum in assets(state["manifest"], tag).items():
+        verify(catalog.base + name, checksum)
+    verify(catalog.base + catalog.index, sha(state["data"]))
 
 
 def restore(state):
-    github = state["github"]
-    if state["made_public"]:
-        github.hide(state["release"])
-    if state["switched"]:
-        replacement = state["replacement"]
-        github.rename(replacement, f"{state['tag']}-failed-{replacement['id']}.json")
-        if state["old"]:
-            github.rename(state["old"], state["tag"] + ".json")
+    if not (state["switching"] or state["publishing"]):
+        return
+    # Reconcile by ID on a lost recovery response too. Repeating a rename
+    # blindly can fail precisely when the first call did take effect.
+    try:
+        _restore(state)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        _restore(state)
+
+
+def _restore(state):
+    github, tag = state["github"], state["tag"]
+    index = CATALOGS[tag].index
+    release = current(state)
+    old, replacement = state["old"], state["replacement"]
+    live = asset_named(release, index)
+    if live and live["id"] not in ((old or {}).get("id"), replacement["id"]):
+        raise RuntimeError(f"Refusing to replace another publisher's {index}")
+    if state["publishing"] and not release["draft"]:
+        github.hide(release)
+    if state["switching"]:
+        if live and live["id"] == replacement["id"]:
+            github.rename(live, state["stage_name"])
+            live = None
+        if old and not live:
+            github.rename(old, index)
+    restored = current(state)
+    check_stable(state, restored, old, state["old_data"])
+    if restored["draft"] != state["release"]["draft"]:
+        raise RuntimeError("Could not restore Release visibility")
+
+
+def prune(state):
+    """Only delete superseded assets known before this attempt."""
+    github, tag = state["github"], state["tag"]
+    release = current(state)
+    if release["draft"]:
+        raise RuntimeError(f"Refusing to prune a hidden {tag} Release")
+    check_stable(state, release, state["replacement"], state["data"])
+    keep = {*assets(state["manifest"], tag), CATALOGS[tag].index}
+    previous = {item["id"] for item in state["release"]["assets"]}
+    for asset in release["assets"]:
+        if asset["id"] in previous and asset["name"] not in keep:
+            print(f"Removing superseded {tag} asset: {asset['name']}", flush=True)
+            github.delete(asset)
 
 
 def publish_all(bundles, verify=public_bytes):
-    # All local preparation is complete before this function. All uploads are
-    # verified before either catalog changes. GitHub has no cross-Release atomic
-    # transaction, so failure restores the previous indexes where possible.
-    states = [stage(manifest, output, github, tag) for tag, manifest, output, github in bundles]
+    catalogs, clients = {}, {}
+    for tag, manifest, output, github in bundles:
+        if tag not in CATALOGS or tag in catalogs or github.tag != tag:
+            raise ValueError(f"Invalid or duplicate catalog target: {tag}")
+        catalogs[tag], clients[tag] = (manifest, output), github
+    validate(catalogs)
+    states = [snapshot(tag, *catalogs[tag], clients[tag]) for tag in CATALOGS if tag in catalogs]
+    for state in states:
+        stage(state)
     try:
         for state in states:
-            activate(state)
-        for state in states:
-            if state["release"]["draft"]:
-                state["github"].publish(state["release"])
-                state["made_public"] = True
-        for state in states:
-            verified = set()
-            for row in payloads(state["manifest"], state["tag"]):
-                if row["url"] not in verified:
-                    verify(row["url"], row["sha256"])
-                    verified.add(row["url"])
-            base_url = f"https://github.com/{REPOSITORY}/releases/download/{state['tag']}/"
-            verify(base_url + state["tag"] + ".json", sha(state["data"]))
-    except Exception as exc:
+            activate(state, verify)
+    except (Exception, KeyboardInterrupt) as exc:
         failures = []
         for state in reversed(states):
             try:
@@ -432,15 +593,19 @@ def publish_all(bundles, verify=public_bytes):
             except Exception as recovery:
                 failures.append(f"{state['tag']}: {recovery}")
         if failures:
-            raise RuntimeError(f"{exc}; catalog recovery needs attention: {'; '.join(failures)}") from exc
+            raise RuntimeError(f"{exc}. Catalog recovery needs attention: {', '.join(failures)}") from exc
         raise
-    # The catalogs are already live. Cleanup must not restore an older index.
+    # Verification is the commit point. A partial cleanup cannot safely roll back.
     for state in states:
-        prune(state)
+        try:
+            prune(state)
+        except Exception as exc:
+            raise RuntimeError(f"Catalogs are live. Cleanup failed for {state['tag']}, "
+                               f"retry the same revision: {exc}") from exc
     for state in states:
-        print(f"Published {state['tag']} {revision_of(state['manifest'], state['tag'])}", flush=True)
-        print(f"Stable index: https://github.com/{REPOSITORY}/releases/download/{state['tag']}/{state['tag']}.json")
-    print("Clients: jforge apt update; jforge build update")
+        tag = state["tag"]
+        print(f"Published {tag} {revision_of(state['manifest'], tag)}", flush=True)
+    print("Clients: " + ", ".join(f"jforge {CATALOGS[s['tag']].update} update" for s in states))
 
 
 def publish(manifest, output, github, verify=public_bytes):
@@ -450,28 +615,33 @@ def publish(manifest, output, github, verify=public_bytes):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("revision", help="Independent recipe revision, e.g. 2026.11.05.1")
-    parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parent / "recipes", help="Spack recipe directory")
-    parser.add_argument("--build-source", type=Path, default=Path(__file__).resolve().parent / "builds", help="Build YAML/library/script directory")
-    parser.add_argument("--output", type=Path, help="Keep prepared assets here (default: temporary directory)")
-    parser.add_argument("--dry", action="store_true", help="Build and validate locally; no network or upload")
+    parser.add_argument("revision", help="Shared resource revision, e.g. 2026.12.27.1")
+    parser.add_argument("--dry", action="store_true", help="Build and validate locally without network access")
+    parser.add_argument("--output", type=Path, help="Keep the three prepared catalogs in this directory")
+    parser.add_argument("--source", type=Path, default=ROOT / "recipes", help="Spack recipe directory")
+    parser.add_argument("--build-source", type=Path, default=ROOT / "builds", help="Build recipe directory")
+    parser.add_argument("--env-source", type=Path, default=ROOT / "envs", help="Environment recipe directory")
     args = parser.parse_args(argv)
     try:
         with tempfile.TemporaryDirectory(prefix="jfrecipes-") as temporary:
-            output = args.output or Path(temporary)
-            manifest = build(args.revision, args.source, output / "recipes")
-            projects = build_projects(args.revision, args.build_source, output / "builds")
-            print(f"Recipes {manifest['version']}: {', '.join(manifest['packages'])}")
-            print("Spack engines: " + ", ".join(manifest["engine_versions"]))
-            print("Build recipes: " + ", ".join(row["id"] for row in projects["builds"]))
-            print("Libraries: " + str(len(projects["libraries"])))
-            print("Stable indexes: " + INDEX_URL + "; " + BUILDS_URL + "builds.json")
+            catalogs = prepare(args, Path(temporary))
+            if args.output:
+                save(catalogs, args.output)
+            print(f"Resource revision {args.revision}")
+            for tag, (manifest, _) in catalogs.items():
+                catalog = CATALOGS[tag]
+                print(f"  {catalog.index}  {len(assets(manifest, tag))} assets  {catalog.base}{catalog.index}")
+            print("Spack engines: " + ", ".join(catalogs["recipes"][0]["engine_versions"]))
+            print("Build recipes: " + ", ".join(row["id"] for row in catalogs["builds"][0]["builds"]))
+            print("Environments: " + ", ".join(row["id"] for row in catalogs["envs"][0]["envs"]))
             if args.dry:
-                print("Dry run passed; no uploads or client changes.")
+                print("Dry run passed. No uploads or client changes.")
             else:
-                publish_all([("recipes", manifest, output / "recipes", GitHub("recipes")),
-                             ("builds", projects, output / "builds", GitHub("builds"))])
+                publish_all([(tag, manifest, path, GitHub(tag)) for tag, (manifest, path) in catalogs.items()])
         return 0
+    except KeyboardInterrupt:
+        print("jfrecipes: interrupted", file=sys.stderr)
+        return 130
     except (OSError, ValueError, RuntimeError, SyntaxError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         print(f"jfrecipes: {exc}", file=sys.stderr)
         return 1

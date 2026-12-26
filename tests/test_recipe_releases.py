@@ -25,6 +25,7 @@ def published(tmp_path, monkeypatch):
     mod.__file__ = str(tmp_path / "authoring/tools/build_recipe_assets.py")
     repo = tmp_path / "authoring/recipes/spack_repo/jforge"
     (repo / "packages/neofetch").mkdir(parents=True)
+    write_json(repo.parent.parent / "release.json", {"schema_version": 1, "engine_versions": ["1.2.2"]})
     (repo / "repo.yaml").write_text("repo: {namespace: jforge, api: v2.2}\n")
     (repo / "packages/neofetch/package.py").write_text(
         "# independent release fixture\n"

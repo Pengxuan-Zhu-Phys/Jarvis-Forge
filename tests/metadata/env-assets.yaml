@@ -44,11 +44,22 @@ definitions:
   binding: {adapter: pytest, selector: 'tests/test_env_assets.py::test_staged_release_uses_independent_revisions_and_fixed_urls'}
   scenario:
     inputs: {environment: 'Staged catalogs with distinct revisions and a local transport.'}
-    action: Stage a second recipe with a direct native requirement, read the default release and substitute local and foreign download URLs.
+    action: Check the build index with an older client, stage a second recipe with a direct native requirement, read the default release and substitute local and foreign download URLs.
   criteria:
-  - {id: contract, expected: 'The release preserves individual revisions, refuses overwrites and rejects both URL substitutions.', verification: automated}
+  - {id: contract, expected: 'The build index excludes clients without source archive support. The release preserves individual revisions, refuses overwrites and rejects both URL substitutions.', verification: automated}
   failure_meaning: A staged asset was mutable or escaped the release location.
   limitations: ['The remote transport is replaced by local files.']
+- id: forge.env.release-native-archive
+  title: Check required native package sources in a catalog
+  purpose: Detect incompatible recipe contents under an unchanged list of package names.
+  binding: {adapter: pytest, selector: 'tests/test_env_assets.py::test_native_archive_must_match_only_the_consumed_recipes'}
+  scenario:
+    inputs: {environment: 'Two local Spack archives with the same package list but a changed recipe.'}
+    action: Stage with a missing archive, a mismatched digest and the actual archive for each change.
+  criteria:
+  - {id: contract, expected: 'Unproven or incompatible inputs stop staging before writes. An unrelated package change is permitted.', verification: automated}
+  failure_meaning: An environment can request incompatible source code or be blocked by a package it never uses.
+  limitations: ['Uses local archives without downloading or installing the software.']
 - id: forge.env.release-compatibility
   title: Check compatibility before writing assets
   purpose: Reject recipes that the supplied catalogs cannot satisfy.
@@ -93,3 +104,47 @@ definitions:
   - {id: contract, expected: 'Only node-dev is available, activation preserves Python and one bottle installation survives environment removal.', verification: automated}
   failure_meaning: The formula recipe requires other catalogs or mishandles installed software.
   limitations: ['The Homebrew executable is simulated.']
+- id: forge.recipes.coordinated-release
+  title: Verify dependencies before publishing consumers
+  purpose: Keep all three resource catalogs available through the same release workflow.
+  binding: {adapter: pytest, selector: 'tests/test_recipe_publisher.py::test_three_catalogs_stage_all_and_expose_dependencies_first'}
+  scenario:
+    inputs: {environment: 'Local recipe sources and three simulated GitHub Releases.'}
+    action: Supply catalogs in reverse order, publish, retry and switch to a new revision.
+  criteria:
+  - {id: order, expected: 'Every upload precedes the first switch. Providers pass public verification before dependents switch. Only current files remain after success.', verification: automated}
+  failure_meaning: An environment may refer to unpublished resources.
+  limitations: ['No real GitHub requests.']
+- id: forge.recipes.coordinated-recovery
+  title: Recover all stable catalogs after an environment failure
+  purpose: Keep existing clients able to retrieve their previous assets.
+  binding: {adapter: pytest, selector: 'tests/test_recipe_publisher.py::test_third_catalog_failure_restores_all_and_allows_retry'}
+  scenario:
+    inputs: {environment: 'Three public indexes and a staged replacement revision.'}
+    action: Interrupt upload, lose a rename response or fail public verification of an environment file or index.
+  criteria:
+  - {id: rollback, expected: 'All previous indexes are restored without deletion. The same revision can be retried.', verification: automated}
+  failure_meaning: Failure in the last catalog leaves a partial publication.
+  limitations: ['Simulated API and public downloads.']
+- id: forge.recipes.env-first-publish
+  title: Recover a draft after a lost publication response
+  purpose: Protect the first rollout of a dependent catalog.
+  binding: {adapter: pytest, selector: 'tests/test_recipe_publisher.py::test_first_env_release_lost_publish_response_restores_draft'}
+  scenario:
+    inputs: {environment: 'Two public provider catalogs and no previous environment Release.'}
+    action: Simulate an interrupted reply after the environment draft became public.
+  criteria:
+  - {id: draft, expected: 'The environment Release is hidden, the old providers remain available and retry succeeds.', verification: automated}
+  failure_meaning: A new public catalog survives failed publication.
+  limitations: ['Simulated GitHub Releases.']
+- id: forge.recipes.env-preflight
+  title: Reject incompatible resource inputs before publication
+  purpose: Check catalog relationships with the same resolver used by installation.
+  binding: {adapter: pytest, selector: 'tests/test_recipe_publisher.py::test_incompatible_sources_stop_before_any_output_or_github'}
+  scenario:
+    inputs: {environment: 'Independent package, build and environment sources.'}
+    action: Introduce invalid app, profile, engine, client or recipe declarations.
+  criteria:
+  - {id: offline, expected: 'No GitHub access or output files occur for an invalid set.', verification: automated}
+  failure_meaning: Incompatible resources reach the publisher.
+  limitations: ['No installation or live network.']

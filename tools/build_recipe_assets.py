@@ -10,10 +10,10 @@ import re
 import tarfile
 
 
-def build(version, output):
+def build(version, output, *, source=None):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,100}", version):
         raise ValueError("Invalid recipe release version")
-    source = Path(__file__).resolve().parents[1] / "recipes"
+    source = source or Path(__file__).resolve().parents[1] / "recipes"
     output.mkdir(parents=True, exist_ok=True)
     filename = "jforge-spack-recipes-" + version + ".tar.gz"
     archive = output / filename
@@ -24,8 +24,11 @@ def build(version, output):
         gzip.GzipFile(fileobj=raw, mode="wb", mtime=0, filename="") as compressed,
     ):
         with tarfile.open(fileobj=compressed, mode="w") as package:
-            for file in sorted(source.rglob("*")):
-                if file.is_file() and (file.suffix in {".py", ".yaml"} or file.name == "OFL.txt"):
+            for file in sorted((source / "spack_repo").rglob("*")):
+                if file.is_symlink():
+                    raise ValueError(f"Recipe sources must not contain symlinks: {file}")
+                if (file.is_file() and file.suffix != ".pyc"
+                        and not any(p.startswith(".") or p == "__pycache__" for p in file.relative_to(source).parts)):
                     content = file.read_bytes()
                     info = tarfile.TarInfo(
                         "jforge-spack-recipes/" + str(file.relative_to(source))
@@ -36,7 +39,7 @@ def build(version, output):
     manifest = {
         "schema_version": 1,
         "version": version,
-        "engine_versions": ["1.2.2"],
+        "engine_versions": json.loads((source / "release.json").read_text())["engine_versions"],
         "archive": {
             "url": "https://github.com/Pengxuan-Zhu-Phys/Jarvis-Forge/releases/download/recipes/"
             + filename,

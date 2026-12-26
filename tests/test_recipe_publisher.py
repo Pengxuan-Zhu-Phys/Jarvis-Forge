@@ -51,7 +51,7 @@ class FakeGitHub:
         if self.fail_stage and file.name.startswith("recipes-index-"):
             raise RuntimeError("stage upload interrupted")
         assert not publisher.asset_named(self.state, file.name)
-        identity = len(self.payloads) + 1
+        identity = max(self.payloads, default=0) + 1
         self.state["assets"].append(dict(id=identity, name=file.name))
         self.payloads[identity] = file.read_bytes()
         self.events.append("upload:" + file.name)
@@ -103,12 +103,24 @@ def build_source(tmp_path):
     (source / "scripts").mkdir(parents=True)
     (source / "release.json").write_text(json.dumps({"schema_version": 1, "requires_forge": ">=1.1.0"}))
     (source / "scripts/accept.py").write_text("print('accepted')\n")
-    (source / "example.yaml").write_text(yaml.safe_dump({"name": "example-build", "checks": {
+    (source / "example.yaml").write_text(yaml.safe_dump({"name": "example-build", "dependencies": ["example"], "checks": {
         "after": {"scripts": ["scripts/accept.py"]}}}))
     return source
 
 
-def test_dry_run_is_standalone_without_forge(source, build_source, tmp_path):
+@pytest.fixture
+def env_source(tmp_path):
+    source = tmp_path / "independent-envs"
+    source.mkdir()
+    (source / "release.json").write_text(json.dumps({"schema_version": 1, "requires_forge": ">=1.2.13"}))
+    (source / "study.yaml").write_text(yaml.safe_dump({
+        "schema_version": 1, "kind": "environment", "name": "study", "profiles": ["ubuntu24"],
+        "packages": ["example"], "apps": ["example"],
+    }))
+    return source
+
+
+def test_dry_run_is_standalone_without_forge(source, build_source, env_source, tmp_path):
     output = tmp_path / "output"
     bootstrap = """import sys,runpy
 sys.path.insert(0,sys.argv.pop(1))
@@ -123,8 +135,9 @@ runpy.run_path(script,run_name='__main__')
 """
     result = subprocess.run([sys.executable, "-I", "-S", "-c", bootstrap, str(Path(yaml.__file__).parents[1]),
                              str(SCRIPT), "independent-r1", "--source", str(source), "--build-source", str(build_source),
-                             "--output", str(output), "--dry"], env={"PATH": ""}, cwd=tmp_path,
-                            capture_output=True, text=True, check=True)
+                             "--env-source", str(env_source), "--output", str(output), "--dry"],
+                            env={"PATH": ""}, cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
     manifest = json.loads((output / "recipes/recipes.json").read_text())
     assert "Dry run passed" in result.stdout
     assert manifest["engine_versions"] == ["1.2.2"]
@@ -133,6 +146,9 @@ runpy.run_path(script,run_name='__main__')
     builds = json.loads((output / "builds/builds.json").read_text())
     assert builds["builds"][0]["id"] == "example-build"
     assert builds["builds"][0]["files"][0]["path"] == "scripts/accept.py"
+    envs = json.loads((output / "envs/envs.json").read_text())
+    assert envs["envs"][0]["requires_builds"] == {"example": "independent-r1"}
+    assert envs["envs"][0]["requires_recipes"] == "independent-r1"
 
 
 def test_first_publish_exposes_verified_catalog_and_immutable_archive(source, tmp_path):
@@ -291,14 +307,13 @@ def test_invalid_build_prevents_any_github_calls(source, build_source, tmp_path,
     assert publisher.main(["r1", "--source", str(source), "--build-source", str(build_source)]) == 1
 
 
-def test_default_cli_publishes_both_catalogs(source, build_source, tmp_path, monkeypatch):
-    githubs = {"recipes": FakeGitHub(), "builds": FakeGitHub("builds")}
+def test_default_cli_publishes_all_catalogs(tmp_path, monkeypatch):
+    githubs = {tag: FakeGitHub(tag) for tag in ("recipes", "builds", "envs")}
     publish_all = publisher.publish_all
     monkeypatch.setattr(publisher, "GitHub", lambda tag: githubs[tag])
     monkeypatch.setattr(publisher, "publish_all", lambda bundles: publish_all(
-        bundles, lambda url, expected: githubs["builds" if "/builds/" in url else "recipes"].verify(url, expected)))
-    assert publisher.main(["r1", "--source", str(source), "--build-source", str(build_source),
-                           "--output", str(tmp_path / "all-assets")]) == 0
+        bundles, lambda url, expected: githubs[url.split("/")[-2]].verify(url, expected)))
+    assert publisher.main(["r1"]) == 0
     assert all(not github.state["draft"] for github in githubs.values())
 
 
@@ -444,3 +459,281 @@ def test_project_release_requires_the_current_client(tmp_path, monkeypatch):
     assert not (home.root / "builds/catalog/index.json").exists()
     build_catalog.update(home, platform="linux")
     assert build_catalog.resolve(home, "root").is_file()
+
+
+def three_catalogs(tmp_path, revision, githubs):
+    """Always build local artifacts via the public dry-run workflow."""
+    root = tmp_path / revision
+    assert publisher.main([revision, "--dry", "--output", str(root)]) == 0
+    return [(tag, json.loads((root / tag / f"{tag}.json").read_bytes()), root / tag, githubs[tag])
+            for tag in reversed(githubs)]
+
+
+def servers():
+    return {tag: FakeGitHub(tag) for tag in ("recipes", "builds", "envs")}
+
+
+def stable(githubs):
+    return {tag: github.download(publisher.asset_named(github.state, tag + ".json"))
+            for tag, github in githubs.items()}
+
+
+def verified(githubs):
+    def verify(url, expected):
+        githubs[url.split("/")[-2]].verify(url, expected)
+    return verify
+
+
+def test_three_catalogs_stage_all_and_expose_dependencies_first(tmp_path, monkeypatch):
+    githubs = servers()
+    bundles = three_catalogs(tmp_path, "r1", githubs)
+    calls = []
+    for tag, github in githubs.items():
+        original = github.rename
+
+        def rename(asset, name, original=original, tag=tag):
+            if name == f"{tag}.json":
+                for client in githubs.values():
+                    assert any(e.startswith("upload:" + client.tag + "-index-") for e in client.events)
+                calls.append("switch " + tag)
+            return original(asset, name)
+        monkeypatch.setattr(github, "rename", rename)
+
+    def verify(url, expected):
+        verified(githubs)(url, expected)
+        if url.endswith(".json"):
+            calls.append("verified " + url.split("/")[-2])
+
+    publisher.publish_all(bundles, verify)
+    expected = [step + tag for tag in githubs for step in ("switch ", "verified ")]
+    assert calls == expected
+    before = stable(githubs)
+    publisher.publish_all(bundles, verify)
+    assert stable(githubs) == before and calls.count("switch envs") == 1
+    publisher.publish_all(three_catalogs(tmp_path, "r2", githubs), verify)
+    for tag, client in githubs.items():
+        assert {a["name"] for a in client.state["assets"]} == {
+            p.name for p in (tmp_path / "r2" / tag).iterdir()
+        }
+
+
+@pytest.mark.parametrize("failure", ["stage", "old-moved", "new-moved", "payload", "index"])
+def test_third_catalog_failure_restores_all_and_allows_retry(tmp_path, monkeypatch, failure):
+    githubs = servers()
+    verify = verified(githubs)
+    publisher.publish_all(three_catalogs(tmp_path, "r1", githubs), verify)
+    before = stable(githubs)
+    bundles = three_catalogs(tmp_path, "r2", githubs)
+    client = githubs["envs"]
+    upload, rename = client.upload, client.rename
+
+    def interrupted_upload(path):
+        upload(path)
+        if failure == "stage" and path.name.startswith("envs-index-"):
+            raise RuntimeError("response lost")
+
+    def interrupted_rename(asset, name):
+        rename(asset, name)
+        if ((failure == "old-moved" and name.startswith("envs-previous-"))
+                or (failure == "new-moved" and name == "envs.json" and asset["name"].startswith("envs-index-"))):
+            raise RuntimeError("response lost")
+
+    def interrupted_verify(url, expected):
+        verify(url, expected)
+        if "/envs/" in url and ((failure == "payload" and url.endswith(".yaml"))
+                                or (failure == "index" and url.endswith(".json"))):
+            raise RuntimeError("response lost")
+
+    with monkeypatch.context() as faults:
+        faults.setattr(client, "upload", interrupted_upload)
+        faults.setattr(client, "rename", interrupted_rename)
+        with pytest.raises(RuntimeError, match="response lost"):
+            publisher.publish_all(bundles, interrupted_verify)
+    assert stable(githubs) == before
+    assert all(not gh.state["draft"] for gh in githubs.values())
+    assert not any(e.startswith("delete:") for gh in githubs.values() for e in gh.events)
+    publisher.publish_all(bundles, verify)
+    assert stable(githubs) == {tag: (tmp_path / "r2" / tag / (tag + ".json")).read_bytes() for tag in githubs}
+
+
+def test_first_env_release_lost_publish_response_restores_draft(tmp_path, monkeypatch):
+    githubs = servers()
+    verify = verified(githubs)
+    old = three_catalogs(tmp_path, "r1", githubs)
+    publisher.publish_all([b for b in old if b[0] != "envs"], verify)
+    providers = {tag: githubs[tag] for tag in ("recipes", "builds")}
+    before = stable(providers)
+    client = githubs["envs"]
+    publish = client.publish
+
+    def lost(release):
+        publish(release)
+        raise RuntimeError("draft update timed out")
+
+    bundles = three_catalogs(tmp_path, "r2", githubs)
+    with monkeypatch.context() as faults:
+        faults.setattr(client, "publish", lost)
+        with pytest.raises(RuntimeError, match="timed out"):
+            publisher.publish_all(bundles, verify)
+    assert stable(providers) == before
+    assert client.state["draft"] and publisher.asset_named(client.state, "envs.json") is None
+    publisher.publish_all(bundles, verify)
+    assert all(not gh.state["draft"] for gh in githubs.values())
+
+
+def test_failed_recovery_reports_catalog_and_continues(tmp_path, monkeypatch):
+    githubs = servers()
+    publisher.publish_all(three_catalogs(tmp_path, "r1", githubs), verified(githubs))
+    before = stable(githubs)
+    client = githubs["envs"]
+    rename = client.rename
+
+    def fault(asset, name):
+        if name.startswith("envs-index-"):
+            raise RuntimeError("cannot move new index")
+        rename(asset, name)
+
+    def fail_public(url, expected):
+        if url.endswith("envs.json"):
+            raise RuntimeError("wrong public bytes")
+        verified(githubs)(url, expected)
+
+    monkeypatch.setattr(client, "rename", fault)
+    with pytest.raises(RuntimeError, match="wrong public bytes.*recovery needs attention.*envs"):
+        publisher.publish_all(three_catalogs(tmp_path, "r2", githubs), fail_public)
+    after = stable(githubs)
+    assert all(after[tag] == before[tag] for tag in ("recipes", "builds"))
+    assert not any(e.startswith("delete:") for gh in githubs.values() for e in gh.events)
+
+
+def test_cleanup_failure_keeps_verified_release(tmp_path, monkeypatch):
+    githubs = servers()
+    verify = verified(githubs)
+    publisher.publish_all(three_catalogs(tmp_path, "r1", githubs), verify)
+    bundles = three_catalogs(tmp_path, "r2", githubs)
+
+    def fail_delete(asset):
+        raise RuntimeError("cleanup interrupted")
+
+    with monkeypatch.context() as faults:
+        faults.setattr(githubs["builds"], "delete", fail_delete)
+        with pytest.raises(RuntimeError, match="live.*Cleanup failed for builds"):
+            publisher.publish_all(bundles, verify)
+    before = stable(githubs)
+    assert before == {tag: (tmp_path / "r2" / tag / (tag + ".json")).read_bytes() for tag in githubs}
+    publisher.publish_all(bundles, verify)
+    assert stable(githubs) == before
+
+
+@pytest.mark.parametrize("change", ["missing-app", "unsupported-profile", "engine", "client", "name"])
+def test_incompatible_sources_stop_before_any_output_or_github(
+        source, build_source, env_source, tmp_path, monkeypatch, change, capsys):
+    output = tmp_path / "published"
+    recipe = env_source / "study.yaml"
+    node = yaml.safe_load(recipe.read_bytes())
+    if change == "missing-app":
+        node["apps"] = ["missing"]
+    elif change == "unsupported-profile":
+        node["profiles"] = ["unknown"]
+    elif change == "engine":
+        (source / "release.json").write_text(json.dumps({"schema_version": 1, "engine_versions": ["99.0.0"]}))
+    elif change == "client":
+        (env_source / "release.json").write_text(json.dumps({"schema_version": 1, "requires_forge": ">=99"}))
+    else:
+        node["name"] = "different"
+    recipe.write_text(yaml.safe_dump(node))
+    monkeypatch.setattr(publisher, "GitHub", lambda *a: pytest.fail("tried to publish incompatible catalogs"))
+    argv = ["r1", "--source", str(source), "--build-source", str(build_source),
+            "--env-source", str(env_source), "--output", str(output)]
+    assert publisher.main(argv) == 1
+    assert "Environment validation failed" in capsys.readouterr().err
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("change", ["bytes", "revision", "dependency", "location", "duplicate"])
+def test_publication_rechecks_all_local_bytes_before_github(tmp_path, monkeypatch, change):
+    githubs = servers()
+    bundles = three_catalogs(tmp_path, "r1", githubs)
+    for client in githubs.values():
+        monkeypatch.setattr(client, "release", lambda: pytest.fail("touched GitHub"))
+    tag, envs, root, _ = next(bundle for bundle in bundles if bundle[0] == "envs")
+    row = envs["envs"][0]
+    if change == "bytes":
+        (root / row["url"].split("/")[-1]).write_text("different")
+    elif change == "revision":
+        envs["revision"] = "r2"
+    elif change == "dependency":
+        row["requires_recipes"] = "r99"
+    elif change == "location":
+        row["url"] = row["url"].replace("/envs/", "/builds/")
+    else:
+        envs["envs"].append(row)
+    (root / "envs.json").write_text(json.dumps(envs))
+    with pytest.raises(ValueError):
+        publisher.publish_all(bundles, verified(githubs))
+
+
+def test_dry_run_outputs_are_repeatable_and_readable_by_env_update(tmp_path, monkeypatch):
+    from jarvis_forge import env_catalog, release_catalog
+    from jarvis_forge.storage import ForgeHome
+
+    def no_api(*args):
+        pytest.fail("dry run reached GitHub")
+
+    monkeypatch.setattr(publisher, "GitHub", no_api)
+    output = tmp_path / "local files"
+    args = ["revision-1", "--dry", "--output", str(output)]
+    assert publisher.main(args) == 0
+    files = {p: p.read_bytes() for p in output.glob("*/*")}
+    assert publisher.main(args) == 0
+    assert {p: p.read_bytes() for p in output.glob("*/*")} == files
+    assert {p.parent.name for p in files} == {"recipes", "builds", "envs"}
+    served = {publisher.CATALOGS["envs"].base + p.name: data
+              for p, data in files.items() if p.parent.name == "envs"}
+    monkeypatch.setattr(release_catalog, "fetch", lambda url, path, logs: path.write_bytes(served[url]))
+    home = ForgeHome(tmp_path / "consumer")
+    home.initialize()
+    env_catalog.update(home)
+    assert env_catalog.entries(home) == json.loads(files[output / "envs/envs.json"])["envs"]
+    for row in env_catalog.entries(home):
+        assert env_catalog.recipe(home, row).digest == row["sha256"]
+    assert publisher.main(["revision-2", *args[1:]]) == 1
+    assert {p: p.read_bytes() for p in output.glob("*/*")} == files
+
+
+def test_incompatible_previous_env_index_stops_all_uploads(tmp_path):
+    githubs = servers()
+    verify = verified(githubs)
+    publisher.publish_all(three_catalogs(tmp_path, "r1", githubs), verify)
+    gh = githubs["envs"]
+    index = publisher.asset_named(gh.state, "envs.json")
+    changed = json.loads(gh.download(index))
+    changed["schema_version"] = 2
+    gh.payloads[index["id"]] = json.dumps(changed).encode()
+    before = {tag: list(client.events) for tag, client in githubs.items()}
+    with pytest.raises(ValueError, match="schema"):
+        publisher.publish_all(three_catalogs(tmp_path, "r2", githubs), verify)
+    assert {tag: client.events for tag, client in githubs.items()} == before
+
+
+def test_lost_rollback_response_does_not_strand_previous_index(tmp_path, monkeypatch):
+    githubs = servers()
+    publisher.publish_all(three_catalogs(tmp_path, "r1", githubs), verified(githubs))
+    before = stable(githubs)
+    client = githubs["envs"]
+    rename = client.rename
+
+    def lost(asset, name):
+        rename(asset, name)
+        if name.startswith("envs-index-"):
+            raise TimeoutError("recovery reply lost")
+
+    def interrupt(url, expected):
+        if url.endswith("envs.json"):
+            raise KeyboardInterrupt()
+        verified(githubs)(url, expected)
+
+    monkeypatch.setattr(client, "rename", lost)
+    with pytest.raises(KeyboardInterrupt):
+        publisher.publish_all(three_catalogs(tmp_path, "r2", githubs), interrupt)
+    assert stable(githubs) == before
