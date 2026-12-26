@@ -6,7 +6,7 @@
 
 - Preview how environments and application builds will share native packages. When requirements conflict, the plan identifies the applications that need different installations. Use `jforge env install --reselect PACKAGE` to reconsider an environment-owned package while respecting other installations that still need it.
 - Build recipes can pin additional source archives by SHA-256 and expose native headers and libraries to nested build tools.
-- Maintainers can publish package, build and environment catalogs together with `jfrecipes`. The publisher checks compatibility before uploading, reuses verified files on retry and restores earlier indexes if a switch fails.
+- Official package, build and environment catalogs now share a revision. Each environment lists the exact package and build revisions it needs, so you can check compatibility before installing it.
 
 ### Changed
 
