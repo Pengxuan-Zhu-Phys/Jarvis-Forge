@@ -1,0 +1,60 @@
+# The reviewed product commit, original gates and independent project are separate inputs.
+project: hep-validation
+revision: "1.1.1"
+commit: dea120eb47a101833a7912334039433d7a9257ec
+version: "2.1.6"
+plans:
+  acceptance: 02bb1679344045f4b46182d44a5c4c85debfe89d1d07c4f7da8748cc79afded2
+  release: 8b2bec54135748838a8e127e8350c5039f3b97925170242b8c6e92fdd5850e49
+identity: distribution.json
+package:
+  distribution: Jarvis-HEP
+  directory: jarvishep2
+  digest: 7bf1241465c5d251ce99c446852dff75d553273ad0bf00e661c4dfa22a0170d4
+wheel_probe: [data/runtime/contracts.py, wheel]
+compare:
+  distribution.json: [versions]
+  grid.json: [method, count, points]
+  random.json: [method, count, points]
+  bridson.json: [method, count, points]
+  resume.json: [budget, recovered, matched]
+collect: [scaling.json]
+checker: tests/jforge-tests.yaml
+inputs:
+  tests/jforge-tests.yaml: d2a10a84d075d8e3ced66664d8d404b64d85b2fd71b913e8ab3e603549180004
+  .github/reviews/2026-12-20/baseline/egg.yaml: 4f3de3575335ac213bab498a20505a2e84d320e53e699de8d505c5bbfce8f31c
+workflows:
+  smoke:
+    path: .github/workflows/ci.yml
+    sha256: 8829fd31bc50385edaf6bba95d68aaf69269b7964427d95aa8484770d3c7250b
+    job: smoke
+    events: [push, pull_request]
+    profile: ci
+  build:
+    path: .github/workflows/publish-pypi.yml
+    sha256: 7eeeca9945a035aab426a3422b72d93c6c6bb21fa58266c398a534f21c76f3cd
+    job: build
+    events: [release, workflow_dispatch]
+    pytest: [[-q]]
+    allowed_skips: ["^requires sibling Jarvis-Examples checkout$"]
+snapshot: [tests, jarvishep2, scripts, pyproject.toml, README.md, CHANGELOG.md, LICENSE, MANIFEST.in, .github/workflows]
+siblings:
+  Jarvis-HEP-Sampler: [examples/SliceMCMC.py, examples/SliceMCMC.eggbox.task.yaml]
+corpus:
+  Jarvis-Examples: ["*/bin/*.yaml", "*/deps/*.yaml"]
+  Jarvis-HEP-Sampler: [examples/LatinHypercube.py]
+# Pairs are reviewed behavioral comparisons, not a claim of equivalence for the whole file.
+pairs:
+  tests/test_distribution_version.py: [cli.version, runtime.distribution]
+  tests/test_package_layout.py: [runtime.aliases]
+  tests/test_sampler_sdk.py: [runtime.sdk]
+  tests/test_task_schema.py: [runtime.schema]
+  tests/test_invocation.py: [runtime.scheduler]
+  tests/test_subprocess_scheduler.py: [runtime.scheduler]
+  tests/test_samplers_catalog.py: [runtime.bridson, runtime.grid, runtime.random]
+  tests/test_distributed_acceptance.py: [runtime.scaling]
+  tests/test_distributed_resume.py: [runtime.resume]
+  tests/test_cli_versions.py: [runtime.distribution]
+  tests/test_cli.py: [cli.help, cli.invalid]
+  tests/test_adaptive_bridson.py: [sampling.clip, sampling.ball]
+  tests/test_terminal_submission.py: [feedback.feedback]

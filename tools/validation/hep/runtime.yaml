@@ -1,0 +1,59 @@
+schema_version: 1
+id: hep
+inputs:
+  contracts: contracts.py
+  scan: scan.py
+  scaling: scaling.py
+  calculator: calculator.py
+  resume: resume.py
+steps:
+  - id: distribution
+    cwd: "${step_dir}"
+    timeout_seconds: 180
+    argv: ["${project_python}","-I","${input:contracts}","distribution"]
+    artifacts: [distribution.json]
+  - id: aliases
+    cwd: "${step_dir}"
+    timeout_seconds: 180
+    argv: ["${project_python}","-I","${input:contracts}","aliases"]
+    artifacts: [aliases.json]
+  - id: sdk
+    cwd: "${step_dir}"
+    timeout_seconds: 180
+    argv: ["${project_python}","-I","${input:contracts}","sdk"]
+    artifacts: [sdk.json]
+  - id: schema
+    cwd: "${step_dir}"
+    timeout_seconds: 180
+    argv: ["${project_python}","-I","${input:contracts}","schema","${input:scan}"]
+    artifacts: [schema.json]
+  - id: scheduler
+    cwd: "${step_dir}"
+    timeout_seconds: 180
+    argv: ["${project_python}","-I","${input:contracts}","scheduler"]
+    artifacts: [scheduler.json]
+  - id: grid
+    cwd: "${step_dir}"
+    timeout_seconds: 180
+    argv: ["${project_python}","-I","${input:scan}","Grid"]
+    artifacts: [grid.json]
+  - id: random
+    cwd: "${step_dir}"
+    timeout_seconds: 180
+    argv: ["${project_python}","-I","${input:scan}","Random"]
+    artifacts: [random.json]
+  - id: bridson
+    cwd: "${step_dir}"
+    timeout_seconds: 180
+    argv: ["${project_python}","-I","${input:scan}","Bridson"]
+    artifacts: [bridson.json]
+  - id: scaling
+    cwd: "${step_dir}"
+    timeout_seconds: 360
+    argv: ["${project_python}","-I","${input:scaling}","${input:scan}","${input:calculator}"]
+    artifacts: [scaling.json]
+  - id: resume
+    cwd: "${step_dir}"
+    timeout_seconds: 480
+    argv: ["${project_python}", "-I", "${input:resume}", "${input:scan}"]
+    artifacts: [resume.json]

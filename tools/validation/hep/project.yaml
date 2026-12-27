@@ -1,0 +1,11 @@
+revision: "1.1.1"
+cards: [sampling, feedback]
+suites:
+  runtime:
+    title: HEP packaging, execution and numerical checks
+    modules: [jarvishep2, jarvis_hep_sampler, jarvishep2.runtime.core, jarvishep2.sampling.sampler]
+    plans:
+      check: [distribution, aliases, sdk, schema, scheduler, bridson]
+      daily: [distribution, aliases, sdk, schema, scheduler]
+      acceptance: [distribution, aliases, sdk, schema, scheduler, bridson, grid, random, scaling, resume]
+      release: [distribution, aliases, sdk, schema, scheduler, bridson, grid, random, scaling, resume]

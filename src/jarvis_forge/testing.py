@@ -154,9 +154,9 @@ def _group(raw):
         raise ForgeError(f"Group ID is longer than {GROUP_ID_LIMIT} characters: {group_id}")
     label = f"Group {group_id}"
     isolate = raw.get("isolate", "source")
-    if isolate not in {"source", "installed"}:
-        raise ForgeError(f"{label} isolate must be source or installed.")
-    import_mode = raw.get("import_mode", "prepend" if isolate == "source" else "importlib")
+    if isolate not in {"source", "workspace", "installed"}:
+        raise ForgeError(f"{label} isolate must be source, workspace or installed.")
+    import_mode = raw.get("import_mode", "importlib" if isolate == "installed" else "prepend")
     if import_mode not in {"prepend", "importlib"}:
         raise ForgeError(f"{label} import_mode must be prepend or importlib.")
     markers = raw.get("markers", "")
@@ -716,8 +716,10 @@ def python_environment(base, project, group=None):
     if group["isolate"] == "installed":
         for name in ("PYTHONPATH", "PYTHONHOME", "PYTEST_ADDOPTS"):
             values.pop(name, None)
-    elif group["pythonpath"]:
+    elif group["pythonpath"] or group["isolate"] == "workspace":
         parts = [str(project / path) for path in group["pythonpath"]]
+        if group["isolate"] == "workspace":
+            parts.insert(0, str(project))
         if values.get("PYTHONPATH"):
             parts.append(values["PYTHONPATH"])
         values["PYTHONPATH"] = os.pathsep.join(parts)

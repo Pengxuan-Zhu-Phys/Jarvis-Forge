@@ -121,8 +121,8 @@ def _collect(home, prepared, work, expected_binding, run):
         atomic(root/'context.json',context);atomic(root/'metadata.json',metadata)
         plugin=testing_run.write_plugin(step_dir,project,step_dir/'work' if group['isolate']=='installed' else project)
         env=testing.python_environment(environment,project,group)
-        cwd=step_dir/'work' if group['isolate']=='installed' else project;cwd.mkdir(parents=True,exist_ok=True)
-        if group.get('pythonpath') or group.get('env') or group['isolate']=='installed':
+        cwd=project if group['isolate']=='source' else step_dir/'work';cwd.mkdir(parents=True,exist_ok=True)
+        if group.get('pythonpath') or group.get('env') or group['isolate']!='source':
             _,group_packages=testing_run.probe_packages(python,env,cwd)
             for row in group_packages:
                 watch['packages'].setdefault(row['location'],package_stamp(row['location']))

@@ -33,6 +33,8 @@ include recipes/release.json recipes/spack_repo/jforge/repo.yaml
 include recipes/spack_repo/jforge/packages/*/package.py recipes/spack_repo/jforge/packages/*/OFL.txt
 include tools/build_test_report_fixtures.py
 include tools/build_validation_catalog.py tools/validation/*.yaml
+include tools/validation/*.py tools/validation/hep/*.yaml tools/validation/hep/*.py
+include .github/workflows/hep-validation.yml
 include tools/build_recipe_assets.py
 include tools/build_project_assets.py
 include tools/build_env_assets.py

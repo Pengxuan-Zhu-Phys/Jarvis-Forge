@@ -1,0 +1,128 @@
+name: Verify the HEP validation project
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      MPLBACKEND: Agg
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      POLICY: forge/tools/validation/hep/reference.yaml
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: forge
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+      - name: Prepare the controller and read the reviewed commit
+        id: review
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends redis-server fonts-firacode
+          python -m pip install ./forge build twine tomli
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import os, pathlib, re, yaml
+          spec = yaml.safe_load(pathlib.Path(os.environ["POLICY"]).read_text())
+          if not re.fullmatch("[0-9a-f]{40}", spec["commit"]):
+              raise SystemExit("A full reviewed commit is required")
+          print("sha=" + spec["commit"])
+          print("version=" + spec["version"])
+          PY
+      - uses: actions/checkout@v7
+        with:
+          repository: Pengxuan-Zhu-Phys/Jarvis-HEP
+          ref: ${{ steps.review.outputs.sha }}
+          path: Jarvis-HEP
+          persist-credentials: false
+      - name: Verify source identity and build both distributions
+        env:
+          VERSION: ${{ steps.review.outputs.version }}
+        run: |
+          mkdir proof product
+          git -C Jarvis-HEP archive HEAD jarvishep2 pyproject.toml README.md LICENSE CHANGELOG.md MANIFEST.in | tar -x -C product
+          python - <<'PY'
+          import os, pathlib, tomli
+          data = tomli.loads(pathlib.Path("product/pyproject.toml").read_text())["project"]
+          if (data["name"], data["version"]) != ("Jarvis-HEP", os.environ["VERSION"]):
+              raise SystemExit("Unexpected product version")
+          PY
+          python -m build Jarvis-HEP --outdir dist
+          python -m twine check --strict dist/*
+          sha256sum dist/* > proof/distributions.sha256
+          python forge/tools/build_validation_catalog.py --output catalog > proof/catalog.json
+          HOME="$RUNNER_TEMP" jforge --home "$RUNNER_TEMP/forge" project fetch hep-validation --catalog catalog
+      - name: Install isolated product environments and original test dependencies
+        run: |
+          for env in source wheel reference; do
+            python -m venv "$env"
+            "$env/bin/python" -m pip install --upgrade pip
+          done
+          wheel/bin/python -m pip install dist/*.whl Jarvis-HEP-Sampler==1.2.2 Jarvis-Operas==1.6.1 Jarvis-HEP-Portal==1.5.6 JarvisPLOT==2.2.3
+          wheel/bin/python -m pip list --format=freeze | grep -vi '^Jarvis-HEP==' > constraints.txt
+          source/bin/python -m pip install -c constraints.txt -e ./product
+          reference/bin/python -m pip install -c constraints.txt ./forge dist/*.whl "pytest>=9" fakeredis colorlog tomli
+          reference/bin/python -m pip check
+          reference/bin/python -m pip download --no-deps --no-binary=:all: Jarvis-HEP-Sampler==1.2.2 -d sampler
+          python - <<'PY'
+          import pathlib, tarfile
+          examples = pathlib.Path("Jarvis-HEP-Sampler/examples")
+          examples.mkdir(parents=True)
+          archive, = pathlib.Path("sampler").glob("*.tar.gz")
+          with tarfile.open(archive) as tf:
+              for name in ("SliceMCMC.py", "SliceMCMC.eggbox.task.yaml"):
+                  member, = [m for m in tf if m.isfile() and m.name.endswith("/examples/" + name)]
+                  (examples / name).write_bytes(tf.extractfile(member).read())
+          PY
+      - name: Run the reviewed checker profile and release pytest commands
+        run: |
+          python forge/tools/validation/reference.py "$POLICY" Jarvis-HEP hep-validation proof/original --python reference/bin/python
+      - name: Check the installed CLI, packaging, agent and Redis commands outside the source
+        env:
+          VERSION: ${{ steps.review.outputs.version }}
+        run: |
+          export PATH="$PWD/wheel/bin:$PATH"
+          cd "$RUNNER_TEMP"
+          Jarvis --version
+          for script in smoke_install smoke_agent_install smoke_redis_install; do
+            python -I "$GITHUB_WORKSPACE/Jarvis-HEP/scripts/$script.py" "$VERSION" > "$GITHUB_WORKSPACE/proof/$script.log"
+          done
+      - name: Verify reviewed plans without pytest and compare scientific outputs
+        if: ${{ !cancelled() && hashFiles('catalog/index.json') != '' }}
+        run: python forge/tools/validation/verify.py "$POLICY" catalog source wheel proof/independent
+      - name: Check exclusive HDF5 access and read back every record after close
+        if: ${{ !cancelled() && hashFiles('constraints.txt') != '' }}
+        run: |
+          result=0
+          for env in source wheel; do
+            "$env/bin/python" -I forge/tools/validation/hep/live_read.py > "proof/$env-live-read.json" || result=1
+          done
+          exit "$result"
+      - name: Keep separate original and independent evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: hep-validation-evidence
+          path: |
+            proof/*.json
+            proof/*.sha256
+            proof/*.log
+            proof/original/*.json
+            proof/original/*/*.xml
+            proof/original/*/report.json
+            proof/original/*/*.log
+            proof/original/*/ci.json
+            proof/original/*/forge/runs/*/checker.yaml
+            proof/original/*/forge/runs/*/cases.jsonl
+            proof/original/*/forge/runs/*/steps/*/inputs.json
+            proof/original/*/forge/runs/*/steps/*/junit.xml
+            proof/independent/*.json
+            proof/independent/*/*.json
+            proof/independent/*/packages.txt
+          if-no-files-found: error
+          retention-days: 7

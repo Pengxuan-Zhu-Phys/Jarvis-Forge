@@ -92,13 +92,20 @@ def jforge(home, *args):
 
 # Execution, status mapping and reuse
 
-def test_run_counts_cases_and_daily_versus_gate_reuse(tmp_path, home):
+def test_run_counts_cases_and_daily_versus_gate_reuse(tmp_path, home, monkeypatch):
     tests = {"test_a.py": "import pytest\n\ndef test_ok():\n    pass\n\n"
                           "@pytest.mark.xfail(reason='known bug')\ndef test_bug():\n    assert False\n\n"
                           "class TestT:\n    @pytest.mark.parametrize('x', [1, 2])\n    def test_p(self, x):\n        pass\n"}
     groups = [{"id": "unit", "match": ["tests/test_*.py"], "inputs": ["tests/**/*.py"], "skip_allow": []}]
     root, path = project(tmp_path, tests, groups=groups, profiles={"daily": ["unit"], "acceptance": ["unit"]},
                          coverage={"paths": ["tests/test_*.py"]})
+    # Even on newer interpreters, exercise the 3.10 import path for a real Git checkout.
+    with monkeypatch.context() as patch:
+        if sys.version_info >= (3, 11):
+            import tomllib
+            patch.setitem(sys.modules, "tomli", tomllib)
+            patch.setitem(sys.modules, "tomllib", None)
+        assert testing_run.Source(root).identity()["version"] == "1.0"
     first = testing_run.run(home, path, profile="acceptance")
     step = steps(first)["unit"]
     assert first["status"] == "passed" and step["status"] == "passed" and step["pytest_exit_code"] == 0
@@ -443,6 +450,7 @@ def test_status_invalidates_same_named_environment_at_a_new_revision(tmp_path, h
 
 def test_archive_gate_verifies_project_and_pinned_archive(tmp_path, home):
     import tarfile
+    from jarvis_forge import test_discovery
     from jarvis_forge.storage import digest
 
     root = tmp_path / "Extracted"
@@ -450,6 +458,16 @@ def test_archive_gate_verifies_project_and_pinned_archive(tmp_path, home):
     sample = root / "sample.txt"
     sample.write_text("original\n")
     (root / "example_module.py").write_text("answer = 42\n")
+    (root / "tests").mkdir()
+    (root / "tests/test_example.py").write_text(
+        "from pathlib import Path\nimport example_module\n"
+        "assert Path.cwd() != Path(example_module.__file__).parent\n"
+        "Path('collection.txt').write_text('ok')\n"
+        "def test_answer():\n"
+        "    assert example_module.answer == 42\n"
+        "    assert Path(example_module.__file__).parent == Path(__file__).parents[1]\n"
+        "    Path('run.txt').write_text('ok')\n"
+    )
     archive = tmp_path / "release.tar.gz"
     with tarfile.open(archive, "w:gz") as stream:
         stream.add(root, arcname=root.name)
@@ -458,10 +476,18 @@ def test_archive_gate_verifies_project_and_pinned_archive(tmp_path, home):
         "schema_version": 2, "kind": "checker", "id": "demo-archive", "project": root.name,
         "subject": {"archive": archive.name, "sha256": digest(archive)},
         "environment": {"shell": python_shell(tmp_path)},
-        "default_profile": "acceptance", "profiles": {"acceptance": ["sample"]},
+        "default_profile": "acceptance", "profiles": {"acceptance": ["sample", "unit"]},
+        "coverage": {"paths": ["tests/test_*.py"]},
+        "groups": [{"id": "unit", "match": ["tests/test_*.py"], "inputs": ["**/*.py"],
+                    "isolate": "workspace", "skip_allow": []}],
         "checks": [{"id": "sample", "argv": ["${python}", "-c", "import example_module; assert example_module.answer == 42"], "cache": False}],
     }))
-    assert testing_run.accept(home, card)["accepted"]
+    assert test_discovery.discover_card(home, card)["confirmed"]
+    gate = testing_run.accept(home, card)
+    assert gate["accepted"]
+    work = Path(gate["runs"][0]["path"]) / "steps/unit/work"
+    assert (work / "collection.txt").is_file() and (work / "run.txt").is_file()
+    assert not (root / "collection.txt").exists() and not (root / "run.txt").exists()
     assert not list(root.rglob("*.pyc"))
     unexpected = root / "extra.pyc"
     unexpected.write_bytes(b"unexpected")

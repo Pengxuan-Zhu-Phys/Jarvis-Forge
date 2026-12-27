@@ -1794,7 +1794,8 @@ def test_sdist_collects_verification_tests_away_from_the_worktree(tmp_path):
     source = Path(__file__).resolve().parents[1]
     root = tmp_path / "package"
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.egg-info", ".DS_Store")
-    for folder in ("src", "tests", "examples/cbs-test-atlas", "examples/forge-validation", "tools/validation"):
+    for folder in ("src", "tests", "examples/cbs-test-atlas", "examples/forge-validation", "tools/validation",
+                   ".github/workflows"):
         shutil.copytree(source / folder, root / folder, ignore=ignore)
     for name in ("pyproject.toml", "MANIFEST.in", "LICENSE", "README.md", "CHANGELOG.md",
                  "tools/build_validation_catalog.py"):
@@ -1816,6 +1817,14 @@ def test_sdist_collects_verification_tests_away_from_the_worktree(tmp_path):
         options = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
         archive.extractall(tmp_path / "unpacked", **options)
     assert {"tools/build_validation_catalog.py", "tools/validation/cli.yaml",
+            "tools/validation/reference.py", "tools/validation/verify.py", "tools/validation/compare_ci.py",
+            "tools/validation/prepare.py", "tools/validation/gates.py",
+            ".github/workflows/hep-validation.yml",
+            "tools/validation/hep/project.yaml", "tools/validation/hep/reference.yaml",
+            "tools/validation/hep/runtime.yaml", "tools/validation/hep/resume.py",
+            "tools/validation/hep/live_read.py",
+            "tools/validation/hep/contracts.py", "tools/validation/hep/scan.py",
+            "tools/validation/hep/scaling.py", "tools/validation/hep/calculator.py",
             "tools/validation/sampling.yaml", "tools/validation/feedback.yaml", "tools/validation/eggbox.yaml",
             "examples/forge-validation/bin/cli.yaml", "tests/metadata/verification-phase-e.yaml"} <= names
     assert "tests/verification_examples.py" in names

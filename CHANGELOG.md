@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Full checker plans can travel with a verified source archive and their declared external fixtures. The HEP example checks both the project and the original checker receipts for acceptance and release.
+- Pytest groups can use `isolate: workspace` to write logs in a private directory while importing the reviewed source.
+- The CI comparison tool checks the same test card, input hashes, executed steps and individual pytest cases across local, cluster and GitHub Actions runs.
+- The independent Jarvis-HEP project now checks packaging, sampler compatibility, task validation, subprocess timeouts, numerical scans, plot generation, interrupted runs and worker throughput. A manual GitHub Actions workflow replays the original smoke and release tests, compares source and wheel outputs and checks exclusive HDF5 access during writes and data integrity after close.
+
+### Fixed
+
+- Scientific validation closes scan log files before removing temporary data on shared filesystems and checks installed code and data against the reviewed package.
+- Test runs can read a Git project's version on Python 3.10.
+- Slurm watchers now allow shared storage to catch up with a completed job. When evidence remains unavailable, the job can be checked again without resubmitting it.
+
 ## 1.2.14 — 2026-12-27
 ### Changed
 

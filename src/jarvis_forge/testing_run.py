@@ -49,7 +49,10 @@ def _static_version(project):
     path = Path(project) / "pyproject.toml"
     if not path.is_file():
         return None
-    import tomllib
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # Python 3.10
+        import tomli as tomllib
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -365,13 +368,15 @@ def pytest_argv(python, group, step_dir, paths, project, nodes=None):
         argv += ["-p", "jforge_test_plugin"]
     if installed:
         argv += [f"--rootdir={step_dir / 'work'}", "--override-ini=addopts=", "--override-ini=pythonpath="]
+    elif group["isolate"] == "workspace":
+        argv += [f"--rootdir={project}"]
     if group["markers"]:
         argv += ["-m", group["markers"]]
     if group["workers"] is not None:
         argv += ["-n", str(group["workers"])]
     argv += [arg for arg in args if arg not in {"-q", "-vv"} and not arg.startswith("--tb=")]
     targets = list(nodes) if nodes else sorted(paths)
-    argv += [str(Path(project) / target) if installed else target for target in targets]
+    argv += [str(Path(project) / target) if group["isolate"] != "source" else target for target in targets]
     return argv
 
 
@@ -946,9 +951,9 @@ class _CardRun:
         plugin = write_plugin(step_dir, project, step_dir / "work" if installed else project)
         environment = self._step_environment(group, step_dir, plugin)
         work = step_dir / "work"
-        if installed:
+        if group["isolate"] != "source":
             work.mkdir()
-        cwd = work if installed else project
+        cwd = project if group["isolate"] == "source" else work
         packages = self._packages(environment, cwd)
         effective = _effective(environment)
         inputs = checker.input_manifest(project, group["inputs"])

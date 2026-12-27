@@ -670,6 +670,10 @@ groups:
   - tests/metadata/verification-phase-e.yaml
   - tools/build_validation_catalog.py
   - tools/validation/*.yaml
+  - tools/validation/*.py
+  - tools/validation/hep/*.yaml
+  - tools/validation/hep/*.py
+  - .github/workflows/hep-validation.yml
   - tests/acceptance/eggbox/jforge-tests.yaml
   - tests/acceptance/eggbox/eggbox_smoke.py
   - examples/forge-validation/jarvis.forge.yaml

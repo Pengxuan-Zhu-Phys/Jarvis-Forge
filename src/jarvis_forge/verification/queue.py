@@ -25,6 +25,8 @@ from .validity import assess
 
 TERMINAL = {"passed", "reported", "failed", "cancelled", "stale", "interrupted"}
 JOB = re.compile(r"[0-9]{4,}-job")
+# A shared filesystem may expose the job receipt before the run directory.
+VISIBILITY_GRACE = 60.0
 
 
 def resolve(home, name):
@@ -201,9 +203,12 @@ def worker(home, project, job, index):
 
 def inspect(folder, *, home, watch=False):
     project = folder.parents[2]
+    deadline = None
     while True:
+        pending = None
         with directory_lock(folder):
             row = _read(folder)
+            before = canonical(row)
             for task in row["tasks"]:
                 run = project / ".jforge/runs" / task["directory"]
                 if task["state"] in {"cancelled", "stale", "interrupted", "failed"}:
@@ -215,18 +220,30 @@ def inspect(folder, *, home, watch=False):
                     else:
                         task.update(state="failed", reasons=view["reuse"]["reasons"])
                 elif task["state"] in TERMINAL:
-                    task.update(state="failed", message="The completed result is missing.")
+                    pending = f"No completion mark visible for {task['directory']}."
                 elif watch and task.get("scheduler_id"):
                     job = task["scheduler_id"]
                     if not bench_exec._queued(job):
                         state = bench_exec._accounted(job, [task["slot"]]).get(task["slot"])
-                        if not state:
-                            return {**row, "status": "uncertain",
-                                    "error": f"No scheduler status for {job}. Reconnect with jforge show {folder.name}."}
-                        if state in bench_exec.LOST | bench_exec.FAILED_INFRA:
+                        if not state or state == "COMPLETED":
+                            pending = f"Waiting for evidence from Slurm job {job} ({state or 'unknown status'})."
+                        elif state in bench_exec.LOST | bench_exec.FAILED_INFRA:
                             task.update(state="interrupted", message=f"{state} without complete evidence.")
             _settle(row)
-            _save(folder, row)
+            if before != canonical(row):
+                _save(folder, row)
+        # Never overwrite the worker's receipt with a reader's temporary inability
+        # to see the result. Release the lock before waiting or reconnecting.
+        if pending:
+            now = time.monotonic()
+            if deadline is None:
+                deadline = now + VISIBILITY_GRACE
+            if not watch or now >= deadline:
+                return {**row, "status": "uncertain",
+                        "error": f"{pending} Reconnect with jforge show {folder.name}."}
+            time.sleep(min(deadline - now, max(0.25, bench_exec._poll())))
+            continue
+        deadline = None
         if not watch or row["status"] in TERMINAL | {"uncertain", "submitting"}:
             return row
         time.sleep(bench_exec._poll())

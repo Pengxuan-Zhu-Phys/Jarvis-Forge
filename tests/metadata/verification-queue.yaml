@@ -14,10 +14,10 @@ definitions:
   scenario:
     inputs:
       project: Local verification records and controlled dependencies
-    action: "Disconnect after submission, run the generated script, reconnect and request a fresh run."
+    action: "Disconnect, run the worker, hide its completion mark, reconnect before and after the mark becomes visible, then request a fresh run."
   criteria:
   - id: contract
-    expected: "One worker processes the frozen record and the verified archive can be reopened."
+    expected: "The watcher reports uncertainty while evidence is missing, preserves the worker receipt and verifies the complete archive without another submission."
     verification: automated
   failure_meaning: "A regression affects scheduled record replay protection."
   limitations:

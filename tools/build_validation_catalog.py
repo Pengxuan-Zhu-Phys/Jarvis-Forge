@@ -17,7 +17,7 @@ from jarvis_forge.verification.migration import _dump, _suite
 ROOT = Path(__file__).resolve().parents[1]
 CARDS = ROOT / "tools/validation"
 PRODUCTS = {
-    "hep": ("Jarvis", "Jarvis-HEP", "2.1.5"),
+    "hep": ("Jarvis", "Jarvis-HEP", "2.1.6"),
     "sampler": ("jsampler", "Jarvis-HEP-Sampler", "1.2.2"),
     "operas": ("jopera", "Jarvis-Operas", "1.6.1"),
     "plot": ("jplot", "Jarvis-PLOT", "2.2.1"),
@@ -68,7 +68,37 @@ def _eggbox(root, archive):
     return card
 
 
+def _extend(root, key, cards):
+    """Attach reviewed product suites. Each suite owns a separate input tree."""
+    directory = CARDS / key
+    spec = _read(directory / "project.yaml")
+    for name in spec.get("cards", []):
+        if name in cards:
+            raise ValueError(f"Duplicate card: {name}")
+        cards[name] = _read(CARDS / f"{name}.yaml")
+    for name, config in spec.get("suites", {}).items():
+        if name in cards:
+            raise ValueError(f"Duplicate card: {name}")
+        tree = f"data/{name}"
+        record = _suite(directory / f"{name}.yaml", root / tree, f"{key}-{name}")
+        record["inputs"]["source"]["path"] = tree
+        record["title"] = config["title"]
+        record["environment"] = {"python": {"modules": config["modules"]}}
+        plans = config["plans"]
+        cases = set(record["cases"])
+        if (set(plans["release"]) != cases or set(plans["acceptance"]) != cases
+                or any(not ids or len(set(ids)) != len(ids) or set(ids) - cases for ids in plans.values())):
+            raise ValueError(f"Missing, duplicate or unknown cases in {name}")
+        record["plans"] = plans
+        cards[name] = record
+    for card in cards.values():
+        card["revision"] = spec["revision"]
+        card["plans"].setdefault("release", list(card["plans"]["acceptance"]))
+    return spec["revision"]
+
+
 def _write_project(root, key, eggbox):
+    revision = "1.0.0"
     (root / "bin").mkdir(parents=True)
     if key == "forge":
         example = ROOT / "examples/forge-validation"
@@ -79,13 +109,12 @@ def _write_project(root, key, eggbox):
         cards = {"bridson": _eggbox(root, eggbox)}
     else:
         cards = {"cli": _cli(key)}
-        if key == "hep":
-            for name in ("sampling", "feedback"):
-                cards[name] = _read(CARDS / f"{name}.yaml")
+        if (CARDS / key / "project.yaml").is_file():
+            revision = _extend(root, key, cards)
     for name, card in cards.items():
         (root / "bin" / f"{name}.yaml").write_text(_dump(card), encoding="utf8")
     playlist = {"schema_version": 1, "kind": "playlist", "name": root.name,
-                "revision": "1.0.0", "title": root.name,
+                "revision": revision, "title": root.name,
                 "records": [{"card": f"bin/{name}.yaml"} for name in cards]}
     (root / "jarvis.forge.yaml").write_text(_dump(playlist), encoding="utf8")
 

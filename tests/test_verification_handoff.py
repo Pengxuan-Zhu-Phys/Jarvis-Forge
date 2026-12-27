@@ -396,7 +396,12 @@ def test_catalog_roundtrip(tmp_path):
     hep = result["projects"][0]
     project = fetch_project(hep["name"], tmp_path / "isolated", catalog)
     assert handoff.pin(project, "acceptance")["digest"] == hep["acceptance_digest"]
-    assert {f.name for f in (project / "bin").glob("*.yaml")} == {"sampling.yaml", "feedback.yaml", "cli.yaml"}
+    assert {f.name for f in (project / "bin").glob("*.yaml")} == {
+        "sampling.yaml", "feedback.yaml", "cli.yaml", "runtime.yaml"}
+    policy = yaml.safe_load((ROOT / "tools/validation/hep/reference.yaml").read_text())
+    assert hep["revision"] == policy["revision"]
+    assert {k: handoff.pin(project, k)["digest"] for k in ("acceptance", "release")} == policy["plans"]
+    assert not (project / "tests").exists() and not (project / "data/runtime/reference.yaml").exists()
     for card in (project / "bin").glob("*.yaml"):
         assert "pytest" not in card.read_text() and "acceptance" in yaml.safe_load(card.read_text())["plans"]
     with pytest.raises(FileExistsError):
@@ -408,6 +413,287 @@ def test_catalog_roundtrip(tmp_path):
     with pytest.raises(ValueError, match="original Eggbox"):
         builder(tmp_path / "bad", eggbox=archive)
     assert not (tmp_path / "bad").exists()
+
+
+def test_validation_comparison(tmp_path, monkeypatch, client):
+    """Expose the same HEP selection in the UI and CLI and reject stale reference evidence."""
+    from jarvis_forge.dashboard.server import Dashboard
+    from jarvis_forge.verification.playlists import compile_album, describe
+
+    base = ROOT / "tools/validation"
+    legacy = runpy.run_path(str(base / "reference.py"))
+    verify = runpy.run_path(str(base / "verify.py"))
+    policy = yaml.safe_load((base / "hep/reference.yaml").read_text())
+    ci = yaml.load((ROOT / ".github/workflows/hep-validation.yml").read_text(), Loader=yaml.BaseLoader)
+    assert ci["on"] == "workflow_dispatch" and ci["permissions"] == {"contents": "read"}
+    steps = ci["jobs"]["compare"]["steps"]
+    assert all(s["with"]["persist-credentials"] == "false" for s in steps if "checkout@" in s.get("uses", ""))
+    commands = [s.get("run", "") for s in steps]
+    for script in ("reference.py", "verify.py", "live_read.py", "smoke_install", "smoke_agent_install",
+                   "smoke_redis_install"):
+        assert any(script in cmd for cmd in commands)
+    project = tmp_path / "hep-validation"
+    runpy.run_path(str(ROOT / "tools/build_validation_catalog.py"))["_write_project"](project, "hep", None)
+    monkeypatch.chdir(project)
+    api = Dashboard(ForgeHome(tmp_path / "home"), project, "local").dispatch
+    album, = api("GET", "/api/v2/playlists", {}, {})["playlists"]
+    preview = api("POST", "/api/v2/preview", {}, {"api_version": 2, "playlist": album["id"]})
+    cli = client("playlist", "run", "--dry-run")["preview"]
+    assert cli["records"] == preview["records"] and cli["plan_digest"] == preview["plan_digest"]
+    assert preview["records"] == [describe(compile_album(project, card=r["card"])) for r in album["records"]]
+    scopes = {p: handoff.pin(project, p) for p in policy["plans"]}
+    card = {"file": policy["checker"], "profiles": {}, "checks": [], "acceptance": ["fast", "slow"],
+            "groups": {"fast": {"files": [*policy["pairs"], "other.py"]}, "slow": {"files": ["other.py"]}}}
+    card["groups"]["extra"] = {"files": ["extra.py"]}
+    gates = {"acceptance": card["acceptance"], "release": ["fast", "slow", "extra", "wheel-smoke"]}
+    comparison = legacy["coverage"](policy, {"cards": [card]}, scopes, gates)
+    assert comparison["gates"] == gates
+    assert comparison["reference_only_files"] == ["extra.py", "other.py"]
+    assert not comparison["equivalence_approved"]
+    card["groups"]["fast"]["files"].pop(0)
+    with pytest.raises(ValueError, match="unmatched"):
+        legacy["coverage"](policy, {"cards": [card]}, scopes, gates)
+    with pytest.raises(ValueError, match="unmatched"):
+        legacy["coverage"](policy, {"cards": [card]}, scopes, {"release": ["extra"]})
+    document = tmp_path / "ci.yml"
+    document.write_text("on: {push: {}}\npermissions: {contents: read}\njobs:\n  smoke:\n"
+                        "    runs-on: ubuntu-latest\n    steps: [{run: 'python -m pytest -q'}]\n")
+    rule = {"job": "smoke", "events": ["push"], "pytest": [["-q"]]}
+    assert legacy["workflow"](document, rule)["pytest"] == [["-q"]]
+    with pytest.raises(ValueError, match="selectors"):
+        legacy["workflow"](document, dict(rule, pytest=[["-m", "slow"]]))
+    smoke = {"job": "smoke", "events": ["push"], "profile": "portable"}
+    document.write_text("on: {push: {}}\npermissions: {contents: read}\njobs:\n  smoke:\n"
+                        "    runs-on: ubuntu-latest\n    steps:\n      - run: |\n"
+                        "          jforge --home /tmp/demo init\n"
+                        "          jforge --home /tmp/demo --json test run --profile portable | tee result.json\n")
+    assert legacy["workflow"](document, smoke)["profiles"] == ["portable"]
+    for change in ("daily", "portable --group small", "portable || true"):
+        document.write_text(document.read_text().replace("portable |", change + " |"))
+        with pytest.raises(ValueError, match="selectors"):
+            legacy["workflow"](document, smoke)
+        document.write_text(document.read_text().replace(change + " |", "portable |"))
+    _compare_ci_receipts(base, tmp_path)
+    _portable_gates(base, tmp_path, runpy.run_path(str(base / "gates.py")), verify, monkeypatch)
+    xml = tmp_path / "report.xml"
+    xml.write_text('<testsuite><testcase name="ok"/><testcase name="missing">'
+                   '<skipped message="Skipped: optional"/></testcase></testsuite>')
+    assert not legacy["junit"](xml, [])["passed"]
+    assert legacy["junit"](xml, ["^optional$"])["passed"]
+    receipt = {"plan": "release", "scope_digest": "reviewed", "status": "passed", "ok": True,
+               "accepted": True, "records": [{"card": "one", "run_id": "1", "accepted": True, "status": "passed"}]}
+    verify["check_receipt"](receipt, receipt, "release", "reviewed")
+    with pytest.raises(ValueError, match="certify"):
+        verify["check_receipt"](receipt, dict(receipt, records=[]), "release", "reviewed")
+    with pytest.raises(ValueError, match="certify"):
+        verify["check_receipt"](receipt, dict(receipt, records=[dict(receipt["records"][0], accepted=False)]),
+                                "release", "reviewed")
+    with pytest.raises(ValueError, match="Missing"):
+        verify["outputs"](project, {"directory": ".jforge/none"}, {"grid.json"})
+    with pytest.raises(ValueError, match="disagree"):
+        verify["compare"](policy, {"distribution.json": {"versions": {}}},
+                          {"distribution.json": {"versions": {"other": "1"}}})
+
+
+def _portable_gates(base, root, legacy, verify, monkeypatch):
+    """Exercise portable packaging using a product unrelated to the HEP example."""
+    import sys
+    import tarfile
+    from types import SimpleNamespace
+    from jarvis_forge.verification.identity import canonical, digest_text
+
+    tools = runpy.run_path(str(base / "prepare.py"))
+    product = root / "example"
+    (product / "tests").mkdir(parents=True)
+    (product / "tests/test_calc.py").write_text("def test_calc(): assert 2 + 2 == 4\n")
+    doc = {"schema_version": 2, "kind": "checker", "id": "calc", "project": "..",
+           "default_profile": "acceptance", "profiles": {"acceptance": ["unit"], "release": ["unit", "cli"]},
+           "coverage": {"paths": ["tests/test_*.py"]},
+           "groups": [{"id": "unit", "match": ["tests/test_*.py"], "inputs": ["**/*.py"], "skip_allow": []}],
+           "checks": [{"id": "cli", "needs": ["unit"], "argv": ["python", "-V"], "cache": False}]}
+    path = product / "tests/jforge-tests.yaml"
+    path.write_text(yaml.safe_dump(doc))
+    spec = {"commit": "a" * 40, "checker": "tests/jforge-tests.yaml",
+            "inputs": {"tests/jforge-tests.yaml": file_digest(path)}}
+
+    def snapshot(source, spec, output, corpus):
+        data = output / "extra/sample.csv"
+        data.parent.mkdir()
+        data.write_text("value\n1\n")
+        return shutil.copytree(source, output / source.name), {"extra/sample.csv": file_digest(data)}
+
+    module = SimpleNamespace(review=lambda *args: None, snapshot=snapshot)
+    monkeypatch.setitem(sys.modules, "reference", module)
+    bind = tools["prepare"]
+    local = root / "bundle"
+    proof = bind(product, spec, root / "independent", local)
+    assert proof["plans"] == {"acceptance": ["unit"], "release": ["unit", "cli"]}
+    assert yaml.safe_load((local / "checker.yaml").read_text())["groups"][0]["isolate"] == "workspace"
+    assert file_digest(path) == proof["original"]
+    legacy["checked_bundle"](root, proof)
+    with pytest.raises(ValueError, match="available"):
+        legacy["run_gates"](root, Path(sys.executable), ["release", "release"])
+    with pytest.raises(ValueError, match="selection"):
+        legacy["checked_bundle"](root, dict(proof, plans={"release": ["unit"]}))
+    with pytest.raises(ValueError, match="external input"):
+        legacy["checked_bundle"](root, dict(proof, inputs={"extra/sample.csv": "f" * 64}))
+    portable = root / "portable.tar.gz"
+    assert bind(product, spec, root / "independent", portable) == proof
+    with tarfile.open(portable) as stream:
+        names = set(stream.getnames())
+        assert {"bundle/extra/sample.csv", "bundle/source.tar", "bundle/checker.yaml"} <= names
+        assert not any(Path(name).name.startswith("._") for name in names)
+    cases = [{"old_id": step, "plan": p} for p, steps in proof["plans"].items() for step in steps]
+    migration = {"source": {"kind": "checker", "sha256": proof["card"]}, "records": [{"cases": cases}]}
+    legacy["check_mapping"](proof, migration, list(proof["plans"]))
+    cases.pop()
+    with pytest.raises(ValueError, match="selection"):
+        legacy["check_mapping"](proof, migration, ["release"])
+    entry = dict(selected=["unit", "cli"], groups={"unit": {}}, checks={"cli": ["passed"]},
+                 runs=["run"], profile="release", source=proof["subject"], evidence={"card": proof["card"]})
+    unit = dict(id="unit", kind="pytest", status="passed", pytest_exit_code=0)
+    cli = dict(id="cli", kind="argv", status="passed")
+    execution = dict(status="passed", full=True, partial=False, rerun_of=None, reused=0, source_changed=False,
+                     run_id="run", profile="release", batch={"index": 1, "count": 1}, steps=[unit, cli],
+                     source=entry["source"], source_end=entry["source"], evidence=entry["evidence"],
+                     evidence_end=entry["evidence"])
+    legacy["check_execution"](entry, execution)
+    for change in (dict(steps=[unit]), dict(steps=[unit, dict(cli, status="reused")]),
+                   dict(steps=[dict(unit, pytest_exit_code=1), cli]), dict(evidence_end={}), dict(full=False)):
+        with pytest.raises(ValueError):
+            legacy["check_execution"](entry, {**execution, **change})
+    with pytest.raises(ValueError, match="changed checker steps"):
+        legacy["check_execution"](dict(entry, checks={}), execution)
+    ci = runpy.run_path(str(base / "compare_ci.py"))
+    status = root / "release.status.json"
+    status.write_text("{}")
+    monkeypatch.setitem(sys.modules, "gates", module)
+    module.gate_receipt = lambda folder, plan: dict(
+        plan=plan, run_id="abc", host="linux", forge="1", commit=proof["commit"], checker="0001-checker",
+        checks=entry["checks"], source=entry["source"], external=proof["inputs"],
+    )
+    gate = ci["evidence"](status)
+    assert gate["scope"]["plan"] == "release"
+    with pytest.raises(ValueError, match="distinct"):
+        ci["compare"]([gate, gate])
+    other = dict(gate, host="mac", run_id="xyz")
+    assert ci["compare"]([gate, other])["scope"]["checks"] == entry["checks"]
+    for key in ("checks", "source", "external"):
+        with pytest.raises(ValueError, match=key):
+            ci["compare"]([gate, dict(other, scope={**other["scope"], key: {}})])
+    data = product / "payload.json"
+    data.write_text("{}")
+    package = {"tests/test_calc.py": file_digest(product / "tests/test_calc.py"),
+               spec["checker"]: file_digest(path), "payload.json": file_digest(data)}
+    spec.update(version="1", package={"distribution": "calc", "directory": product.name,
+                                       "digest": digest_text(canonical(package))})
+    identity = {"package": str(data), "versions": {"calc": "1"}}
+    assert verify["package_identity"](spec, identity)["files"] == 3
+    data.write_text('{"changed":true}')
+    with pytest.raises(ValueError, match="reviewed tree"):
+        verify["package_identity"](spec, identity)
+
+
+def _compare_ci_receipts(base, root):
+    ci = runpy.run_path(str(base / "compare_ci.py"))
+    run = root / "forge/runs/0001-checker"
+    data = run / "steps/inputs"
+    data.mkdir(parents=True)
+    checks = run / "steps/unit"
+    checks.mkdir()
+    (run / "checker.yaml").write_text("id: demo\nprofiles: {portable: [inputs, unit]}\n")
+    (data / "inputs.json").write_text(json.dumps({"inputs": {"*.py": [["app.py", "a" * 64]]}}))
+    (checks / "junit.xml").write_text('<testsuite tests="2"><testcase classname="sample" file="sample.py" '
+                                      'name="test_one"/></testsuite>')
+    row = dict(step="unit", outcome="passed", node="sample.py::test_one")
+    cases = run / "cases.jsonl"
+    cases.write_text(json.dumps(row) + "\n")
+    selected = ["inputs", "unit"]
+    item = dict(profile="portable", suite_id="demo", status="passed", run_id=run.name, acceptance_id="one",
+                source=None, source_changed=False, partial=False, batch={"index": 1, "count": 1},
+                reused=0, rerun_of=None, seeds=selected, groups=selected, host={"platform": "linux"},
+                forge_version="1", steps=[dict(id="inputs", status="passed", kind="argv"),
+                                          dict(id="unit", status="passed", kind="pytest", pytest_exit_code=0,
+                                               counts=dict(consistent=True, tests=2, passed=2, failed=0,
+                                                           errors=0, skipped=0, xfailed=0),
+                                               python={"version": "3.10"})])
+    entry = dict(status="passed", complete=True, profile="portable", selected=selected, runs=[run.name])
+    result = dict(ok=True, command="test run", status="passed", acceptance_id="one", runs=[item],
+                  summary=dict(status="passed", acceptance_id="one", entries=[entry]))
+    (root / "ci.json").write_text(json.dumps(result))
+    original = ci["evidence"](root)
+    assert original["case_count"] == 1 and original["scope"]["pytest_totals"] == {"unit": 2}
+    with pytest.raises(ValueError, match="at least two"):
+        ci["compare"]([original])
+    assert ci["compare"]([original, dict(original, host="mac")])["scope"] == original["scope"]
+    for key in ("card", "inputs", "cases", "junit", "steps", "pytest_totals"):
+        with pytest.raises(ValueError, match=key):
+            ci["compare"]([original, dict(original, scope={**original["scope"], key: None})])
+    item["steps"][1]["counts"]["passed"] = 1
+    (root / "ci.json").write_text(json.dumps(result))
+    with pytest.raises(ValueError, match="totals"):
+        ci["evidence"](root)
+    item["steps"][1]["counts"]["passed"] = 2
+    (root / "ci.json").write_text(json.dumps(result))
+    for bad in (dict(row, outcome="skipped"), dict(row, node="sample.py::test_other")):
+        cases.write_text(json.dumps(bad))
+        with pytest.raises(ValueError, match="case logs"):
+            ci["evidence"](root)
+    item["partial"] = True
+    (root / "ci.json").write_text(json.dumps(result))
+    with pytest.raises(ValueError, match="Incomplete"):
+        ci["evidence"](root)
+
+
+def test_validation_oracles(monkeypatch):
+    """Detect invalid scans, throughput and archive access without installing HEP."""
+    import itertools
+    import math
+    import os
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    root = ROOT / "tools/validation/hep"
+    require_busy = runpy.run_path(str(root / "live_read.py"))["require_busy"]
+
+    class ArchiveBusyError(RuntimeError):
+        pass
+
+    require_busy(Mock(side_effect=ArchiveBusyError), ArchiveBusyError)
+    for error in (OSError, RuntimeError):
+        with pytest.raises(error):
+            require_busy(Mock(side_effect=error), ArchiveBusyError)
+    with pytest.raises(ValueError, match="active archive"):
+        require_busy(lambda: set(), ArchiveBusyError)
+
+    runtime = runpy.run_path(str(root / "scan.py"))
+    closed = []
+    hooks = SimpleNamespace(shutdown_jarvis_logging=lambda: closed.append(directory.exists()))
+    monkeypatch.setitem(sys.modules, "jarvishep2.logging", hooks)
+    monkeypatch.setenv("JARVIS_SAMPLERS_HOME", "original")
+    with pytest.raises(RuntimeError, match="scan failed"):
+        with runtime["workspace"]() as directory:
+            assert os.environ["JARVIS_SAMPLERS_HOME"] == str(directory / "samplers")
+            raise RuntimeError("scan failed")
+    assert closed == [True] and not directory.exists() and os.environ["JARVIS_SAMPLERS_HOME"] == "original"
+    verify = runtime["verify_rows"]
+    rows = []
+    for x, y in itertools.product([0.0, 0.5, 1.0], repeat=2):
+        value = (math.sin(x) * math.cos(y) + 2) ** 5
+        rows.append(dict(x=x, y=y, z=value, LogL=value, LogL_Z=value))
+    assert verify("Grid", 9, rows[::-1])["max_absolute_error"] == 0
+    for damaged in (rows[:-1], rows[:-1] + rows[:1], rows[:-1] + [dict(rows[-1], LogL=float("nan"))],
+                    rows[:-1] + [dict(rows[-1], z=0.0)]):
+        with pytest.raises(ValueError):
+            verify("Grid", 9, damaged)
+    scaling = runpy.run_path(str(root / "scaling.py"))
+    one = dict(workers=1, sample_count=16, archived=17, elapsed_sec=8.0, samples_per_sec=2.0)
+    two = dict(workers=2, sample_count=16, archived=18, elapsed_sec=4.0, samples_per_sec=4.0)
+    assert scaling["gate"](one, two)["speedup_ratio"] == 2
+    for bad in (dict(two, archived=17), dict(two, elapsed_sec=0), dict(two, samples_per_sec=8.0)):
+        with pytest.raises(ValueError, match="throughput"):
+            scaling["gate"](one, bad)
 
 
 def test_process_group_exit_race(monkeypatch):

@@ -67,6 +67,19 @@ def test_frozen_worker_and_disconnect(scheduler, monkeypatch):
     worker = queue.locate(project, key) / "0001-submit.sh"
     result = subprocess.run(["bash", str(worker)], text=True, capture_output=True, timeout=40)
     assert result.returncode == 0, (result.stdout, result.stderr)
+    # Simulate a different client seeing the job file before the completion mark.
+    folder = worker.parent
+    mark = project / ".jforge/runs" / job["tasks"][0]["directory"] / "completion.json"
+    hidden = mark.rename(mark.with_suffix(".pending"))
+    assert queue.inspect(folder, home=home)["status"] == "uncertain"
+    with monkeypatch.context() as patch:
+        patch.setattr(queue, "VISIBILITY_GRACE", 0)
+        assert queue.inspect(folder, home=home, watch=True)["status"] == "uncertain"
+    assert queue._read(folder)["tasks"][0]["state"] == "passed"
+    with monkeypatch.context() as patch:
+        patch.setattr(queue.time, "sleep", lambda seconds: hidden.rename(mark))
+        assert queue.inspect(folder, home=home, watch=True)["status"] == "passed"
+    assert len(log.read_text().splitlines()) == 1
     assert cli("show", key, "--watch")["status"] == "passed"
     assert cli("project", "verify", "arithmetic.yaml", "--step", "sum")["verified"]
     assert cli("run", "--resume", key)["status"] == "passed"
@@ -100,6 +113,12 @@ def test_cancel_and_lost_job_do_not_dispatch_twice(scheduler, monkeypatch):
     assert queue.worker(home, project, job["job_id"], 0)["state"] == "cancelled"
     assert log.read_text().splitlines()[-1] == "cancel 4321"
     later = cli(*SUBMIT)
+    with monkeypatch.context() as patch:
+        patch.setattr(queue, "VISIBILITY_GRACE", 0)
+        patch.setattr(queue.bench_exec, "_accounted", lambda job, slots: {0: "COMPLETED"})
+        folder = queue.locate(project, later["job_id"])
+        assert queue.inspect(folder, home=home, watch=True)["status"] == "uncertain"
+        assert queue._read(folder)["status"] == "queued"
     assert cli("show", later["job_id"], "--watch")["status"] == "interrupted"
     assert not list((project / ".jforge/runs").glob("*/modules"))
 

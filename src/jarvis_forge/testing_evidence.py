@@ -144,10 +144,10 @@ def snapshot(home, card, selection, environment_name, *, prepared=None, source=N
         groups, group_editables = {}, {}
         for item in selection["ids"]:
             group = card["groups"].get(item)
-            if group is None or not (group["pythonpath"] or group["env"] or group["isolate"] == "installed"):
+            if group is None or not (group["pythonpath"] or group["env"] or group["isolate"] != "source"):
                 continue
             env = testing.python_environment(environment, project, group)
-            groups[item], group_editable = packages(env, home.root if group["isolate"] == "installed" else project)
+            groups[item], group_editable = packages(env, project if group["isolate"] == "source" else home.root)
             if group_editable != editable:
                 group_editables[item] = group_editable
         evidence.update(environment={key: value for key, value in origin.items() if key != "files"},

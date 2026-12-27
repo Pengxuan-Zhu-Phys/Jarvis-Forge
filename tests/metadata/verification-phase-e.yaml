@@ -214,6 +214,44 @@ definitions:
   - Uses isolated local fixtures. External product releases and HPC services require separate checks.
   review:
     status: draft
+- id: forge.verification.validation-comparison
+  title: HEP project handoff
+  purpose: Cross-check the reviewed cases, CLI and dashboard previews, workflow selectors, skip rules and receipts.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_handoff.py::test_validation_comparison
+  scenario:
+    inputs:
+      project: Local HEP validation templates and synthetic evidence
+    action: Compare CLI and dashboard scope, replay declared selectors and vary input hashes, outcomes, node IDs and JUnit totals across hosts.
+  criteria:
+  - id: contract
+    expected: Both previews agree. Host differences are allowed. Changes to the reviewed profile, inputs, cases or subtest totals fail comparison.
+    verification: automated
+  failure_meaning: Inspect the validation policy, independent probes and original scope.
+  limitations:
+  - The complete HEP pipeline requires the product installed separately and a private Redis instance.
+  review:
+    status: draft
+- id: forge.verification.validation-oracles
+  title: HEP scientific checks
+  purpose: Detect corrupt measurements, inconsistent worker throughput and unsafe archive reads.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_handoff.py::test_validation_oracles
+  scenario:
+    inputs:
+      project: Local HEP validation templates and synthetic evidence
+    action: Supply invalid points, inconsistent throughput and simulated reader results while the archive is active.
+  criteria:
+  - id: contract
+    expected: Reject missing, duplicate or corrupted points and inconsistent throughput. Only ArchiveBusyError satisfies the active archive check.
+    verification: automated
+  failure_meaning: Inspect the validation policy, independent probes and original scope.
+  limitations:
+  - The complete HEP pipeline requires the product installed separately and a private Redis instance.
+  review:
+    status: draft
 - id: forge.verification.process-group-exit-race
   title: Process group exit race
   purpose: Preserve cancellation during process reaping and propagate real permission failures.

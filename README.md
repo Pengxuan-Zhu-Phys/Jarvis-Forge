@@ -208,6 +208,58 @@ jforge run ./hep-validation --plan acceptance --digest "$APPROVED_DIGEST"
 jforge status ./hep-validation --plan acceptance --digest "$APPROVED_DIGEST"
 ```
 
+### Jarvis-HEP example
+
+#### Run the same CI checks on each host
+
+HEP owns the `ci` profile in `tests/jforge-tests.yaml`. In the HEP checkout, use a clean environment with a non-editable install of that checkout, pytest 9 or later, fakeredis, colorlog and tomli on Python 3.10. Provide Redis, Fira Code (including Regular and Bold) and a headless plotting backend. Put the product Python first on `PATH`. With an initialized Forge home, run `jforge test run --profile ci`. GitHub Actions runs that profile on pushes and pull requests. The profile checks dependencies, the installed CLI, source tests, rendering and a real Redis scan with spawned workers. Only the full acceptance and release profiles can establish formal acceptance.
+
+For cross-host comparison, use a new directory outside the checkout on each host. Keep the report with its evidence.
+
+```bash
+work=$(mktemp -d)
+jforge --home "$work/forge" init
+jforge --home "$work/forge" --json test run --profile ci > "$work/ci.json"
+```
+
+From the Forge checkout, compare the two run directories and the extracted GitHub `hep-ci` artifact with `python3 tools/validation/compare_ci.py "$local_run" "$cluster_run" "$github_run"`. The comparison requires a fresh pass, the same card and ordered steps, matching input hashes and matching pytest cases in both the case log and JUnit. It reports platform and interpreter differences separately. To use a registered Slurm executor, import the checker as described below and run `jforge run --plan ci --executor thread` inside the generated project. Query it with `jforge status --plan ci`.
+
+#### Run the full product gates
+
+Keep the product checkout clean. Install the current Forge controller, the product wheel and its test dependencies in a reference environment. Set `HEP` to the reviewed checkout and `REFERENCE` to that environment. Prepare the catalog and fetch the validation project as above. The full plans require the neighboring example cards and sampler plugins listed in the policy. Run them sequentially on a host because several fixtures reserve the same scan names.
+
+```bash
+policy=tools/validation/hep/reference.yaml
+python3 tools/validation/reference.py "$policy" "$HEP" "$work/hep-validation" "$work/gates" \
+  --python "$REFERENCE/bin/python" --plan acceptance --plan release
+```
+
+This imports the product checker, checks its selection against the reviewed source and runs both plans. Each proof links the project run to the matching checker report and JUnit records. Release also exercises the installed wheel. To check a plan again, use the same environment and Forge home with `jforge status --plan release` inside the generated `gates` project.
+
+For a cluster without the source repositories, use `python3 tools/validation/prepare.py "$policy" "$HEP" "$work/hep-validation" "$work/gates.tar.gz"`. Transfer the archive and `tools/validation/gates.py` once to shared storage and verify their checksums. Extract the archive in a fresh directory per job. Run `python gates.py` beside `bundle/` using the reference environment. This runs all bundled gates in order. On separate nodes use `python gates.py acceptance` and `python gates.py release` in separate directories. Keep the shared inputs read-only. Keep research results and credentials out of the transfer.
+
+To compare full gates, keep each extracted `bundle/`, `forge/`, `gates/` and the top-level JSON reports together. For example, run `python3 tools/validation/compare_ci.py "$local_run/release.status.json" "$cluster_run/release.status.json"`. This checks both fresh executions against their original reports, including non-pytest checks and permitted skips.
+
+For pytest groups, `isolate: workspace` keeps source imports and project settings while running discovery and tests in a private step directory. This keeps logs and temporary files out of the verified archive. Any change to the extracted source still invalidates the gate.
+
+#### Compare the independent validation project
+
+Use the Forge controller to prepare the catalog. Put the product environment first on `PATH` when running the project, keeping the controller executable available. The product needs its runtime dependencies, a local `redis-server` and a headless plotting backend. Keep pytest in a separate reference environment. The `check` plan includes a rendered Bridson scan. Both full plans also check the Grid lattice, seeded Random points, worker throughput and checkpoint recovery. The release comparison additionally verifies a non-editable installation.
+
+From the Forge checkout, use the catalog and fetched project from the previous example. Set `HEP` to the reviewed HEP checkout, `REFERENCE` to a Python environment with the original test dependencies, and `SOURCE` and `WHEEL` to product-only virtual environments containing an editable installation from clean source and a built wheel. Each command needs a new output directory.
+
+```bash
+policy=tools/validation/hep/reference.yaml
+python3 tools/validation/reference.py "$policy" "$HEP" "$work/hep-validation" "$work/original" --python "$REFERENCE/bin/python"
+python3 tools/validation/verify.py "$policy" "$work/catalog" "$SOURCE" "$WHEEL" "$work/independent"
+```
+
+Omit `--python` for a static review. Use `--workflow smoke` to replay the shared CI profile. The independent plans verify the imported package contents, check numerical results and compare the recovered samples with an uninterrupted run. Point `TMPDIR` at node-local scratch space when available. Keep the declared evidence on shared storage.
+
+The manual `Verify the HEP validation project` workflow builds the product, replays both original GitHub test selections, exercises the installed CLI and compares independently verified source and wheel outputs. It has read-only repository access. Review the workflow files, product commit, behavioral pairs and both plan digests before updating the policy. The reference report lists tests that still rely on the original gate. Keep that gate enabled until equivalence is approved.
+
+The workflow checks archive ownership in both environments. Reproduce it with `"$WHEEL/bin/python" -I tools/validation/hep/live_read.py`. After each batch the writer waits for a second process to try reading the active file. Only `ArchiveBusyError` passes this check. After the writer closes, the reader must recover the exact UUID set and every original record, including variable-length text. Use `Jarvis monitor SCAN --json` for progress during a scan.
+
 To preview an existing checker, use `jforge project create trial --from "$CARD" --dry-run` outside the source repository. Repeat with `--digest "$REVIEWED_DIGEST"` in place of `--dry-run`. Imported checker records still need their original checkout. Inside the resulting project, `jforge history --legacy ID` looks up original evidence. These independent checks can run alongside the existing development gate.
 
 ## Development
