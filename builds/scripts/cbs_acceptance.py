@@ -20,6 +20,10 @@ def main():
     listed = subprocess.run([str(executable), "--list-analyses"], check=False, capture_output=True, text=True)
     if listed.returncode != 0:
         raise SystemExit(listed.stderr or listed.stdout or "CBS --list-analyses failed")
+    # ROOT can fail to load a dictionary while the application still exits zero.
+    for stream in (listed.stderr, listed.stdout):
+        if re.search(r"(?m)^\s*(?:Error|Fatal) in [^\n]+:", stream):
+            raise SystemExit(stream.strip())
     count = listed_count(listed.stdout)
     if not count:
         raise SystemExit("CBS --list-analyses returned no analysis entries")

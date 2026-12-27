@@ -49,7 +49,9 @@ checks:
   before:
     python:
       version: ">=3.10"
-      modules: {yaml: ">=6", pybind11: {version: ">=2.13.6", cmake: pybind11}}
+      # ScannerBit uses two-argument embedded modules under strict C++17.
+      # The variadic pybind11 3.x macro requires C++20 for this usage.
+      modules: {yaml: ">=6", pybind11: {version: ">=2.13.6,<3", cmake: pybind11}}
     tools: {cmake: ">=3.24", cc: ">=9.1", c++: ">=9.1", gfortran: ">=9.1", make: ">=3", git: ">=2"}
   after:
     - ["${path}/gambit", --version]

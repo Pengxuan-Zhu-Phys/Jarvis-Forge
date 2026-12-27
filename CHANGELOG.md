@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Within a Linux profile, the toolchain and application stores can reuse verified copies of GNU patch and Spack's bootstrap tools. Each store keeps its own packages, signing keys and trust settings.
+
+### Fixed
+
+- Nested builds keep the profile's compiler selection even when a dependency sets or unsets compiler variables.
+- Project verification now recognizes applications made up of native packages, including MG5 with Pythia8. It verifies the package set and checks each tool's version against the selected member.
+- `jforge profile create` and its dry run reject a CPU target that conflicts with an existing profile.
+- Library diagnostics identify the broken link in a chain of aliases.
+- Spack can refresh its runtime adapter when Forge is installed in a read-only directory.
+- Archive checks disable Python bytecode writes by default so imports leave the extracted files unchanged.
+
+### Compatibility and upgrade notes
+
+- The official recipes are published separately. On Linux, run `jforge apt update`, `jforge build update` and `jforge env update` to refresh all three catalogs. Use `jforge env upgrade --dry-run` to preview changes to installed environments.
+- The ROOT recipe checks for Git before downloading Clad. The CBS recipe loads the bundled RestFrames setup and catches ROOT startup errors even when CBS exits successfully.
+- GAMBIT 2.7.0 requires `pybind11>=2.13.6,<3` to compile ScannerBit under C++17. Install it in the selected Python environment before building. CBS also supports pybind11 3.x.
+
 ## 1.2.13 — 2026-12-27
 ### Added
 

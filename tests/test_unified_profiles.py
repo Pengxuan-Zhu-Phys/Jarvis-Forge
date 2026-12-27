@@ -58,10 +58,15 @@ def test_builtin_profile_builds_own_pinned_suite_and_reuses_it(suite):
     assert not (base.root/'platforms').exists()
 
 
-def test_changed_profile_target_or_compiler_is_rejected(suite):
+def test_changed_profile_target_or_compiler_is_rejected(suite, monkeypatch):
     base,_=suite
+    # Both targets must be valid, even on a host with no x86-64 loader.
+    monkeypatch.setattr(profiles, "_target", lambda current, requested: requested or "x86_64")
     data=profiles.create(base,'ubuntu24')
-    with pytest.raises(ForgeError,match='target|CPU'):profiles.create(base,'ubuntu24',target='x86_64_v3')
+    with pytest.raises(ForgeError,match='uses target'):profiles.create(base,'ubuntu24',target='x86_64_v3')
+    with pytest.raises(ForgeError, match='uses target'):
+        profiles.check(base, 'ubuntu24', target='x86_64_v3')
+    assert profiles.create(base, 'ubuntu24', target='x86_64')['status'] == 'ready'
     Path(data['toolchain']['prefix'],'.spack/spec.json').write_text('changed')
     with pytest.raises(ForgeError,match='changed'):profiles.create(base,'ubuntu24')
 

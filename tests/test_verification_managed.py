@@ -62,6 +62,29 @@ def test_fixed_environment_reads_real_receipts_and_transitive_packages(site):
     assert _call(site, dry_run=True, env="study")["exit"] == 1
 
 
+def test_environment_bundle_needs_verified_members_not_an_app_prefix(site):
+    """A checked package set can be an environment requirement without an executable."""
+    site.software.publish(site.software.bundle("utilities", ["tool", "libb"]))
+    catalog = Release(site.path / "release")
+    catalog.add("study", "Example", ["ubuntu24"], "apps: [utilities]")
+    env_catalog.update(site.home, catalog.index())
+    site.install("study")
+    _card(site, {"recipe": "study", "revision": "1"})
+    actions = _ok(_call(site, env="study", dry_run=True))["actions"]
+    binding = next(a["binding"] for a in actions if a["kind"] == "app" and a["name"] == "utilities")
+    assert "root" not in binding and binding["run_id"] and binding["recipe_sha256"]
+    assert set(binding["packages"]) == {"tool", "libb"}
+    assert _ok(_call(site, env="study", no_install=True))["status"] == "passed"
+    _card(site, {"apps": ["utilities"]})
+    assert _ok(_call(site))["status"] == "passed"
+    assert _ok(_call(site, no_install=True))["status"] == "passed"
+    row = env_service.inspect(site.home, site.profile, "study")
+    bundle, = row["resolved"]["bundles"]
+    directory = Path(next(node["prefix"] for node in bundle["nodes"] if node["name"] == "tool"))
+    directory.rename(directory.with_name("missing"))
+    assert _call(site, env="study", dry_run=True)["exit"] == 1
+
+
 def test_selection_constraints_and_unhealthy_current_profile(site):
     """Check profile-only and fixed requests even for pure Python, refusing implicit fallback on damage."""
     site.install(site.recipe("study", variables={"RUN_MODE": "from-env"}))

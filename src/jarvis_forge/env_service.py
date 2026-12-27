@@ -83,16 +83,16 @@ def unmet(home, profile, name, target):
     requests = {item["request"] for group in groups for item in group["requests"]}
     nodes = {node["name"]: node["version"] for group in groups for node in group["nodes"]}
     apps = {item["name"]: item for item in resolved["apps"]}
-    bundles = {item["name"] for item in resolved["bundles"]}
+    bundles = {item["name"]: item for item in resolved["bundles"]}
     for spec, package in env_recipes.packages(recipe, row["owner"]["backend"]).items():
         if spec not in requests and not _meets(spec, package, nodes.get(package)):
             rows.append(f"Package {spec} is not proven in {name}." if package in nodes else f"{name} does not contain package {spec}.")
     for app in recipe.apps:
-        found = apps.get(app["name"])
-        if not found and app["name"] not in bundles:
+        found = apps.get(app["name"]) or bundles.get(app["name"])
+        if not found:
             rows.append(f"{name} does not contain app {app['name']}.")
-        elif app["version"] and (found or {}).get("version") != app["version"]:
-            rows.append(f"{name} contains {app['name']} {(found or {}).get('version')}, not {app['version']}.")
+        elif app["version"] and found.get("version") != app["version"]:
+            rows.append(f"{name} contains {app['name']} {found.get('version')}, not {app['version']}.")
         rows += [f"{app['name']} in {name} was built with {key}={found['parameters'].get(key)}, not {value}."
                  for key, value in app["set"].items() if found and str(found["parameters"].get(key)) != str(value)]
     rows += [f"{name} contains {app}, which this declaration excludes." for app in recipe.exclude

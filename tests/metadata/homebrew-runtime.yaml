@@ -4,8 +4,7 @@ project_id: jarvis-forge
 scope:
   source: tests/test_homebrew_backend.py
   component: homebrew-runtime
-  preconditions: Disposable native backend and setup fixtures; the Mach-O scenario requires
-    a macOS compiler.
+  preconditions: Disposable native backend and setup fixtures with a native Mach-O or ELF compiler.
 definitions:
 - id: forge.homebrew.reuse-resolves-recorded-dependencies-to-the-active-compatible-keg
   title: Resolve historical requirements to the active compatible keg
@@ -274,10 +273,8 @@ definitions:
   review:
     status: draft
 - id: forge.homebrew.declared-runtime-probe-detects-real-missing-symbol-with-loader-overrides-removed
-  title: A real Mach-O missing-symbol error is detected by a declared startup probe with loader
-    overrides removed
-  purpose: A real Mach-O missing-symbol error is detected by a declared startup probe with loader
-    overrides removed.
+  title: The startup probe detects a missing native symbol
+  purpose: Ensure a library on the caller's search path cannot mask a broken dependency.
   binding:
     adapter: pytest
     selector: tests/test_homebrew_backend.py::test_declared_runtime_probe_detects_real_missing_symbol_with_loader_overrides_removed
@@ -288,8 +285,7 @@ definitions:
       state and runtime validation.
   criteria:
   - id: contract
-    expected: A real Mach-O missing-symbol error is detected by a declared startup probe with
-      loader overrides removed.
+    expected: The overridden loader finds the symbol. The isolated probe reports it missing.
     verification: automated
   failure_meaning: Native runtime recovery or bootstrap violates the package and Python ownership
     boundary.

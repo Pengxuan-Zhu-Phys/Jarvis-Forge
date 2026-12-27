@@ -5,6 +5,25 @@ scope:
   component: verification-managed
   preconditions: Use an isolated project and Forge home with local fixtures.
 definitions:
+- id: forge.verification.environment-package-set
+  title: Reuse a package set in a declared environment
+  purpose: Verify a package-only application without inventing a common prefix.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_managed.py::test_environment_bundle_needs_verified_members_not_an_app_prefix
+  scenario:
+    inputs:
+      project: Official and inline environments with a local multi-package build
+    action: Load both declarations, repeat without installing and remove a member prefix.
+  criteria:
+  - id: contract
+    expected: Checked members prove the set until a required prefix disappears.
+    verification: automated
+  failure_meaning: Valid sets fail preparation or damaged ones remain usable.
+  limitations:
+  - The local store models native dependencies with fixture packages.
+  review:
+    status: draft
 - id: forge.verification.fixed-receipts
   title: "Fixed environments and runtime dependencies"
   purpose: "Reuse the actual manifest prefix, allowing linked libraries without treating them as extra roots."

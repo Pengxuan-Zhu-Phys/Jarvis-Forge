@@ -4,6 +4,20 @@ project_id: jarvis-forge
 scope:
   component: app-dependencies
 definitions:
+- id: forge.app-dependencies.link-target
+  title: Identify the broken link behind a loader alias
+  purpose: Identify the broken link behind a loader alias.
+  binding: {adapter: pytest, selector: 'tests/test_app_dependencies.py::test_link_diagnostic_identifies_the_changed_hop_behind_an_alias'}
+  scenario:
+    inputs: {environment: Disposable local profile and native fixtures.}
+    action: Remove the middle hop in a recorded library chain.
+  criteria:
+  - id: behavior
+    expected: The diagnostic names the deleted hop even if the outer alias sorts first.
+    verification: automated
+  failure_meaning: A repair may target an intact link.
+  limitations: [Uses isolated fixtures. See the integration group for host verification.]
+  review: {status: draft}
 - id: forge.app-dependencies.consumer-install-leaves-its-producer-valid
   title: Producer after its consumer
   purpose: Each output records only its own packages and both receipts stay valid

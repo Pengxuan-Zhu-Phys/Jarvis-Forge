@@ -337,10 +337,10 @@ definitions:
     inputs:
       environment: Disposable local prefixes, fake native tools or offline installer
         wheels.
-    action: Exercise changed profile target or compiler is rejected.
+    action: Offer two supported CPU targets, request the other one on a ready profile, then alter the compiler record.
   criteria:
   - id: behavior
-    expected: Changed profile target or compiler is rejected.
+    expected: Preview and creation reject the conflicting target. Reuse also rejects changed compiler inputs.
     verification: automated
   failure_meaning: Profile lifecycle, installer separation or shell ownership regressed.
   limitations:

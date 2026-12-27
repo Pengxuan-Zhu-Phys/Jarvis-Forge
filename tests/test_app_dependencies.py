@@ -346,7 +346,8 @@ def test_two_builds_of_one_library_do_not_meet_in_a_consumer(home, scope, store,
 def test_app_activation_loads_only_its_own_packages_in_a_real_shell(home, scope, store, projects, shell):
     import shutil
 
-    if not shutil.which(shell[0]):
+    executable = shutil.which(shell[0])
+    if not executable:
         pytest.skip(shell[0] + " is not installed")
     producer, _ = projects
     store.transact(scope, "install", ["unrelated"])
@@ -355,7 +356,7 @@ def test_app_activation_loads_only_its_own_packages_in_a_real_shell(home, scope,
     activation = receipts(home)["tiny"]["activation"]
 
     def load():
-        result = subprocess.run([*shell, "-c", '. "$1" && env', "fixture", activation], text=True, capture_output=True,
+        result = subprocess.run([executable, *shell[1:], "-c", '. "$1" && env', "fixture", activation], text=True, capture_output=True,
                                 env={"PATH": "/usr/bin:/bin", "JFORGE_PROFILE_INSTANCE": "default"})
         assert result.returncode == 0, result.stderr
         return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
@@ -427,6 +428,25 @@ def linked(home, scope, monkeypatch, tmp_path, projects):
     lib = Path(store.row(scope, "jfdemo-pkg")["prefix"]) / "lib"
     program = scope.root / "apps/linked-1.0/bin/linked"
     return lib, program, real, soname, dev
+
+
+def test_link_diagnostic_identifies_the_changed_hop_behind_an_alias(tmp_path):
+    prefix = tmp_path / "pkg"
+    lib = prefix / "lib"
+    lib.mkdir(parents=True)
+    record = prefix / ".spack/spec.json"
+    write_json(record, {})
+    node = dict(name="fixture", version="1", prefix=str(prefix), external=False, record_sha256=digest(record))
+    (lib / "libfoo.so.1.0").write_text("data")
+    changed = lib / "libfoo.so.1"
+    changed.symlink_to("libfoo.so.1.0")
+    (lib / "libfoo.so").symlink_to("libfoo.so.1")
+    node["libraries"], node["library_links"], node["library_directories"] = app_dependencies._libraries(node)
+    app_dependencies.check_package(node)
+    changed.unlink()
+    with pytest.raises(Unusable) as error:
+        app_dependencies.check_package(node)
+    assert str(changed) in str(error.value)
 
 
 def loads(program):

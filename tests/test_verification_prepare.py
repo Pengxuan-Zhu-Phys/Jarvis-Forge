@@ -24,6 +24,36 @@ from jarvis_forge.verification.commands import check_target, run_command, valida
 from jarvis_forge.verification.preparation import plan_preparation
 
 
+def test_bundle_evidence_keeps_member_identity_and_version_separate(tmp_path):
+    from jarvis_forge.verification.preparation import ServiceInventory, _declaration, _prove
+    from jarvis_forge.verification.subject import Requirement
+
+    def app(**detail):
+        return Requirement("app", "utilities", "bin/demo.yaml", "demo", detail)
+
+    root = {"name": "tool", "hash": "native-id", "version": "2.3", "prefix": str(tmp_path)}
+    bundle = {"name": "utilities", "run_id": "0001-build", "recipe_sha256": "a" * 64,
+              "requests": [{"name": "tool", "hash": "native-id"}], "nodes": [root]}
+
+    def prove(*items, bundles=None):
+        return _prove([], items, {"resolved": {"bundles": [bundle] if bundles is None else bundles}})
+
+    member = app(kind="app", package="tool", version=">=2")
+    declaration = _declaration("demo", str(tmp_path / "demo.yaml"), [], [app(), member], [], None,
+                               inventory=ServiceInventory())
+    assert not declaration.recipe.apps[0]["version"]
+    proven, missing = prove(app(), member)
+    assert not missing and proven[1]["binding"]["prefix"] == str(tmp_path)
+    for item in (app(version="2.3"), app(kind="app"), app(entry="bin/tool"),
+                 app(package="other"), app(package="tool", version=">=3")):
+        assert prove(item) == ([], ["utilities"])
+    for invalid in ({"run_id": ""}, {"recipe_sha256": ""}, {"requests": []},
+                    {"requests": [{"name": "tool", "hash": "other"}]},
+                    {"nodes": [dict(root, prefix=str(tmp_path / "missing"))]}):
+        assert prove(app(), bundles=[{**bundle, **invalid}]) == ([], ["utilities"])
+    assert prove(app(), bundles=[bundle, bundle]) == ([], ["utilities"])
+
+
 def _text(body: str) -> str:
     return textwrap.dedent(body).lstrip("\n")
 

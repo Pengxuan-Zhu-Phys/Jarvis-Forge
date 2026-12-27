@@ -1,0 +1,118 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: bootstrap-tools
+definitions:
+- id: forge.bootstrap.missing-receipt
+  title: Do not adopt unrecorded bootstrap tools
+  purpose: Do not adopt unrecorded bootstrap tools.
+  binding: {adapter: pytest, selector: 'tests/test_spack_bootstrap.py::test_solver_does_not_adopt_unrecorded_files'}
+  scenario:
+    inputs: {environment: Disposable local profile and native fixtures.}
+    action: Remove the file receipt after a successful installation.
+  criteria:
+  - id: behavior
+    expected: Reuse fails before a single tool can load.
+    verification: automated
+  failure_meaning: Unverified binaries may become trusted.
+  limitations: [Uses isolated fixtures. See the integration group for host verification.]
+  review: {status: draft}
+- id: forge.bootstrap.reuse
+  title: One verified patch binary serves both scopes
+  purpose: One verified patch binary serves both scopes.
+  binding: {adapter: pytest, selector: 'tests/test_spack_bootstrap.py::test_profile_patch_is_built_once_and_verified'}
+  scenario:
+    inputs: {environment: Disposable local profile and native fixtures.}
+    action: Acquire patch from each scope and another profile, then modify the executable.
+  criteria:
+  - id: behavior
+    expected: Only the two profiles build. Tampering is rejected and a host tool still has precedence.
+    verification: automated
+  failure_meaning: An invalid binary might run or the two stores cannot reuse a tool.
+  limitations: [Uses isolated fixtures. See the integration group for host verification.]
+  review: {status: draft}
+- id: forge.bootstrap.ownership
+  title: Validate profile ownership and managed paths
+  purpose: Validate profile ownership and managed paths.
+  binding: {adapter: pytest, selector: 'tests/test_spack_bootstrap.py::test_bootstrap_ownership_does_not_follow_symlinks_or_adopt_foreign_profiles'}
+  scenario:
+    inputs: {environment: Disposable local profile and native fixtures.}
+    action: Request sharing under an unregistered tree and redirect the bootstrap directory.
+  criteria:
+  - id: behavior
+    expected: No writes escape the managed profile.
+    verification: automated
+  failure_meaning: An unrelated path may receive shared state.
+  limitations: [Uses isolated fixtures. See the integration group for host verification.]
+  review: {status: draft}
+- id: forge.bootstrap.identity
+  title: Revalidate bootstrap inputs before reuse
+  purpose: Revalidate bootstrap inputs before reuse.
+  binding: {adapter: pytest, selector: 'tests/test_spack_bootstrap.py::test_bootstrap_identity_cannot_be_rebound'}
+  scenario:
+    inputs: {environment: Disposable local profile and native fixtures.}
+    action: Change one recorded tool, host or interpreter input.
+  criteria:
+  - id: behavior
+    expected: The existing path stays intact and cannot be reused with incompatible inputs.
+    verification: automated
+  failure_meaning: An incompatible tool may be reused.
+  limitations: [Uses isolated fixtures. See the integration group for host verification.]
+  review: {status: draft}
+- id: forge.bootstrap.lock
+  title: Only the bootstrap store uses the profile lock
+  purpose: Only the bootstrap store uses the profile lock.
+  binding: {adapter: pytest, selector: 'tests/test_spack_bootstrap.py::test_only_bootstrap_store_is_shared_and_locked'}
+  scenario:
+    inputs: {environment: Disposable local profile and native fixtures.}
+    action: Acquire a solver store from both scopes and test the lock during the operation.
+  criteria:
+  - id: behavior
+    expected: Solver paths match inside one profile. Native stores, keys and configuration are private.
+    verification: automated
+  failure_meaning: Concurrent writers or unrelated scopes can interfere.
+  limitations: [Uses isolated fixtures. See the integration group for host verification.]
+  review: {status: draft}
+- id: forge.bootstrap.solver
+  title: Check solver modules before use
+  purpose: Check solver modules before use.
+  binding: {adapter: pytest, selector: 'tests/test_spack_bootstrap.py::test_solver_checks_the_installed_module_before_reuse'}
+  scenario:
+    inputs: {environment: Disposable local profile and native fixtures.}
+    action: Update the native database then change a recorded library.
+  criteria:
+  - id: behavior
+    expected: Database writes are allowed and the altered module is rejected before use.
+    verification: automated
+  failure_meaning: Damaged bootstrap tools can load.
+  limitations: [Uses isolated fixtures. See the integration group for host verification.]
+  review: {status: draft}
+- id: forge.bootstrap.readonly
+  title: Publish runtime adapters from a read-only package
+  purpose: Publish runtime adapters from a read-only package.
+  binding: {adapter: pytest, selector: 'tests/test_spack_backend.py::test_runtime_bridge_can_be_republished_from_read_only_sources'}
+  scenario:
+    inputs: {environment: Disposable local profile and native fixtures.}
+    action: Publish twice with a read-only source and a read-only old destination.
+  criteria:
+  - id: behavior
+    expected: The adapter remains byte identical to the source and is replaceable.
+    verification: automated
+  failure_meaning: A read-only wheel can block the next transaction.
+  limitations: [Uses isolated fixtures. See the integration group for host verification.]
+  review: {status: draft}
+- id: forge.bootstrap.selection
+  title: Linux requires an explicit profile for writes
+  purpose: Linux requires an explicit profile for writes.
+  binding: {adapter: pytest, selector: 'tests/test_apt.py::test_linux_write_does_not_guess_a_profile'}
+  scenario:
+    inputs: {environment: Disposable local profile and native fixtures.}
+    action: Try a confirmed package install in a fresh home.
+  criteria:
+  - id: behavior
+    expected: There is no selection or implicit installation.
+    verification: automated
+  failure_meaning: A missing profile triggers setup without a user choice.
+  limitations: [Uses isolated fixtures. See the integration group for host verification.]
+  review: {status: draft}

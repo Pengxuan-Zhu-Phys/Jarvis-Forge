@@ -62,6 +62,13 @@ def test_real_dry_run_requires_selected_profile(tmp_path,capsys):
     assert not home.exists()
 
 
+def test_linux_write_does_not_guess_a_profile(tmp_path, capsys):
+    home = tmp_path / "forge"
+    assert main(["--home", str(home), "--json", "apt", "install", "gsl", "--yes"]) == 2
+    assert "No project profile is selected" in json.loads(capsys.readouterr().out)["error"]["message"]
+    assert not (home / "profiles/selection.json").exists()
+
+
 def test_profile_inventory_unifies_stores_without_changing_native_state(tmp_path, monkeypatch, capsys):
     import io
     from rich.console import Console

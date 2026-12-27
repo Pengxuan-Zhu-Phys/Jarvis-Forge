@@ -251,6 +251,46 @@ def test_a_path_that_cmake_found_in_another_app_stops_the_build(home, scope, tmp
     assert "EXTRA_LIBRARY" in result["error"] and "unrelated 1.0" in result["error"] and str(foreign) in result["error"]
 
 
+def test_dependencies_cannot_replace_the_profile_compilers(home, scope, tmp_path, store, monkeypatch):
+    from test_app_dependencies import request, receipts
+
+    drivers = profiles.record(scope)["toolchain"]["drivers"]
+    original = store.settings
+    monkeypatch.setattr(store, "settings", lambda *args: original(*args) + [
+        {"type": "SetEnv", "name": "CC", "value": "/foreign/bin/cc"},
+        {"type": "UnsetEnv", "name": "CXX"},
+        {"type": "SetEnv", "name": "APP_RESOURCE", "value": "kept"},
+    ])
+    recipe = library(tmp_path, "native", 42)
+    request(recipe, "liba")
+    install(home, recipe)
+    app = Path(receipts(home)["native"]["activation"])
+    loaded = cmake.capture(app, environment=cmake.capture(scope.root / "activate.sh"))
+    assert loaded["APP_RESOURCE"] == "kept"
+    assert {key: loaded.get(key) for key in drivers} == drivers
+
+
+def test_nested_configure_inherits_pinned_compilers_after_app_scripts(home, scope, tmp_path):
+    from test_app_dependencies import edit
+
+    recipe = library(tmp_path, "provider", 42)
+    source = tmp_path / "provider-src"
+    (source / "provider.sh").write_text("export CC=/foreign/cc\nunset CXX\nexport PROVIDER_CONFIG=loaded\n")
+    with (source / "CMakeLists.txt").open("a") as stream:
+        stream.write("install(FILES provider.sh DESTINATION share)\n")
+    edit(recipe, lambda card: card["steps"][0]["with"]["export"].update(activation="share/provider.sh"))
+    install(home, recipe)
+    consumer = program(tmp_path, {"provider": recipe}, value=42)
+    cmakelists = tmp_path / "consumer-src/CMakeLists.txt"
+    # Observe the inherited environment before project() can fill it from its own cache.
+    probe = tmp_path / "inherited.txt"
+    cmakelists.write_text('file(WRITE "' + str(probe) + '" "$ENV{CC}\\n$ENV{CXX}\\n$ENV{PROVIDER_CONFIG}\\n")\n'
+                         + cmakelists.read_text())
+    install(home, consumer)
+    drivers = profiles.record(scope)["toolchain"]["drivers"]
+    assert probe.read_text().splitlines() == [drivers["CC"], drivers["CXX"], "loaded"]
+
+
 def test_caller_tools_do_not_decide_whether_a_dependency_fits(home, scope, tmp_path, monkeypatch):
     """Only compilers, Python and the C++ standard are part of the binary interface."""
     right = library(tmp_path, "right", 42)

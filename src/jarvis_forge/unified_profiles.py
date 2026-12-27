@@ -574,7 +574,8 @@ def default_stage(scope):
     with directory_lock(root, ".stages.lock"):
         from .paths import record_path
         group = record_path(root, "stage", {"home": str(base_home(scope).root)}, create=True)
-        owner_scope = scope.root.parent if scope.root.name == "tools" and scope.root.parent.parent.name == "profiles" else scope.root
+        from .scope_locks import owner_root
+        owner_scope = owner_root(scope)
         relative = Path("profiles") / owner_scope.name
         if scope.root != owner_scope:
             relative /= "tools"
@@ -599,6 +600,11 @@ def default_stage(scope):
     return target
 
 
+def _check_target(data, requested):
+    if data and requested is not None and data["target"] != requested:
+        raise ForgeError(f"Profile {data['id']} uses target {data['target']}, not {requested}.")
+
+
 def _prepare_tools(base, profile, *, target=None, stage=None, jobs=None, timeout=14400, cache=None, progress=None, confirm=None):
     from .paths import directory_lock
     from . import scope_cleanup
@@ -613,10 +619,7 @@ def _prepare_tools(base, profile, *, target=None, stage=None, jobs=None, timeout
         if marker.is_file():
             data = tools_record(profile)
             compatible(data)
-            if target is not None and data["target"] != target:
-                raise ForgeError(
-                    f"Profile {name} uses target {data['target']}, not {target}."
-                )
+            _check_target(data, target)
             if preset and data["preset"] != preset:
                 raise ForgeError(f"Profile {name} uses preset {data['preset']}, not {preset}.")
             if data.get("status") == "ready":
@@ -748,6 +751,7 @@ def create(base, name, *, stage=None, target=None, jobs=None, timeout=14400, cac
     if name not in presets():
         raise ForgeError(f"Unknown built-in profile: {name}.", hint="Choose ubuntu22, ubuntu24, ubuntu26 or macos.")
     definition = presets()[name]
+    requested = target
     target, python = _prerequisites(base, definition, host(), target, source=cache != "only")
     with ExitStack() as lifetime:
         with directory_lock(base.root / "profiles", ".profiles.lock"):
@@ -759,6 +763,7 @@ def create(base, name, *, stage=None, target=None, jobs=None, timeout=14400, cac
                 else:
                     scope_cleanup.receipt(base, profile).unlink()
             previous = record(profile)
+            _check_target(previous, requested)
             ready_profile = None
             if previous and previous.get("status") == "ready":
                 verify(profile, previous)
@@ -888,7 +893,7 @@ def _chosen_environment(base, scope):
     return {key: row[key] for key in ("name", "status", "reason", "problems")}
 
 
-def check(base, name=None):
+def check(base, name=None, *, target=None):
     choices = presets()
     if name and name not in choices:
         raise ForgeError(f"Unknown built-in profile: {name}")
@@ -897,6 +902,9 @@ def check(base, name=None):
         if name and name != key:
             continue
         installed = record(_scoped_home(base, "profiles", key))
+        if target is not None:
+            _check_target(installed, target)
+            _prerequisites(base, preset, host(), target)
         if installed and installed.get("status") == "ready":
             from .profile_entry import problems
 
@@ -912,7 +920,8 @@ def check(base, name=None):
                          "environment": _chosen_environment(base, scope)})
             continue
         try:
-            _prerequisites(base, preset, host())
+            if target is None:
+                _prerequisites(base, preset, host())
         except ForgeError as exc:
             status = (
                 "blocked" if host()["platform"] == preset["platform"] else "unsupported"

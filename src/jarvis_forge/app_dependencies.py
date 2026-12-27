@@ -178,9 +178,17 @@ def check_package(node):
                 path=[_label(node)],
             )
     for name, expected in node.get("library_links", {}).items():
-        if _follow(prefix, prefix / name) != (expected["hops"], expected["target"]):
+        link = prefix / name
+        hops, target = _follow(prefix, link)
+        if hops != expected["hops"] or target != expected["target"]:
+            changed = link
+            for before, now in zip(expected["hops"], hops):
+                if before != now:
+                    break
+                changed = Path(os.path.normpath(changed.parent / before))
+            via = f" (via {link})" if changed != link else ""
             raise _broken(
-                f"A library link of {_label(node)} is missing or changed: {prefix / name}.",
+                f"A library link of {_label(node)} is missing or changed: {changed}{via}.",
                 path=[_label(node)],
             )
     for name, expected in node.get("libraries", {}).items():

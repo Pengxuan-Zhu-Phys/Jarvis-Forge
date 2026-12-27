@@ -156,6 +156,10 @@ def prepare_environment(home, directory, environment_config, card_dir, environme
     if profile and env_runtime.managed(profile):
         allowed.update(profile.get("variable_names", ()))
     environment = builds.safe_environment({**captured, **variables}, allowed)
+    # Nested checks can import modules from the same immutable archive.
+    # Carry only the flag, never an arbitrary ambient value or a cache path.
+    if captured.get("PYTHONDONTWRITEBYTECODE"):
+        environment.setdefault("PYTHONDONTWRITEBYTECODE", "1")
     observed = cmake.tools(environment)
     script = None
     if directory is not None:

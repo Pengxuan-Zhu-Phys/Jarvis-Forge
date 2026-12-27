@@ -4,6 +4,44 @@ project_id: jarvis-forge
 scope:
   component: build-environment
 definitions:
+- id: forge.build-environment.native-driver-ownership
+  title: Keep profile compilers when activating package dependencies
+  purpose: A transitive tool must not replace or unset the compilers selected by the profile.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_environment.py::test_dependencies_cannot_replace_the_profile_compilers
+  scenario:
+    inputs:
+      environment: An isolated package store that exports a compiler and a resource setting
+    action: Install an app and load its native activation in the profile.
+  criteria:
+  - id: drivers
+    expected: The profile keeps its compilers and the application receives its resource setting.
+    verification: automated
+  failure_meaning: A dependency can override the selected compiler suite.
+  limitations:
+  - The package backend is simulated.
+  review:
+    status: draft
+- id: forge.build-environment.nested-configure-drivers
+  title: Pin compiler variables after dependency activation
+  purpose: Ensure a nested configure process sees the same compilers as the outer CMake cache.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_environment.py::test_nested_configure_inherits_pinned_compilers_after_app_scripts
+  scenario:
+    inputs:
+      environment: An installed dependency script that exports a different C compiler and clears CXX
+    action: Configure a consumer and inspect its environment before CMake detects the project languages.
+  criteria:
+  - id: drivers
+    expected: The consumer receives both profile compiler paths and the upstream configuration.
+    verification: automated
+  failure_meaning: Compiler selection depends on the activation order.
+  limitations:
+  - The upstream project is a local CMake fixture.
+  review:
+    status: draft
 - id: forge.build-environment.build-loads-only-its-own-dependencies
   title: Own dependencies
   purpose: Commands, the CMake cache, pkg-config, headers and libraries come from

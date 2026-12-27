@@ -211,6 +211,8 @@ def test_cbs_recipe_declares_the_full_preset_prerequisites():
     features = {'WITH_ROOT', 'WITH_HDF5', 'WITH_SQLite3', 'WITH_RESTFRAMES',
                 'WITH_ONNXRUNTIME', 'CBS_WITH_RIVET_CONTUR', 'CUTFLOW'}
     assert all(options[name] in (True, 'ON') for name in features)
+    step = next(s for s in builds.load(ROOT / "builds/cbs.yaml")["config"]["steps"] if s["uses"] == "cmake.project")
+    assert step["with"]["export"]["activation"] == "contrib/RestFrames-1.0.2/setup_RestFrames.sh"
     modules = raw['checks']['before']['python']['modules']
     assert set(modules) >= {'yaml', 'pybind11', 'numpy', 'cython', 'configobj', 'pandas', 'matplotlib'}
     assert modules['pybind11']['cmake'] == 'pybind11'
@@ -239,7 +241,7 @@ def test_profile_build_caches_stay_under_the_profile_by_default(home, monkeypatc
     assert explicit['MPLCONFIGDIR'] == '/chosen/mpl'
 
 
-@pytest.mark.parametrize('mode', ['passed', 'failed', 'empty'])
+@pytest.mark.parametrize('mode', ['passed', 'failed', 'empty', 'diagnostic'])
 def test_cbs_startup_check_uses_the_binary_without_reinterpreting_cmake(tmp_path, monkeypatch, mode):
     from types import SimpleNamespace
     module = _load('cbs_startup', 'builds/scripts/cbs_acceptance.py')
@@ -250,13 +252,15 @@ def test_cbs_startup_check_uses_the_binary_without_reinterpreting_cmake(tmp_path
     def run(argv, **kwargs):
         calls.append(argv)
         return SimpleNamespace(returncode=1 if mode == 'failed' else 0,
-            stdout='CBS analyses: 2 (from /src)\n' if mode == 'passed' else 'CBS analyses: 0\n',
-            stderr='fixture startup failed' if mode == 'failed' else '')
+            stdout='CBS analyses: 0\n' if mode == 'empty' else 'CBS analyses: 2 (from /src)\n',
+            stderr={'failed': 'fixture startup failed', 'diagnostic': 'Error in cling::Loader:\n   Missing FileEntry for example.hh\n',
+                    'passed': 'Warning in <Example>: optional data unavailable\n'}.get(mode, ''))
     monkeypatch.setattr(module.subprocess, 'run', run)
     if mode == 'passed':
         module.main()
     else:
-        with pytest.raises(SystemExit, match='fixture startup failed' if mode == 'failed' else 'no analysis entries'):
+        reason = {'failed': 'fixture startup failed', 'empty': 'no analysis entries', 'diagnostic': 'Missing FileEntry'}
+        with pytest.raises(SystemExit, match=reason[mode]):
             module.main()
     assert calls == [[str(executable), '--list-analyses']]
 

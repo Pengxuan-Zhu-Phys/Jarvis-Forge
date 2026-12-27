@@ -61,6 +61,22 @@ The Linux GNU GAMBIT and CBS recipes download checksum-pinned source and backend
 
 `apt install --dry-run` performs native dependency resolution and saves a history record. It changes no installed software or profile selection. `apt install --from 0001 --yes` replays that exact lock. Preview operations may create planning evidence, download verified recipe assets and write logs. Homebrew previews use native dependency and dry-run commands.
 
+## Install an official environment
+
+On Linux x86-64, select `ubuntu24` or `ubuntu26` to install `cbs-analysis` with CBS and MG5 with Pythia8. The `gambit-dev` environment can reuse a compatible ROOT installation. On `macos`, use `node-dev` for Node.js 24.
+
+For the Linux example below, make sure Git is available on the build host. Use a shared-library Python with development headers. Install the Python dependencies in your selected pyenv environment, then refresh the three catalogs together. The pybind11 range below works for both CBS and GAMBIT 2.7.0. If you only build CBS, you can also use pybind11 3.x.
+
+```bash
+python -m pip install numpy 'PyYAML>=6' 'pybind11>=2.13.6,<3' Cython configobj pandas matplotlib six
+jforge apt update
+jforge build update
+jforge env update
+jforge env list --available
+jforge env install cbs-analysis --dry-run
+jforge env install cbs-analysis
+jforge env use cbs-analysis
+```
 
 ## Use a local environment recipe
 
@@ -107,7 +123,9 @@ source "$(jforge profile show ubuntu24 --path)"
 
 Add the hook to your own Bash/Zsh startup configuration to activate successful changes in the calling terminal. Without the hook, source the stable profile entry explicitly. Activation preserves pyenv's interpreter and shell options. Named user scripts remain under `jforge env`; use `jforge env repair` to inspect and repair managed entries without executing arbitrary scripts.
 
-Each profile has `metadata.json`, `profile.yaml`, `activate.sh`, one current `spack/` environment, and `pkg/name-version`, `src/app-version`, `build/app-version`, `apps/app-version`. Each profile owns its compiler bootstrap and tools in `tools/`; only the Spack engine in `spack/spack-version` and verified download caches are shared. Runs and histories use ordered directories such as `0001-install`. Hashes, host identities and timestamps belong in JSON, never allocated directory suffixes.
+Each Linux profile has `metadata.json`, `profile.yaml`, `activate.sh`, one current `spack/` environment, and `pkg/name-version`, `src/app-version`, `build/app-version`, `apps/app-version`. The compiler suite lives in `tools/`. Within a profile, the toolchain and application stores reuse verified bootstrap tools in `bootstrap/`. Across profiles, only the Spack engine in `spack/spack-version` and verified download caches are shared.
+
+Runs and histories use ordered directories such as `0001-install`. Hashes, host identities and timestamps belong in JSON, never allocated directory suffixes.
 
 Compilation defaults to node-local `SLURM_TMPDIR`, `TMPDIR` or the system temporary directory. `profile create --stage DIR` chooses another writable compilation root. Prefixes, downloads, logs and persistent metadata remain under the Forge home. Forge does not write packages into compute-node home directories.
 

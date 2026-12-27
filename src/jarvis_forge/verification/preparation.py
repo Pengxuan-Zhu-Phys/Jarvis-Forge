@@ -622,6 +622,9 @@ def _declaration(name, origin, packages, apps, excludes, variables, *, inventory
         for item in apps:
             entry = combined.setdefault(item.name, {"name": item.name})
             for key in ("version", "set"):
+                # A package selector constrains the member at binding time.
+                if key == "version" and item.detail.get("package"):
+                    continue
                 if value := item.detail.get(key):
                     if entry.setdefault(key, value) != value:
                         raise ForgeError(f"Conflicting {key} requirements for {item.name}.")
@@ -762,6 +765,32 @@ def _reused_software(draft, packages, apps, row):
     return actions
 
 
+def _bundle_binding(resolved, item):
+    """Bind an environment's package set, never an implicit executable or app version."""
+    if any(item.detail.get(key) for key in ("kind", "entry", "version", "package")):
+        return None
+    rows = [b for b in resolved.get("bundles", []) if b["name"] == item.name]
+    if len(rows) != 1:
+        return None
+    bundle, = rows
+    if not bundle.get("run_id") or not bundle.get("recipe_sha256") or not bundle.get("requests"):
+        return None
+    # The environment inventory has already verified the native closure.
+    # Prove the direct requests against this set alone, including their hashes.
+    nodes = {node["hash"]: node for node in bundle["nodes"] if node.get("hash")}
+    if len(nodes) != len(bundle["nodes"]):
+        return None
+    roots = {}
+    for request in bundle["requests"]:
+        node = nodes.get(request.get("hash"))
+        if (not node or node["name"] != request.get("name") or not node.get("prefix")
+                or roots.get(node["name"], node["hash"]) != node["hash"]
+                or not Path(node["prefix"]).is_dir()):
+            return None
+        roots[node["name"]] = node["hash"]
+    return {"run_id": bundle["run_id"], "recipe_sha256": bundle["recipe_sha256"], "packages": roots}
+
+
 def _prove(packages, apps, row):
     resolved = row.get("resolved") or {}
     nodes = []
@@ -803,6 +832,10 @@ def _prove(packages, apps, row):
                                     item.source, item.record, {"prefix": prefix, "package": member}, code="app.ready"))
             continue
         found = app_rows.get(item.name)
+        if found is None and (binding := _bundle_binding(resolved, item)):
+            proven.append(_item("reuse", "app", item.name, f"Package set {item.name} is verified.",
+                                item.source, item.record, binding, code="app.ready"))
+            continue
         root = None if found is None else found.get("prefix") or (found.get("root") if isinstance(found.get("root"), str) else None)
         receipt = found.get("receipt") if found else None
         artifact = found.get("artifact_id") if found else None

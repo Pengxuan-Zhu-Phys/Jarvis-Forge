@@ -37,6 +37,8 @@ build:
     subdir: gambit-f9b01394f90a6185c77304f2320eaa7906a0fcd5
   in_place: true
   required_files: [CBS]
+  # ROOT autoloads the dictionaries before CBS lists or runs any analysis.
+  environment: contrib/RestFrames-1.0.2/setup_RestFrames.sh
   cmake:
     preset: cbs-gnu
     build_preset: cbs-gnu

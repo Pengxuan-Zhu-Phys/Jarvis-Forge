@@ -9,7 +9,8 @@ import shutil
 
 from .downloads import unpack
 from .package_operations import _inside, run_command, verified_archive
-from .storage import ForgeError, write_text
+from . import bootstrap_tools
+from .storage import ForgeError, file_record, read_json, unchanged, write_json, write_text
 from .unified_profiles import host
 from .paths import object_path, temporary_directory
 
@@ -36,12 +37,31 @@ def bin_dir(home, op, env, *, jobs, timeout, progress=None):
     if shutil.which("patch", path=path):
         return None
     current = host()
+    if owner := bootstrap_tools.profile(home):
+        with bootstrap_tools.provision(owner, SOURCE) as tools:
+            binary = _inside(owner, tools / "bin/patch")
+            receipt = _inside(owner, tools / "binary.json")
+            if receipt.is_file() and binary.exists():
+                if not os.access(binary, os.X_OK) or not unchanged(binary, read_json(receipt)):
+                    raise ForgeError(f"Bootstrap executable changed: {binary}")
+                return binary.parent
+            _build(home, op, env, binary, current, jobs=jobs, timeout=timeout, progress=progress)
+            write_json(receipt, file_record(binary))
+            return binary.parent
+
+    # Preserve the existing standalone home layout.
     tools = object_path(_inside(home, home.root / "spack/bootstrap-tools"), "patch",
                         {"host": current, "version": VERSION, "source": SOURCE}, create=True)
     binary = _inside(home, tools / "bin/patch")
     if binary.is_file() and os.access(binary, os.X_OK):
         return binary.parent
+    _build(home, op, env, binary, current, jobs=jobs, timeout=timeout, progress=progress)
+    return binary.parent
 
+
+def _build(home, op, env, binary, current, *, jobs, timeout, progress):
+    tools = binary.parent.parent
+    path = env.get("PATH", os.defpath)
     cc = shutil.which("cc", path=path) or shutil.which("gcc", path=path)
     make = shutil.which("make", path=path)
     if not cc or not make:
@@ -72,4 +92,3 @@ def bin_dir(home, op, env, *, jobs, timeout, progress=None):
         os.replace(candidate, binary)
     if progress:
         progress(f"{name} ready")
-    return binary.parent

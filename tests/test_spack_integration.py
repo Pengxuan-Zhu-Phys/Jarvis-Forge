@@ -33,7 +33,7 @@ def accept(plan):
     """Agree to a displayed plan, as the command line does."""
 
 
-def real_profile(tmp_path):
+def real_profile(tmp_path, *, prepare_tools=False):
     """A selected ubuntu24 profile whose package backend is real Spack."""
     base = ForgeHome(tmp_path / "forge")
     scope = project_profile(base, "ubuntu24", select=False, real_compiler=True)
@@ -41,7 +41,20 @@ def real_profile(tmp_path):
     shutil.rmtree(base.root / "spack")
     shutil.rmtree(scope.root / "spack")
     (scope.root / "packages.json").unlink()
+    if prepare_tools:
+        tools = ForgeHome(scope.root / "tools")
+        b.bootstrap(tools, extensions=False)
+        shared = scope.root / "bootstrap"
+        before = {file: (file.stat().st_ino, file.stat().st_mtime_ns) for file in shared.rglob("*")
+                  if file.is_file() and (file.name == "patch" or file.name == "spec.json")}
     b.bootstrap(scope, extensions=False)
+    if prepare_tools:
+        assert all((file.stat().st_ino, file.stat().st_mtime_ns) == stamp for file, stamp in before.items())
+        assert (shared / f"spack-{b.ENGINE_VERSION}/store").is_dir()
+        for home in (tools, scope):
+            assert not (b.root(home) / "bootstrap/store").exists()
+        assert b.store_root(tools) != b.store_root(scope)
+        assert b._process_environment(tools)["SPACK_GNUPGHOME"] != b._process_environment(scope)["SPACK_GNUPGHOME"]
     config = b.root(scope) / "config/repos.yaml"
     repos = yaml.safe_load(config.read_text())["repos"]
     config.write_text(yaml.safe_dump({"repos": {"forge_test": str(REPO.resolve()), **repos}}))
@@ -55,7 +68,7 @@ def names(rows):
 
 
 def test_real_plan_keeps_build_tools_out_of_the_runtime(tmp_path):
-    base, home = real_profile(tmp_path)
+    base, home = real_profile(tmp_path, prepare_tools=True)
     result = b.transact(home, "install", ["forge-builder"], timeout=600, confirm=accept)
     assert result["state_committed"]
     assert names(read_json(Path(result["path"]) / "plan.json")["packages"]) == {"forge-builder", "forge-lib"}

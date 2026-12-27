@@ -449,6 +449,7 @@ def test_archive_gate_verifies_project_and_pinned_archive(tmp_path, home):
     root.mkdir()
     sample = root / "sample.txt"
     sample.write_text("original\n")
+    (root / "example_module.py").write_text("answer = 42\n")
     archive = tmp_path / "release.tar.gz"
     with tarfile.open(archive, "w:gz") as stream:
         stream.add(root, arcname=root.name)
@@ -458,9 +459,14 @@ def test_archive_gate_verifies_project_and_pinned_archive(tmp_path, home):
         "subject": {"archive": archive.name, "sha256": digest(archive)},
         "environment": {"shell": python_shell(tmp_path)},
         "default_profile": "acceptance", "profiles": {"acceptance": ["sample"]},
-        "checks": [{"id": "sample", "argv": ["${python}", "-c", "print('verified')"], "cache": False}],
+        "checks": [{"id": "sample", "argv": ["${python}", "-c", "import example_module; assert example_module.answer == 42"], "cache": False}],
     }))
     assert testing_run.accept(home, card)["accepted"]
+    assert not list(root.rglob("*.pyc"))
+    unexpected = root / "extra.pyc"
+    unexpected.write_bytes(b"unexpected")
+    assert "extra.pyc" in testing_run.status(home, card)["cards"][0]["reason"]
+    unexpected.unlink()
     sample.write_text("modified\n")
     current = testing_run.status(home, card)["cards"][0]
     assert current["status"] == "stale" and "sample.txt" in current["reason"]

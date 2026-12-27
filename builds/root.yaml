@@ -55,7 +55,8 @@ checks:
       version: ">=3.10"
       development: true
       modules: [numpy]
-    tools: [cmake, cc, c++, gfortran]
+    # The full build fetches Clad with Git on the compilation host.
+    tools: [cmake, cc, c++, gfortran, git]
   after:
     python:
       modules: [ROOT]

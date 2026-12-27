@@ -10,8 +10,14 @@ from .storage import ForgeError
 _HELD = ContextVar("forge_scope_leases", default={})
 
 
+def owner_root(scope):
+    if scope.root.name == "tools" and scope.root.parent.parent.name == "profiles":
+        return scope.root.parent
+    return scope.root
+
+
 def path(scope):
-    owner = scope.root.parent if scope.root.name == "tools" and scope.root.parent.parent.name == "profiles" else scope.root
+    owner = owner_root(scope)
     if owner.parent.name != "profiles":
         return None
     return owner.parent.parent / "locks/scopes" / ("profiles-" + owner.name + ".lock")

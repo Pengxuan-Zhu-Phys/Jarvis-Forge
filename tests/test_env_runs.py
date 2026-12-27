@@ -117,10 +117,13 @@ def test_bench_run_verify_and_array_task_hold_only_during_execution(setting, mon
     checked(setting, "bench")
 
 
-def test_concurrent_removal_keeps_only_the_running_closure(setting):
+def test_concurrent_removal_keeps_only_the_running_closure(setting, monkeypatch):
+    # A nested checker must respect its parent's read-only archive policy.
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
     setting.store.transact(setting.profile, "install", ["unrelated"])
     command = probe(setting) + f"""
 import sys
+assert sys.dont_write_bytecode
 sys.path.insert(0, {str(Path(env_pins.__file__).resolve().parents[1])!r})
 from jarvis_forge import env_transactions
 from jarvis_forge.storage import ForgeHome, ForgeError

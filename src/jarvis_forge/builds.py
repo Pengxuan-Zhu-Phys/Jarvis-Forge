@@ -1121,12 +1121,20 @@ def _step(home, step, options, work, logs, environment, observed, context, recor
                 paths.setdefault(key, []).extend(values)
         write_json(logs / "dependency-paths.json", {key: list(dict.fromkeys(values)) for key, values in paths.items()})
         progress("Dependency paths: " + str(logs / "dependency-paths.json"), component="CMake", echo=verbose)
-    archived_script = cmake.write_environment(logs / "environment.sh", base=environment, scripts=scripts, paths=paths)
+    # A dependency can export a different compiler even if the outer CMake
+    # cache is pinned. Nested configure and try_compile read the process env.
+    drivers = (toolchain or {}).get("drivers", {})
+
+    def child_script(filename, entries):
+        return cmake.write_environment(logs / filename, base=environment, scripts=entries, paths=paths,
+                                       variables=drivers if entries else None)
+
+    archived_script = child_script("environment.sh", scripts)
     runtime_scripts = [str(cmake.runtime_activation(Path(path)))
                        if Path(path).name not in cmake.CHILD_ENVIRONMENT_FILES else path for path in scripts]
     script = archived_script
     if runtime_scripts != scripts:
-        script = cmake.write_environment(logs / "runtime-environment.sh", base=environment, scripts=runtime_scripts, paths=paths)
+        script = child_script("runtime-environment.sh", runtime_scripts)
     permitted.check(build_environment.search_paths(options), f"{step['id']}.paths")
     if scripts or paths:
         # The loaded dependencies prove themselves here; nothing else may come with them.
@@ -1216,7 +1224,10 @@ def _step(home, step, options, work, logs, environment, observed, context, recor
         from .build_workspace import check_script, locate as workspace_of, record_output
         if workspace_of(work):
             check_script(work, activation)
-        write_text(activation, BUILD_HEADER + modification_script(native["modifications"]))
+        # Keep the original receipt, but never export a transitive compiler
+        # choice from a native dependency into a consumer's shell.
+        changes = [item for item in native["modifications"] if item["name"] not in drivers]
+        write_text(activation, BUILD_HEADER + modification_script(changes))
         if workspace_of(work):
             record_output(work, activation)
         return {"status": "passed", "packages": [row for row in installed["packages"] if row["hash"] in chosen],

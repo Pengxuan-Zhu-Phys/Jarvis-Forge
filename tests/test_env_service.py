@@ -156,6 +156,8 @@ def test_a_fixed_environment_is_compared_with_the_declaration(setting, apps):
     setting.install(setting.recipe("study", packages=["libb"], apps=["top", "tools"], variables={"MODE": "1"}))
     check = lambda **needs: service.unmet(setting.home, setting.profile, "study", declared(setting, **needs))
     assert check(packages=["libb"], apps=["top", "tools"], variables={"MODE": "1"}) == []
+    assert check(apps=[{"name": "tools", "set": {"mode": "fast"}}]) == [
+        "tools in study was built with mode=None, not fast."]
     assert check(packages=["libb@1.0"], apps=["base@1.0", {"name": "base", "set": {"mode": "fast"}}][:1]) == []
     rows = check(packages=["unrelated", "libb@2"], apps=["missing", "top@2.0", {"name": "base", "set": {"mode": "slow"}}],
                  exclude=["tools"], variables={"MODE": "2"})

@@ -28,11 +28,12 @@ definitions:
       environment: A disposable Forge home with a built-in profile record that uses
         the host cc and c++; the pinned Spack engine and builtin repository are downloaded,
         and tests/fixtures/spack_repo is added.
-    action: Install a root with a build-only dependency, check another root, rebuild
-      the first.
+    action: Bootstrap tools and applications separately, compare the installed bootstrap
+      artifacts, then install, check and rebuild a root with a build-only dependency.
   criteria:
   - id: behavior
-    expected: A build-only dependency is planned and built but not selected; prefixes
+    expected: The two scopes reuse the profile bootstrap store and keep independent package stores
+      and keyrings. A build-only dependency is planned and built but not selected; prefixes
       follow name-version; a check commits nothing; a rebuild needs its build dependencies
       again.
     verification: automated

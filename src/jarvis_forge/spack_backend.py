@@ -188,12 +188,16 @@ def _executable(home):
 
 
 def command(home, args, envdir=None):
+    from .bootstrap_tools import profile
+
+    owner = profile(home)
     result = [
         sys.executable,
         "-I",
         "-B",
         str(Path(__file__).with_name("spack_entry.py")),
         str(_executable(home)),
+        *([f"--jforge-profile={owner.root}"] if owner else []),
         "--color=never",
         "-C",
         str(
@@ -1343,7 +1347,7 @@ def _publish(home, op, envdir, roots, snapshot, owned=()):
                    or profile_fonts.contains(store_root(home), loaded["packages"])):
         modifications.append({"type": "SetEnv", "name": "FONTCONFIG_FILE", "value": str(config)})
     bridge = revision / "spack_bridge.py"
-    shutil.copy2(Path(__file__).with_name("spack_bridge.py"), bridge)
+    write_text(bridge, Path(__file__).with_name("spack_bridge.py").read_text(encoding="utf-8"))
     mods = revision / "modifications.json"
     write_json(revision / "snapshot.json", snapshot)
     mods.write_text(json.dumps(snapshot["modifications"], indent=2) + "\n")

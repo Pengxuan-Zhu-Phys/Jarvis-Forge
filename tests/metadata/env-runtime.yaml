@@ -36,6 +36,7 @@ definitions:
     action: Unregister the environment and check removal rights before and after the child fails.
   criteria:
   - {id: contract, expected: 'The bound package stays protected until exit and unrelated software remains removable.', verification: automated}
+  - {id: imports, expected: 'A nested checker preserves the parent request to disable Python bytecode writes.', verification: automated}
   failure_meaning: A writer could invalidate a running test or be blocked too broadly.
   limitations: ['Uses the package lifecycle guard with simulated storage.']
 - id: forge.env.run-startup

@@ -1,4 +1,5 @@
 """Run the pinned Spack engine with JSON-backed physical stage names."""
+from contextlib import contextmanager
 from pathlib import Path
 import inspect
 import json
@@ -68,14 +69,32 @@ def short_stages(stage):
     stage.Stage.__init__ = initialize
 
 
-def short_bootstrap_store(store, bootstrap):
+def short_bootstrap_store(store, bootstrap, profile=None):
     """Keep Spack's solver bootstrap in a separate, unpadded package store."""
     use_store = store.use_store
+    if profile:
+        from jarvis_forge.bootstrap_tools import solver_store
+        from jarvis_forge.paths import semantic_name
+        from jarvis_forge.spack_backend import ENGINE
 
+        # In the pinned engine, _store_path supplies only the bootstrap DB
+        # and prefixes. root_path, config scopes and keyrings stay private.
+        shared = profile.root / "bootstrap" / semantic_name(ENGINE["name"], ENGINE["version"]) / "store"
+        bootstrap._store_path = lambda: str(shared)
+
+    @contextmanager
     def scoped_store(path, extra_data=None):
-        if bootstrap.is_bootstrapping():
+        if bootstrap.is_bootstrapping() and (not profile or str(path) == str(shared)):
             extra_data = {**(extra_data or {}), "padded_length": False, "projections": {"all": "{name}-{version}"}}
-        return use_store(path, extra_data=extra_data)
+            if profile:
+                # Spack reference-counts nested bootstrap calls. Only the
+                # outer call enters use_store, including worker installation.
+                with solver_store(profile, ENGINE) as verified:
+                    with use_store(str(verified), extra_data=extra_data) as selected:
+                        yield selected
+                return
+        with use_store(path, extra_data=extra_data) as selected:
+            yield selected
 
     store.use_store = scoped_store
 
@@ -126,6 +145,10 @@ def main():
     # and the selected pinned engine, without inheriting user PYTHONPATH.
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     executable = Path(sys.argv.pop(1))
+    profile = None
+    if sys.argv[1:2] and sys.argv[1].startswith("--jforge-profile="):
+        from jarvis_forge.storage import ForgeHome
+        profile = ForgeHome(Path(sys.argv.pop(1).split("=", 1)[1]))
     sys.path.insert(0, str(executable.parent.parent / "lib/spack"))
     sys.argv[0] = str(executable)
     from spack.main import main as spack_main
@@ -137,7 +160,7 @@ def main():
     from jarvis_forge.socket_runtime import configure_spack
     configure_spack(spack.util.gpg)
     short_stages(spack.stage)
-    short_bootstrap_store(spack.store, spack.bootstrap.config)
+    short_bootstrap_store(spack.store, spack.bootstrap.config, profile)
     if os.environ.get("_JFORGE_CACHE_TRUST_LOG"):
         import spack.url_buildcache
         cache_trust_guard(spack.url_buildcache)

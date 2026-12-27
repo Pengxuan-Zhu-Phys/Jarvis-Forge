@@ -4,6 +4,7 @@ project_id: jarvis-forge
 documents:
 - reports.yaml
 - packaging.yaml
+- archive.yaml
 - native-runtime.yaml
 - profile-model.yaml
 - profile-lifecycle.yaml
@@ -24,6 +25,7 @@ documents:
 - homebrew-commit.yaml
 - cross-command.yaml
 - spack-integration.yaml
+- bootstrap-tools.yaml
 - env-recipes.yaml
 - env-assets.yaml
 - env-runtime.yaml

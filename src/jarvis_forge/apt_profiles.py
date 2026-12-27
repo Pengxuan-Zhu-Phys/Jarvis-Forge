@@ -133,7 +133,7 @@ def validate_active(profile, *, environment=None):
 
 
 def ensure_active(base, *, progress=None, selected=None, confirm=None):
-    from .unified_profiles import record, base_home, create, set_default, host
+    from .unified_profiles import record, base_home, create, set_default, host, presets
 
     profile = selected or active_home(base)
     if record(profile):
@@ -145,7 +145,7 @@ def ensure_active(base, *, progress=None, selected=None, confirm=None):
             hint="Use a fresh named profile.",
         )
     base = base_home(base)
-    if host()["platform"] == "darwin":
+    if host()["platform"] == presets()["macos"]["platform"]:
         if progress:
             progress("Create default profile using the macos platform")
         create(base, "macos", progress=progress, confirm=confirm)

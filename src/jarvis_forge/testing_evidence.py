@@ -180,6 +180,7 @@ def snapshot(home, card, selection, environment_name, *, prepared=None, source=N
 
 
 _RUNTIME_VARIABLES = {
+    "PYTHONDONTWRITEBYTECODE",
     "PATH", "PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH",
     "CMAKE_PREFIX_PATH", "PKG_CONFIG_PATH", "SPACK_ENV", "JFORGE_APT_PROFILE",
 }

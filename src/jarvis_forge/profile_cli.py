@@ -56,7 +56,7 @@ def create(
     from .apt_progress import AptProgress
 
     if dry_run or ctx.obj.dry_run:
-        checked = profiles.check(ctx.obj.home, name)
+        checked = profiles.check(ctx.obj.home, name, target=target)
         decision = profiles.selection_plan(ctx.obj.home, name)
         planned = {
             "id": name,

@@ -164,6 +164,7 @@ groups:
   match:
   - tests/test_build_tool_reuse.py
   - tests/test_spack_backend.py
+  - tests/test_spack_bootstrap.py
   - tests/test_paths.py
   - tests/test_spack_layout.py
   - tests/test_apt.py
@@ -188,6 +189,9 @@ groups:
   - src/jarvis_forge/spack*.py
   - src/jarvis_forge/socket_runtime.py
   - src/jarvis_forge/bootstrap_patch.py
+  - src/jarvis_forge/bootstrap_tools.py
+  - src/jarvis_forge/scope_cleanup.py
+  - tests/metadata/bootstrap-tools.yaml
   - src/jarvis_forge/profile_fonts.py
   - src/jarvis_forge/apt*.py
   - src/jarvis_forge/package_operations.py
@@ -224,6 +228,9 @@ groups:
   - tests/test_spack_integration.py
   - tests/profile_fixtures.py
   - tests/spack_reuse_probe.py
+  - src/jarvis_forge/bootstrap*.py
+  - src/jarvis_forge/scope_locks.py
+  - src/jarvis_forge/scope_cleanup.py
   - tests/fixtures/spack_repo/forge_test/**
   - src/jarvis_forge/build_tool_reuse.py
   - src/jarvis_forge/toolchains.py

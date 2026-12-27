@@ -450,7 +450,7 @@ def load_card(path):
     project = (path.parent / config.get("project", ".")).resolve()
     if not project.is_dir():
         raise ForgeError(f"Test card project directory missing: {project}")
-    checker.validate_environment(config.get("environment", {}))
+    environment = checker.validate_environment(config.get("environment", {}))
     subject = config.get("subject")
     if subject is not None:
         if (not isinstance(subject, dict) or set(subject) != {"archive", "sha256"}
@@ -458,6 +458,12 @@ def load_card(path):
                 or not isinstance(subject["sha256"], str) or not re.fullmatch("[a-f0-9]{64}", subject["sha256"])):
             raise ForgeError("subject requires an archive path and a lowercase SHA-256.")
         subject = {**subject, "archive": str((path.parent / subject["archive"]).resolve())}
+        # Archive evidence covers every file in the extracted tree. Keep
+        # imports in probes, checks and test workers from adding bytecode.
+        variables = environment.get("variables", {})
+        if not isinstance(variables, dict):
+            raise ForgeError("Checker environment variables must be a mapping.")
+        environment = {**environment, "variables": {"PYTHONDONTWRITEBYTECODE": "1", **variables}}
     card_inputs = _relative(_strings(config.get("card_inputs", []), "card_inputs"), "card_inputs")
     raw_checks, raw_groups = config.get("checks", []), config.get("groups", [])
     if not isinstance(raw_checks, list) or not isinstance(raw_groups, list):
@@ -521,7 +527,7 @@ def load_card(path):
         coverage = {"paths": paths, "exclude": entries}
 
     loaded = {"schema_version": 2, "id": card_id, "path": str(path), "text": text, "project": str(project),
-              "environment": config.get("environment", {}), "groups": {group["id"]: group for group in groups},
+              "environment": environment, "groups": {group["id"]: group for group in groups},
               "checks": {c["id"]: c for c in raw_checks},
               "order": order, "profiles": profiles, "default_profile": default, "coverage": coverage,
               "subject": subject, "card_inputs": card_inputs, "_files": {}}

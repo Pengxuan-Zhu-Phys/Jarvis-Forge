@@ -8,6 +8,7 @@ import pytest
 
 from env_fixtures import Setting, tree
 from jarvis_forge import build_catalog, env_catalog, env_plans, env_recipes, release_catalog, unified_profiles
+from jarvis_forge.standard_checks import evaluate
 from jarvis_forge.storage import ForgeError, ForgeHome, digest, write_json
 from profile_fixtures import project_profile
 from test_env_commands import Commands
@@ -196,7 +197,15 @@ def test_real_build_catalog_supplies_declared_preflight_checks(assets, sample, t
     checks = {name: node["ordered"][0]["with"]["spec"] for name, node in nodes.items()}
     assert all(check["python"]["version"] == ">=3.10" for check in checks.values())
     assert checks["cbs"]["python"]["shared"] and checks["root"]["python"]["development"]
+    assert "git" in checks["root"]["tools"]
     assert checks["gambit"]["python"]["modules"]["pybind11"]["cmake"] == "pybind11"
+    for app, compatible in (("gambit", {"2.13.6"}), ("cbs", {"2.13.6", "3.0.1", "3.1.0"})):
+        binding = checks[app]["python"]["modules"]["pybind11"]
+        spec = {"python": {"modules": {"pybind11": binding}}}
+        for version in ("2.13.5", "2.13.6", "3.0.1", "3.1.0"):
+            report = {"python": {"version": "3.13.15"}, "tools": {},
+                      "modules": {"pybind11": {"status": "found", "version": version}}}
+            assert (not evaluate(report, spec)) == (version in compatible), (app, version)
     assert "six" in checks["mg5-pythia8"]["python"]["modules"]
     assert "jforge-mg5amc@3.6.3 +pythia8" in env_plans._specs(nodes["mg5-pythia8"])
 

@@ -113,6 +113,15 @@ elif verb != "update":
     monkeypatch.setenv("HOME", str(tmp_path / "login"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.delenv("ZDOTDIR", raising=False)
+    # Only the simulated Homebrew preset runs on this host. Keep platform
+    # detection real so the generated shell checks execute in a new process.
+    presets = unified_profiles.presets()
+    presets["macos"]["platform"] = sys.platform
+    monkeypatch.setattr(unified_profiles, "presets", lambda: presets)
+    for command, fallback in (("clang", "cc"), ("clang++", "c++"), ("zsh", "zsh")):
+        if not shutil.which(command, path="/usr/bin:/bin"):
+            if path := shutil.which(command) or shutil.which(fallback):
+                (prefix / "bin" / command).symlink_to(path)
     monkeypatch.setenv("PATH", str(prefix / "bin") + ":" + str(Path(sys.executable).parent) + ":/usr/bin:/bin")
     monkeypatch.setenv("FAKE_BREW_PREFIX", str(prefix))
     monkeypatch.setenv("FAKE_BREW_CAPTURE", " ".join([*brew.BREW_ENV, "HOMEBREW_MAKE_JOBS"]))
@@ -684,7 +693,6 @@ def test_activation_detects_link_changes_without_receipt_changes(setup_brew):
         brew.environment_path(home)
 
 
-@pytest.mark.skipif(sys.platform != "darwin" or shutil.which("cc") is None, reason="requires macOS Mach-O compiler")
 def test_declared_runtime_probe_detects_real_missing_symbol_with_loader_overrides_removed(setup_brew, tmp_path, monkeypatch):
     import os
 
@@ -694,20 +702,25 @@ def test_declared_runtime_probe_detects_real_missing_symbol_with_loader_override
     app = native_keg(prefix, rows, "fixture-app", "1.0", [("fixture-lib", "1.0")], active=True)
     native = tmp_path / "native"
     native.mkdir()
-    newest = native / "libfixture.dylib"
+    darwin = sys.platform == "darwin"
+    suffix = ".dylib" if darwin else ".so"
+    newest = native / ("libfixture" + suffix)
+    opt_lib = prefix / "opt/fixture-lib/lib"
+    compiler = [shutil.which("cc"), *(["-dynamiclib"] if darwin else ["-shared", "-fPIC"])]
+    identity = "-Wl,-install_name," + str(opt_lib / newest.name) if darwin else "-Wl,-soname," + newest.name
     source = native / "provider.c"
     source.write_text("int added_fixture_symbol(void) { return 42; }\n")
-    install_name = str(prefix / "opt/fixture-lib/lib/libfixture.dylib")
-    subprocess.run([shutil.which("cc"), "-dynamiclib", str(source), "-Wl,-install_name,"+install_name,
+    subprocess.run([*compiler, str(source), identity,
                     "-o", str(newest)], check=True, capture_output=True)
     consumer = native / "consumer.c"
     consumer.write_text("extern int added_fixture_symbol(void); int check(void) { return added_fixture_symbol(); }\n")
-    consumer_lib = app / "lib/consumer.dylib"
-    subprocess.run([shutil.which("cc"), "-dynamiclib", str(consumer), str(newest), "-o", str(consumer_lib)],
+    consumer_lib = app / "lib" / ("consumer" + suffix)
+    runpath = [] if darwin else ["-Wl,--enable-new-dtags,-rpath," + str(opt_lib)]
+    subprocess.run([*compiler, str(consumer), str(newest), *runpath, "-o", str(consumer_lib)],
                    check=True, capture_output=True)
     source.write_text("int old_fixture_symbol(void) { return 1; }\n")
-    subprocess.run([shutil.which("cc"), "-dynamiclib", str(source), "-Wl,-install_name,"+install_name,
-                    "-o", str(provider / "lib/libfixture.dylib")], check=True, capture_output=True)
+    subprocess.run([*compiler, str(source), identity, "-o", str(provider / "lib" / newest.name)],
+                   check=True, capture_output=True)
     (app / "bin").mkdir()
     probe = app / "bin/check-runtime"
     probe.write_text(f"#!{sys.executable}\nimport ctypes, os\nctypes.CDLL({str(consumer_lib)!r}, mode=os.RTLD_NOW)\n")
@@ -717,7 +730,8 @@ def test_declared_runtime_probe_detects_real_missing_symbol_with_loader_override
         "formulae": {"fixture-app": {"checks": [{"argv": ["bin/check-runtime"]}]}}
     } if Path(path).name == "homebrew_checks.json" else original(path))
     # This override could conceal the bad provider if a probe inherited it.
-    monkeypatch.setenv("DYLD_LIBRARY_PATH", str(native))
+    monkeypatch.setenv("DYLD_LIBRARY_PATH" if darwin else "LD_LIBRARY_PATH", str(native))
+    subprocess.run([sys.executable, str(probe)], check=True, capture_output=True)
     packages = brew._selected_kegs({"prefix": str(prefix), "cellar": str(prefix / "Cellar")},
                                    rows, ["fixture-app"], roots=["fixture-app"])
     with pytest.raises(brew.RepairableKeg, match="added_fixture_symbol"):

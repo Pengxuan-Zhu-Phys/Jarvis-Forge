@@ -5,6 +5,25 @@ scope:
   component: verification-preparation
   preconditions: Use a temporary HOME, a temporary Forge home, local fixtures and a simulated environment inventory.
 definitions:
+- id: forge.verification.package-set-evidence
+  title: Keep package sets and member versions distinct
+  purpose: Require unambiguous native requests and a separate member selector for executable tools.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_prepare.py::test_bundle_evidence_keeps_member_identity_and_version_separate
+  scenario:
+    inputs:
+      closure: A package set with a versioned member and a verified installation directory
+    action: Vary the selected member, version, root hash and receipt.
+  criteria:
+  - id: contract
+    expected: Only the complete set and matching member satisfy their respective requirements.
+    verification: automated
+  failure_meaning: A member version was attributed to the set or missing evidence was accepted.
+  limitations:
+  - This inventory check uses simulated records and temporary package directories.
+  review:
+    status: draft
 - id: forge.verification.prepare-pure-python-needs-no-profile
   title: Run pure Python without a profile
   purpose: Show that a Python function and an external command need no Forge profile.

@@ -79,7 +79,7 @@ definitions:
     inputs: {environment: 'Local build catalog with the actual scripts and native manifest.'}
     action: Resolve the Linux recipes against cached builds and inspect the selected steps.
   criteria:
-  - {id: contract, expected: 'The closure matches the release and the toolchain, Python and package requirements are present.', verification: automated}
+  - {id: contract, expected: 'The closure matches the release and includes Git for ROOT. GAMBIT rejects pybind11 3.x under strict C++17 while CBS accepts it.', verification: automated}
   failure_meaning: The documented requirements differ from the selected recipes.
   limitations: ['Does not execute the large builds.']
 - id: forge.env.linux-sample

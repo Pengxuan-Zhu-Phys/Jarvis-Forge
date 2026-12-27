@@ -548,6 +548,25 @@ def test_project_python_guard_checks_only_requested_runtime_dependencies(managed
     assert b.transact(home, "install", ["fixture-app"], cache="never", project_python="/target/python")["state_committed"]
 
 
+def test_runtime_bridge_can_be_republished_from_read_only_sources(managed, monkeypatch, tmp_path):
+    home, _ = managed
+    source = tmp_path / "readonly"
+    source.mkdir()
+    bridge = source / "spack_bridge.py"
+    bridge.write_bytes(Path(b.__file__).with_name(bridge.name).read_bytes())
+    bridge.chmod(0o444)
+    monkeypatch.setattr(b, "__file__", str(source / "spack_backend.py"))
+    # Keep the normal launcher available where the backend locates its siblings.
+    (source / "spack_entry.py").symlink_to(Path(bootstrap_patch.__file__).with_name("spack_entry.py"))
+    result = b.transact(home, "install", ["fixture-app"], cache="never")
+    published = Path(result["activation"]).with_name(bridge.name)
+    assert published.read_bytes() == bridge.read_bytes()
+    assert published.stat().st_mode & 0o200
+    published.chmod(0o444)
+    assert b.transact(home, "install", ["fixture-app"], cache="never")["state_committed"]
+    assert published.read_bytes() == bridge.read_bytes()
+
+
 def test_apt_adapter_uses_stable_isolated_bootstrap_launcher(managed, monkeypatch, tmp_path):
     home, _ = managed
     launcher = tmp_path / "jforge"

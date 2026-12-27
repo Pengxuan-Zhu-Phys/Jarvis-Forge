@@ -192,7 +192,7 @@ definitions:
     action: Inspect declared features, modules, native tools and supported architecture.
   criteria:
   - id: contract
-    expected: Required features and Python modules are explicit; zlib uses ROOT's compatibility provider.
+    expected: Required features and Python modules are explicit. CBS exports the RestFrames setup script and zlib uses ROOT's compatibility provider.
     verification: automated
   failure_meaning: The recipe permits an incomplete CBS installation or duplicate zlib providers.
   limitations: [Static card inspection]
@@ -217,10 +217,10 @@ definitions:
   binding: {adapter: pytest, selector: 'tests/test_build_cards.py::test_cbs_startup_check_uses_the_binary_without_reinterpreting_cmake'}
   scenario:
     inputs: {environment: Executable fixture and a simulated public CBS command}
-    action: Return a populated analysis list, an empty list or a startup failure.
+    action: Return a valid list with a warning, an empty list, a nonzero exit or a ROOT error with exit zero.
   criteria:
   - id: startup
-    expected: A populated list passes; an empty list or nonzero exit fails without requiring internal CMake files.
+    expected: A populated list with a warning passes. An empty list, a nonzero exit or a ROOT startup error fails with diagnostics.
     verification: automated
   failure_meaning: Forge duplicates project-specific configuration logic or accepts a failed startup.
   limitations: [CBS execution is simulated]
