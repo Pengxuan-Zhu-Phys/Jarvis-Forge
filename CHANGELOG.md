@@ -1,7 +1,6 @@
 # Changelog
 
-## Unreleased
-
+## 1.2.14 — 2026-12-27
 ### Changed
 
 - Within a Linux profile, the toolchain and application stores can reuse verified copies of GNU patch and Spack's bootstrap tools. Each store keeps its own packages, signing keys and trust settings.
