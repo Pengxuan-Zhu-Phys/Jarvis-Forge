@@ -47,7 +47,7 @@ jforge profile current
 
 The built-in profiles are `ubuntu22`, `ubuntu24`, `ubuntu26` and `macos`. Each owns its compiler tool suite, packages and applications. Linux compiler builds can take a long time; repeating `create NAME` resumes an interrupted setup. macOS uses Apple Clang and audited existing Homebrew formulae, without sudo or Homebrew Python.
 
-The five commands are `profile check [NAME]`, `create NAME`, `use NAME`, `show [NAME]` and `remove NAME`. No platform selection or custom profile names are required. Native operations display their plan and run directly; use `--dry-run` to preview changes.
+Use `profile list` to see the built-in profiles and `profile current` to see the saved selection for this host. Run `profile check [NAME]` to check prerequisites, `profile create NAME` to prepare a profile and `profile use NAME` to select it. Use `profile show [NAME]` for details and `profile remove NAME` to remove a profile. Commands that support previews list `--dry-run` in their help.
 
 `jforge apt list` includes base tools, bootstrap dependencies and application packages in the selected profile. Its Source column identifies their roles; references to one physical installation are shown once.
 
