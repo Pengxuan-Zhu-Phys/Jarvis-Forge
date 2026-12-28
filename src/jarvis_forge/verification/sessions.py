@@ -62,6 +62,8 @@ def show_run(cwd, identifier: str, step: str | None = None) -> dict | None:
     if not described:
         return None
     body = described[0]
+    if invocation := _json(path / "invocation.json"):
+        body["invocation"] = invocation
     if (path / "completion.json").is_file():
         body["failures"] = failure_details(read_result(path), path)
     if step is None:

@@ -4,6 +4,33 @@ Forge prepares native packages and source-built scientific applications in isola
 
 Run `jforge -h` for the command list and `jforge COMMAND -h` for one command. Release history is in [CHANGELOG.md](https://github.com/Pengxuan-Zhu-Phys/Jarvis-Forge/blob/main/CHANGELOG.md).
 
+## Save a command in YAML
+
+Save a repeatable request in a separate YAML file. For example, save this as `study.yaml` and run it from the Forge checkout.
+
+```yaml
+command: run
+args: [examples/forge-validation/bin/arithmetic.yaml]
+options:
+  plan: daily
+  no_install: true
+  json: true
+```
+
+```bash
+jforge --config study.yaml --dry-run
+jforge --config study.yaml
+jforge run --config study.yaml --plan check
+```
+
+The same format works for public commands such as `test run`, `bench run`, `suite run`, `project install` and `env install`. Set `command` to the full command without `jforge`. Optional `args` holds positional arguments in order. Use long option names without leading dashes in `options`. Hyphens and underscores are interchangeable. Use YAML booleans for switches and lists for repeated options such as `case`. A CLI value replaces the configured value, including the entire list. Use `--no-install=false` to turn off the configured switch above. Conflicting CLI settings for the same switch are rejected.
+
+Paths follow the working directory just as on the command line. Forge reads a request only with explicit `--config`. Review the file before running it, including any confirmation flags. The file can select a command that changes installed software. Keep credentials out of requests. Configuration cannot include another configuration, select hidden workers or change an explicitly named command.
+
+Use `plan` for a test or benchmark plan, `profile` for the software profile and `env` for a named environment. Existing `test` and `bench` CLI selectors named `--profile` still work. A command with its own primary `profile` option can select the software profile through `globals: {profile: ubuntu24}`. With a configured run, the JSON response includes the file digest and effective parameters. Run directories preserve this information in `invocation.json`. Inspect an archived run with `jforge show RUN_ID --json`.
+
+Check the command's help for preview support. Unsupported previews exit with code 2 before execution. For older workflows use `jforge test plan`, `jforge bench plan` or `jforge suite plan`. A successful `run` records execution. Use `status` with the same formal plan and approved digest to verify acceptance.
+
 ## Install and select a profile
 
 Select an existing pyenv Python first, then install the client into that interpreter:
@@ -14,6 +41,8 @@ jforge --home /shared/path/forge init
 jforge profile check ubuntu24
 jforge profile create ubuntu24
 jforge profile use ubuntu24
+jforge profile list
+jforge profile current
 ```
 
 The built-in profiles are `ubuntu22`, `ubuntu24`, `ubuntu26` and `macos`. Each owns its compiler tool suite, packages and applications. Linux compiler builds can take a long time; repeating `create NAME` resumes an interrupted setup. macOS uses Apple Clang and audited existing Homebrew formulae, without sudo or Homebrew Python.

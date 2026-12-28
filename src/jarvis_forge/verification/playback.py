@@ -3,7 +3,7 @@
 from pathlib import Path
 import json
 
-from ..storage import ForgeError, new_id, now, read_json, write_json
+from ..storage import ForgeError, new_id, now, read_json, write_request, write_json
 from .errors import VerificationError
 from .identity import digest_matches, seal
 from .playlists import album_id, compile_album, describe, select
@@ -84,7 +84,7 @@ def submit(home, selected, base, name, *, card=None, cases=None, plan=None, expe
                "records": [{"record_id": d["source"]["name"], "plan": d["selection"]["plan"],
                             "revision": d["source"]["revision"], "digest": d["digest"], "status": "queued"}
                            for d in _drafts(draft)]}
-    write_json(folder / "request.json", spec)
+    write_request(folder, spec)
     save(folder, initial)
     _launch(home, folder, initial)
     return initial

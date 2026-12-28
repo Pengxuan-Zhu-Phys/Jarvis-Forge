@@ -11,7 +11,7 @@ from . import cmake, builds, env_runtime
 from .package_operations import run_command
 from .paths import record_path
 from .paths import named_path
-from .storage import ForgeError, digest, identifier, new_id, now, read_json, write_json
+from .storage import ForgeError, digest, identifier, new_id, now, read_json, write_request, write_json
 from .recipe_values import UniqueLoader
 
 
@@ -298,7 +298,7 @@ def run(home, path, *, full=False, selected=(), environment_name=None, jobs=1, p
     directory = home.root / "runs" / run_id
     directory.mkdir(parents=True)
     request = {"kind": "checker", "run_id": run_id, "suite_id": config["id"], "started_at": now(), "full": full}
-    write_json(directory / "request.json", request)
+    write_request(directory, request)
     (directory / "checker.yaml").write_text(loaded["text"])
     with env_runtime.Run(home, f"checker {run_id}") as run:
         return _execute(home, loaded, wanted, request, directory, jobs, progress, environment_name, run)

@@ -12,6 +12,7 @@ from pathlib import Path
 import tempfile
 import uuid
 
+from ..storage import record_invocation
 from .adapters import adapter_for
 from .binding import freeze, prepare
 from .checkpoint import exclusive_run
@@ -112,6 +113,7 @@ def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=
     run_id = uuid.uuid4().hex
     run_dir = reserve(parent, "run")
     with exclusive_run(run_dir):
+        record_invocation(run_dir)
         write_json(run_dir / "metadata.json", {
             "schema": "jforge.run-metadata/1",
             "run_id": run_id,
@@ -144,6 +146,7 @@ def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=
 def _run_playlist(draft: dict, *, project, parent, requested, timeout, cancel, runtimes=None, force=False, home=None, notify=None) -> dict:
     run_id = uuid.uuid4().hex
     run_dir = reserve(parent, "playlist")
+    record_invocation(run_dir)
     events = EventLog(run_dir / "events.jsonl", run_id)
     if notify:
         notify(draft, run_id, run_dir, None)

@@ -1,4 +1,4 @@
-"""The five commands for complete built-in compiler environments."""
+"""Built-in compiler environments."""
 
 from pathlib import Path
 from typing import Optional
@@ -9,7 +9,7 @@ from .storage import ForgeError, read_json
 app = typer.Typer(
     invoke_without_command=True,
     no_args_is_help=False,
-    help="Check, create, use, show and remove built-in compiler environments.",
+    help="List, check and manage built-in compiler environments.",
     context_settings={"help_option_names": ["-h", "--help"]},
 )
 
@@ -22,9 +22,22 @@ def _name(name):
 @app.callback()
 def list_profiles(ctx: typer.Context):
     if ctx.invoked_subcommand is None:
-        from .cli import emit
-
         typer.echo(ctx.get_help())
+
+
+@app.command("list")
+def list_available(ctx: typer.Context):
+    """List built-in profiles and mark the saved selection."""
+    from .cli import emit
+    emit(ctx, "profile list", view="list", **profiles.catalog(ctx.obj.home))
+
+
+@app.command("current")
+def current(ctx: typer.Context):
+    """Show the saved software profile for this host."""
+    from .cli import emit
+    row = profiles.selection(ctx.obj.home)
+    emit(ctx, "profile current", profile=row["id"] if row else None)
 
 
 @app.command("check")
@@ -96,11 +109,12 @@ def create(
 
 
 @app.command("use")
-def use(ctx: typer.Context, name: str = typer.Argument(...)):
+def use(ctx: typer.Context, name: str = typer.Argument(...),
+        dry_run: bool = typer.Option(False, "--dry-run", help="Preview the selection without switching.")):
     """Select this host type's default profile and hand it to the shell hook."""
     from .cli import emit
 
-    if ctx.obj.dry_run:
+    if dry_run or ctx.obj.dry_run:
         scope = profiles._scoped_home(ctx.obj.home, "profiles", name)
         data = profiles.record(scope)
         if not data:

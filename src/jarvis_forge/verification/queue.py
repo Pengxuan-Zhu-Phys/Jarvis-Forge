@@ -12,7 +12,7 @@ import time
 
 from .. import bench_exec
 from ..paths import directory_lock
-from ..storage import ForgeError, read_json, write_json, write_text
+from ..storage import ForgeError, read_json, record_invocation, write_json, write_text
 from .errors import VerificationError
 from .identity import canonical, digest_text
 from .layout import reserve
@@ -126,6 +126,7 @@ def submit(home, project, draft, spec, public, runtimes, *, redo=False):
                     raise ForgeError(f"Job {folder.name} has not finished. Check jforge show {folder.name}.")
                 return old
         folder = reserve(jobs, "job")
+        record_invocation(folder)
         tasks = []
         for index, item in enumerate(_drafts(draft)):
             task = execute_plan(item, project=project, parent=project / ".jforge/runs",

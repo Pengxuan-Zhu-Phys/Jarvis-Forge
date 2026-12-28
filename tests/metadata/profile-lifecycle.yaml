@@ -106,19 +106,19 @@ definitions:
   review:
     status: draft
 - id: forge.profile-lifecycle.profile-cli-has-only-the-five-builtin-operations
-  title: Profile cli has only the five builtin operations
-  purpose: Profile cli has only the five builtin operations.
+  title: Check profile operations and read-only selection queries
+  purpose: Limit management and selection to the built-in profiles.
   binding:
     adapter: pytest
-    selector: tests/test_profile_lifecycle.py::test_profile_cli_has_only_the_five_builtin_operations
+    selector: tests/test_profile_lifecycle.py::test_profile_cli_limits_operations_to_builtin_profiles
   scenario:
     inputs:
       environment: Disposable local prefixes, fake native tools or offline installer
         wheels.
-    action: Exercise profile cli has only the five builtin operations.
+    action: List and inspect profiles in an empty home and try removed or custom operations.
   criteria:
   - id: behavior
-    expected: Profile cli has only the five builtin operations.
+    expected: List and show agree on four profiles, current has no selection and the home stays absent.
     verification: automated
   failure_meaning: Profile lifecycle, installer separation or shell ownership regressed.
   limitations:

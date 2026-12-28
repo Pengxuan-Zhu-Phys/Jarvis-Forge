@@ -27,7 +27,7 @@ from .environment_registry import show as registered_environment
 from .package_operations import run_command, verified_archive
 from .build_names import app_name
 from .paths import object_path, record_path, named_path, semantic_name
-from .storage import ForgeError, ForgeHome, digest, file_record, fingerprint, identifier, new_id, now, read_json, write_json, write_text
+from .storage import ForgeError, ForgeHome, digest, file_record, fingerprint, identifier, new_id, now, read_json, write_request, write_json, write_text
 from .recipe_values import UniqueLoader, expand
 
 
@@ -725,7 +725,7 @@ def execute(home, reference=None, *, parameters=None, environment_name=None, job
         state_path = directory / "graph.lock.json"
         state = read_json(state_path) if resume and state_path.exists() else {"schema_version": 1, "nodes": {}}
         if not resume:
-            write_json(directory / "request.json", request)
+            write_request(directory, request)
             write_json(directory / "graph.json", selected_graph)
         attempts = directory / "attempts" / new_id("attempt", root=directory / "attempts")
         attempts.mkdir(parents=True)

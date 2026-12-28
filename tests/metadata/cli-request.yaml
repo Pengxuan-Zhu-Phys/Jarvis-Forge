@@ -1,0 +1,159 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: cli
+  preconditions: Use isolated home directories and local fixtures.
+definitions:
+- id: forge.cli.preview-rejected-before-callbacks
+  title: Reject unsupported previews before dispatch
+  purpose: Reject unsupported previews before dispatch.
+  binding:
+    adapter: pytest
+    selector: tests/test_cli_request.py::test_preview_rejected_before_callbacks
+  scenario:
+    inputs:
+      request: A command without a preview option
+    action: Request a preview before and after the command, across the argument separator and from YAML.
+  criteria:
+  - id: contract
+    expected: Every unsupported preview exits with a usage error before opening a Forge home.
+    verification: automated
+  failure_meaning: The CLI may select or execute work inconsistent with the supplied request.
+  limitations:
+  - Local fixtures do not exercise live schedulers or real package installation.
+  review:
+    status: draft
+- id: forge.cli.project-preview-and-selection
+  title: Preserve the effective record request
+  purpose: Preserve the effective record request.
+  binding:
+    adapter: pytest
+    selector: tests/test_cli_request.py::test_project_preview_and_selection
+  scenario:
+    inputs:
+      request: A verification record with two selected cases
+    action: Replace the plan and case list, preview, execute a diagnostic case and remove the invocation file.
+  criteria:
+  - id: contract
+    expected: Preview matches explicit CLI selection and show retrieves the original parameters without granting acceptance.
+    verification: automated
+  failure_meaning: The CLI may select or execute work inconsistent with the supplied request.
+  limitations:
+  - Local fixtures do not exercise live schedulers or real package installation.
+  review:
+    status: draft
+- id: forge.cli.suite-replay-and-output-mode
+  title: Keep suite invocation provenance
+  purpose: Keep suite invocation provenance.
+  binding:
+    adapter: pytest
+    selector: tests/test_cli_request.py::test_suite_replay_and_output_mode
+  scenario:
+    inputs:
+      request: A small local command suite and a configured Forge home
+    action: Load the suite and JSON mode from YAML and inspect the completed run.
+  criteria:
+  - id: contract
+    expected: The invocation digest and effective parameters survive archival and the JSON output is a single object.
+    verification: automated
+  failure_meaning: The CLI may select or execute work inconsistent with the supplied request.
+  limitations:
+  - Local fixtures do not exercise live schedulers or real package installation.
+  review:
+    status: draft
+- id: forge.cli.profiles-and-aliases
+  title: Keep existing profile selectors usable
+  purpose: Keep existing profile selectors usable.
+  binding:
+    adapter: pytest
+    selector: tests/test_cli_request.py::test_profiles_and_aliases
+  scenario:
+    inputs:
+      request: The Forge checker and an empty Forge home
+    action: Compare software profile queries and the legacy and current checker selectors.
+  criteria:
+  - id: contract
+    expected: Both names select the same plan and the saved profile is unchanged.
+    verification: automated
+  failure_meaning: The CLI may select or execute work inconsistent with the supplied request.
+  limitations:
+  - Local fixtures do not exercise live schedulers or real package installation.
+  review:
+    status: draft
+- id: forge.cli.invalid-invocations-fail-closed
+  title: Reject malformed CLI configuration
+  purpose: Reject malformed CLI configuration.
+  binding:
+    adapter: pytest
+    selector: tests/test_cli_request.py::test_invalid_invocations_fail_closed
+  scenario:
+    inputs:
+      request: Invalid aliases, types, duplicate keys, commands and ranges
+    action: Try each invalid invocation in an isolated home.
+  criteria:
+  - id: contract
+    expected: Each error precedes execution and gives a usage error.
+    verification: automated
+  failure_meaning: The CLI may select or execute work inconsistent with the supplied request.
+  limitations:
+  - Local fixtures do not exercise live schedulers or real package installation.
+  review:
+    status: draft
+- id: forge.cli.config-boundaries
+  title: Respect explicit configuration boundaries
+  purpose: Respect explicit configuration boundaries.
+  binding:
+    adapter: pytest
+    selector: tests/test_cli_request.py::test_config_boundaries
+  scenario:
+    inputs:
+      request: Conflicting targets and boolean overrides, aliases, omitted files and an argv separator
+    action: Resolve configuration separately from help and positional data.
+  criteria:
+  - id: contract
+    expected: No accidental dispatch or leaked invocation context occurs.
+    verification: automated
+  failure_meaning: The CLI may select or execute work inconsistent with the supplied request.
+  limitations:
+  - Local fixtures do not exercise live schedulers or real package installation.
+  review:
+    status: draft
+- id: forge.cli.all-registered-options-bind-to-their-parameters
+  title: Map every public leaf option
+  purpose: Map every public leaf option.
+  binding:
+    adapter: pytest
+    selector: tests/test_cli_request.py::test_all_registered_options_bind_to_their_parameters
+  scenario:
+    inputs:
+      request: The installed Typer command tree
+    action: Bind each visible long option to its owning parameter.
+  criteria:
+  - id: contract
+    expected: Flags, values and repeatable options retain their declared shape.
+    verification: automated
+  failure_meaning: The CLI may select or execute work inconsistent with the supplied request.
+  limitations:
+  - Local fixtures do not exercise live schedulers or real package installation.
+  review:
+    status: draft
+- id: forge.cli.environment-request
+  title: Apply configured environment install options
+  purpose: Test repeated arguments, typed switches and CLI overrides across installation requests.
+  binding:
+    adapter: pytest
+    selector: tests/test_cli_request.py::test_environment_install_uses_frozen_options
+  scenario:
+    inputs:
+      request: A software profile, two recipe references, a root selection and a preview switch
+    action: Capture two install requests with and without explicit overrides.
+  criteria:
+  - id: contract
+    expected: The backend receives the selected values and preview mode without creating a user home.
+    verification: automated
+  failure_meaning: Installation options can diverge between YAML and CLI.
+  limitations:
+  - The installer is a test double.
+  review:
+    status: draft

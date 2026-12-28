@@ -206,7 +206,7 @@ def run(ctx: typer.Context, name: Optional[str] = typer.Argument(None, metavar="
         case: list[str] = typer.Option([], "--case"),
         env: Optional[str] = typer.Option(None, "--env"),
         jobs: int = typer.Option(1, "--jobs", "-j", min=1, max=8),
-        fresh: bool = typer.Option(False, "--fresh"),
+        fresh: bool = typer.Option(False, "--redo", "--fresh", help="Recompute selected work."),
         plan: Optional[str] = typer.Option(None, "--plan"),
         request_id: Optional[str] = typer.Option(None, "--request-id"),
         no_install: bool = typer.Option(False, "--no-install"),

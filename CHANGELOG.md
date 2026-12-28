@@ -4,6 +4,8 @@
 
 ### Added
 
+- Use `jforge --config FILE` to load a command, arguments and options from YAML. Explicit command-line options override the file. Configured runs retain the effective parameters and file digest for review.
+- `profile list` and `profile current` expose the existing profile inventory and saved selection. Test and benchmark commands accept `--plan` alongside their existing plan selectors. Test and playlist runs accept `--redo`. Benchmark runs accept `--no-install`.
 - Full checker plans can travel with a verified source archive and their declared external fixtures. The HEP example checks both the project and the original checker receipts for acceptance and release.
 - Pytest groups can use `isolate: workspace` to write logs in a private directory while importing the reviewed source.
 - The CI comparison tool checks the same test card, input hashes, executed steps and individual pytest cases across local, cluster and GitHub Actions runs.
@@ -11,6 +13,7 @@
 
 ### Fixed
 
+- Unsupported `--dry-run` requests now exit with code 2 before execution, including when the flag precedes the command. Invalid global software profile names are rejected before a test can start.
 - Scientific validation closes scan log files before removing temporary data on shared filesystems and checks installed code and data against the reviewed package.
 - Test runs can read a Git project's version on Python 3.10.
 - Slurm watchers now allow shared storage to catch up with a completed job. When evidence remains unavailable, the job can be checked again without resubmitting it.

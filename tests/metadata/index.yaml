@@ -42,3 +42,4 @@ documents:
 - verification-phase-c.yaml
 - verification-phase-d.yaml
 - verification-phase-e.yaml
+- cli-request.yaml

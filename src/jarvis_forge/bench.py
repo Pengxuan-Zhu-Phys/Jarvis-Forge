@@ -27,7 +27,7 @@ from packaging.version import Version
 from . import __version__, app_dependencies, bench_cards, bench_project, builds, cmake, env_runtime
 from .build_names import app_name
 from .paths import record_path, named_path, logical_name, temporary_directory
-from .storage import ForgeError, digest, identifier, new_id, now, read_json, write_json, write_text
+from .storage import ForgeError, digest, identifier, new_id, now, read_json, write_request, write_json, write_text
 from .recipe_values import UniqueLoader
 
 
@@ -123,7 +123,7 @@ def run(home, path, *, profile=None, cases=(), tags=(), jobs=1, redo=(), keep=()
         directory.mkdir(parents=True)
         request = _request(prepared, run_id, jobs=jobs, executor=executor, cases=selected_cases, tags=selected_tags)
         request.update(_link_project_run(directory, prepared["card"].get("project")))
-        write_json(directory / "request.json", request)
+        write_request(directory, request)
         write_json(directory / "bench.json", {**request, "card_snapshot": prepared["card"]["sha256"]})
         write_json(directory / "plan.json", _plan_view(prepared))
         write_json(directory / "result.json", {**request, "status": "running"})

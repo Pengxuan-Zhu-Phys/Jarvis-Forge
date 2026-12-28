@@ -18,7 +18,7 @@ from .environment import VARIABLES, probe_command
 from .environment_registry import verify as verify_environment
 from .paths import named_path
 from .process_groups import stop as _stop
-from .storage import ForgeError, ForgeHome, digest, new_id, now, read_json, write_json
+from .storage import ForgeError, ForgeHome, digest, new_id, now, read_json, write_request, write_json
 from .suite import load_suite, make_plan
 
 
@@ -48,7 +48,7 @@ def execute(home: ForgeHome, suite_path: Path, progress=None, *, environment_nam
                "host_id": config["host_id"], "hostname": socket.gethostname(),
                "forge_version": __version__, "started_at": now(),
                "suite_path": str(suite_path.resolve()), "invocation_cwd": str(Path.cwd())}
-    write_json(run_dir / "request.json", request)
+    write_request(run_dir, request)
     records = []
     result = {**request, "status": "running", "steps": records, "path": str(run_dir)}
     write_json(run_dir / "result.json", result)

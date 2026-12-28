@@ -28,7 +28,7 @@ try:
 except ImportError:
     from click import ClickException
 
-from . import __version__
+from . import __version__, cli_request
 from .presentation import render, line, error as render_error
 from .comparison import compare
 from .environment import inspect_environment
@@ -44,7 +44,8 @@ app = typer.Typer(add_completion=False, pretty_exceptions_enable=False,
                   context_settings={"help_option_names": ["-h", "--help"]},
                   help="Prepare user environments and run scientific software.\n\n"
                        "Environment: jforge profile, jforge apt, jforge build, jforge env.\n"
-                       "Acceptance: jforge test, jforge bench, jforge suite, jforge playlist.\n"
+                       "Verification: jforge validate, check, run, status and compare.\n"
+                       "Acceptance: jforge test, bench, suite and playlist.\n"
                        "Runs: jforge history, jforge show, jforge logs.\n"
                        "Setup: jforge init, jforge doctor, jforge shell-init.\n\n"
                        "Command help: jforge COMMAND -h")
@@ -76,6 +77,8 @@ def emit(ctx: typer.Context, command: str, *, ok=True, **values):
     from . import install_log
 
     result = {"ok": ok, "command": command, **values}
+    if invocation := cli_request.receipt():
+        result["request_invocation" if "invocation" in result else "invocation"] = invocation
     if not ok and not isinstance(result.get("error"), dict):
         result["error"] = {"type": "VerificationFailed", "hint": None,
                            "message": str(result.get("error") or
@@ -98,22 +101,27 @@ def emit(ctx: typer.Context, command: str, *, ok=True, **values):
 def root(ctx: typer.Context,
          home: Optional[str] = typer.Option(None, "--home", help="Use this Forge user directory; init remembers it.", metavar="<path>"),
          as_json: bool = typer.Option(False, "--json", help="Output one JSON object."),
-         profile: Optional[str] = typer.Option(None,"--profile",help="Operate on this project profile without changing the default."),
+         config_file: Optional[Path] = typer.Option(None, "--config", help="Read a command, arguments and options from a YAML file."),
+         profile_name: Optional[str] = typer.Option(None,"--profile",help="Select a software profile without changing the default."),
          yes: bool = typer.Option(False,"--yes","-y",help="Confirm the displayed changes."),
-         dry_run: bool = typer.Option(False,"--dry-run",help="Compute the plan without changing installed software."),
+         dry_run: bool = typer.Option(False,"--dry-run",help="Preview a supported command without executing it."),
          version: bool = typer.Option(False, "--version", "-v", help="Show the version and exit.", is_eager=True),
          verbose: bool = typer.Option(False, "--verbose", help="Show commands and raw installation output alongside the package plan."),
          debug: bool = typer.Option(False, "--debug", "-d", help="Show diagnostic tracebacks.")):
-    ctx.obj = Settings(home, as_json, verbose=verbose or debug,profile_name=profile,yes=yes,dry_run=dry_run)
+    ctx.obj = Settings(home, as_json, verbose=verbose or debug,profile_name=profile_name,yes=yes,dry_run=dry_run)
     if version:
         if as_json:
             emit(ctx, "version", name="Jarvis-Forge", version=__version__)
         else:
             print(f"Jarvis-Forge {__version__}")
         raise typer.Exit()
-    if profile:
+    if profile_name:
         from .apt_profiles import PROFILE_OVERRIDE
-        token=PROFILE_OVERRIDE.set(identifier(profile))
+        from .unified_profiles import presets
+        if profile_name not in presets():
+            raise ForgeError(f"Unknown software profile: {profile_name}.",
+                             hint="Use jforge profile list for software or --plan NAME for a test plan.")
+        token=PROFILE_OVERRIDE.set(identifier(profile_name))
         ctx.call_on_close(lambda:PROFILE_OVERRIDE.reset(token))
     if ctx.invoked_subcommand is None:
         if as_json:
@@ -464,7 +472,7 @@ def _globals(argv: list[str]) -> list[str]:
     while index<len(argv):
         arg=argv[index]
         if arg=='--':rest.extend(argv[index:]);break
-        if arg in {'--json','--debug','-d','--verbose','--version','-v','-V'} or native and arg in {'--yes','-y','--dry-run'}:
+        if arg in {'--json','--debug','-d','--verbose','--version','-v','-V','--dry-run'} or native and arg in {'--yes','-y'}:
             common.append('--version' if arg=='-V' else arg)
         elif arg=='--home' or software and arg=='--profile':
             if index+1>=len(argv) or argv[index+1].startswith('-'):raise ForgeError(f'{arg} requires a value.')
@@ -514,17 +522,33 @@ def main(argv: Optional[list[str]] = None, prog: str = "jforge") -> int:
     options = args[:args.index("--")] if "--" in args else args
     as_json = "--json" in options
     debug = "--debug" in options or "-d" in options
+    active = cli_request.current.set(None)
     try:
         token = help_requested.set(any(flag in options for flag in ("-h", "--help")))
         try:
+            request, args = cli_request.read(args)
+            tree = typer.main.get_command(app) if request or "--dry-run" in options else None
+            invoke = tree.main if tree is not None else app
+            if request:
+                cli_request.current.set(request)
+                for section in ("options", "globals"):
+                    supplied = request.data.get(section)
+                    if isinstance(supplied, dict):
+                        as_json = as_json or supplied.get("json") is True
+                        debug = debug or supplied.get("debug") is True
+                args = cli_request.select_command(tree, args, request)
             resolved=_globals(args)
             _reject_replaced(resolved[:resolved.index("--")] if "--" in resolved else resolved)
+            defaults = cli_request.defaults(tree, resolved, request)
+            if request:
+                as_json = "--json" in options or defaults.get("as_json", False)
+                debug = any(flag in options for flag in ("-d", "--debug")) or defaults.get("debug", False)
             if as_json:
                 # Some Typer versions print implicit group help before raising a usage error.
                 # Keep one machine-readable response even for help and parser failures.
                 with redirect_stdout(StringIO()) as output:
                     try:
-                        result = app(args=resolved, prog_name=prog, standalone_mode=False)
+                        result = invoke(args=resolved, prog_name=prog, standalone_mode=False, default_map=defaults)
                     except ClickException:
                         if not output.getvalue().strip().startswith("Usage:"):
                             raise
@@ -535,8 +559,9 @@ def main(argv: Optional[list[str]] = None, prog: str = "jforge") -> int:
                 else:
                     sys.stdout.write(text)
             else:
-                result = app(args=resolved, prog_name=prog, standalone_mode=False)
+                result = invoke(args=resolved, prog_name=prog, standalone_mode=False, default_map=defaults)
         finally:
+            cli_request.current.reset(active)
             help_requested.reset(token)
         return result if isinstance(result, int) else 0
     except typer.Exit as exc:

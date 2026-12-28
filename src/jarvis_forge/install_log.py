@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+import json
 import os
 import shlex
 import sys
@@ -58,6 +59,9 @@ def recording(ctx, command, *, dry_run=False):
         token = _current.set(log)
         try:
             note(f"Starting jforge {command}")
+            from .cli_request import receipt
+            if invocation := receipt():
+                note(json.dumps({"invocation": invocation}, ensure_ascii=False))
             if not ctx.obj.as_json:
                 print("Follow: tail -f " + shlex.quote(str(file)), file=sys.stderr, flush=True)
             yield

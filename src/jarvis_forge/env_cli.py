@@ -492,7 +492,8 @@ def current_environment(ctx: typer.Context,
 
 @app.command("use")
 def use(ctx: typer.Context,
-        name: str = typer.Argument(..., help="Environment to load: default, a recipe environment or a script.", metavar="<name>")):
+        name: str = typer.Argument(..., help="Environment to load: default, a recipe environment or a script.", metavar="<name>"),
+        dry_run: bool = typer.Option(False, "--dry-run", help="Preview the selection without switching.")):
     """Save the environment new shells load. The Forge hook also loads it in this shell."""
     from .apt_profiles import PROFILE_OVERRIDE
     from .unified_profiles import selection
@@ -502,6 +503,7 @@ def use(ctx: typer.Context,
         row = selection(home)
         if not row or row["id"] != ctx.obj.profile_name:
             raise ForgeError("env use works in the selected profile only.", hint=f"jforge profile use {ctx.obj.profile_name}")
+    dry_run = _dry(ctx, dry_run)
     token = PROFILE_OVERRIDE.set(None)
     try:
         record = show(home, name, strict=True)
@@ -513,23 +515,25 @@ def use(ctx: typer.Context,
         else:
             def check():
                 show(home, "script:" + record["name"], strict=True)
-        if not ctx.obj.dry_run:
+        if not dry_run:
             instances.choose(home, record["kind"], record["name"], check=check)
     finally:
         PROFILE_OVERRIDE.reset(token)
-    emit(ctx, "env use", selected=record["name"], kind=record["kind"], profile=record.get("profile"), dry_run=ctx.obj.dry_run,
+    emit(ctx, "env use", selected=record["name"], kind=record["kind"], profile=record.get("profile"), dry_run=dry_run,
          path=record.get("entry") or record["activation"], description=record.get("description"),
-         shell=_shell_effect(ctx, applies=not ctx.obj.dry_run))
+         shell=_shell_effect(ctx, applies=not dry_run))
 
 
 @app.command("detach")
-def detach_environment(ctx: typer.Context):
+def detach_environment(ctx: typer.Context,
+                       dry_run: bool = typer.Option(False, "--dry-run", help="Preview unloading the environment.")):
     """Unload the selected environment. The environment files stay in place."""
     previous, _ = _choice(ctx)
-    if not ctx.obj.dry_run:
+    dry_run = _dry(ctx, dry_run)
+    if not dry_run:
         instances.choose(ctx.obj.home, "detached")
-    emit(ctx, "env detach", detached=True, previous=previous["name"], dry_run=ctx.obj.dry_run,
-         shell=_shell_effect(ctx, applies=not ctx.obj.dry_run))
+    emit(ctx, "env detach", detached=True, previous=previous["name"], dry_run=dry_run,
+         shell=_shell_effect(ctx, applies=not dry_run))
 
 
 @app.command("drop")

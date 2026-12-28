@@ -88,6 +88,18 @@ def write_json(path: Path, value: dict) -> None:
         Path(name).unlink(missing_ok=True)
 
 
+def record_invocation(directory: Path):
+    """Keep CLI provenance out of the sealed plan, inputs and reusable evidence."""
+    from .cli_request import receipt
+    if data := receipt():
+        write_json(directory / "invocation.json", data)
+
+
+def write_request(directory: Path, request: dict):
+    record_invocation(directory)
+    write_json(directory / "request.json", request)
+
+
 def write_text(path: Path, content: str, *, mode: int = 0o600) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=".write-")
@@ -219,6 +231,9 @@ class ForgeHome:
     def show(self, run_id: str) -> dict:
         path = self.run_path(run_id)
         request = read_json(path / "request.json")
+        invocation = path / "invocation.json"
+        if invocation.is_file() and not invocation.is_symlink():
+            request["invocation"] = read_json(invocation)
         final = path / "result.json"
         return {**request, **(read_json(final) if final.exists() else
                               {"status": "unknown", "reason": "No final result recorded."}),

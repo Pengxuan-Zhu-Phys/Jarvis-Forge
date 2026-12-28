@@ -113,7 +113,7 @@ def load_yaml(path: Path, *, logical_path: str | None = None, limits=None) -> Do
     return load_yaml_bytes(raw, logical, limits=limits)
 
 
-def load_yaml_bytes(raw: bytes, logical: str, limits=None) -> Document:
+def load_yaml_bytes(raw: bytes, logical: str, limits=None, *, quoted_keys=_QUOTED_KEYS) -> Document:
     """Parse YAML bytes. ``logical`` is the only path stored on the document."""
     diagnostics = Diagnostics()
     if raw.startswith(b"\xef\xbb\xbf"):
@@ -139,6 +139,7 @@ def load_yaml_bytes(raw: bytes, logical: str, limits=None) -> Document:
     try:
         try:
             loader = StrictLoader(text)
+            loader.quoted_keys = quoted_keys
         except yaml.reader.ReaderError as exc:
             raise _control_error(exc, logical, text) from None
         loader.name = logical
@@ -355,7 +356,7 @@ def _mapping(loader, node, pointer, locations, stack, logical, diagnostics, *,
             diagnostics.add("yaml.duplicate-key", f"Duplicate YAML key: {key}",
                             Location(logical, *_span(key_node), child))
             continue
-        if key in _QUOTED_KEYS and isinstance(value_node, yaml.ScalarNode) and value_node.style is None:
+        if key in loader.quoted_keys and isinstance(value_node, yaml.ScalarNode) and value_node.style is None:
             diagnostics.add(
                 "yaml.unquoted-revision",
                 f"{key} must be a quoted string.",

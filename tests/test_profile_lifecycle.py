@@ -100,14 +100,20 @@ def test_native_plans_display_and_execute_without_prompt(monkeypatch, capsys):
     assert "[Y/n]" not in output and "--yes" not in output
 
 
-def test_profile_cli_has_only_the_five_builtin_operations(tmp_path, capsys):
+def test_profile_cli_limits_operations_to_builtin_profiles(tmp_path, capsys):
     from jarvis_forge.profile_cli import app
 
-    assert {command.name for command in app.registered_commands} == {"check", "create", "use", "show", "remove"}
+    assert {command.name for command in app.registered_commands} == {
+        "check", "create", "use", "show", "remove", "list", "current"}
     home = tmp_path / "absent"
     args = ["--home", str(home), "--json", "profile"]
     assert main([*args, "show"]) == 0
-    assert {row["id"] for row in json.loads(capsys.readouterr().out)["instances"]} == {"ubuntu22", "ubuntu24", "ubuntu26", "macos"}
+    rows = json.loads(capsys.readouterr().out)["instances"]
+    assert {row["id"] for row in rows} == {"ubuntu22", "ubuntu24", "ubuntu26", "macos"}
+    assert main([*args, "list"]) == 0
+    assert json.loads(capsys.readouterr().out)["instances"] == rows
+    assert main([*args, "current"]) == 0
+    assert json.loads(capsys.readouterr().out)["profile"] is None
     for removed in (["export", "ubuntu24"], ["create", "ubuntu24", "--platform", "ubuntu24"],
                     ["create", "custom-name"]):
         assert main([*args, *removed]) == 2

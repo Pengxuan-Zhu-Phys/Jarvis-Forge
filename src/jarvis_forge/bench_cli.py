@@ -46,7 +46,7 @@ def validate(ctx: typer.Context, card: Optional[str] = typer.Argument(None, help
 @app.command()
 def plan(ctx: typer.Context,
          card: Optional[str] = typer.Argument(None, help="Bench card or registered entrypoint.", metavar="<card>"),
-         profile: Optional[str] = typer.Option(None, "--profile", help="Select a named profile.", metavar="<name>"),
+         profile: Optional[str] = typer.Option(None, "--plan", "--profile", help="Select a named plan.", metavar="<name>"),
          case: list[str] = typer.Option([], "--case", help="Select case names or globs.", metavar="<id>"),
          tag: list[str] = typer.Option([], "--tag", help="Select cases with any of these tags.", metavar="<tag>"),
          redo: list[str] = typer.Option([], "--redo", help="Plan this step as if reuse were off.", metavar="<step>"),
@@ -69,11 +69,11 @@ def prefetch(ctx: typer.Context, card: Optional[str] = typer.Argument(None, help
 @app.command()
 def run(ctx: typer.Context,
         card: Optional[str] = typer.Argument(None, help="Bench card or registered entrypoint.", metavar="<card>"),
-        profile: Optional[str] = typer.Option(None, "--profile", help="Select a named profile.", metavar="<name>"),
+        profile: Optional[str] = typer.Option(None, "--plan", "--profile", help="Select a named plan.", metavar="<name>"),
         case: list[str] = typer.Option([], "--case", help="Select case names or globs.", metavar="<id>"),
         tag: list[str] = typer.Option([], "--tag", help="Select cases with any of these tags.", metavar="<tag>"),
         jobs: int = typer.Option(1, "--jobs", "-j", min=1, help="Concurrent local tasks, counted in cores.", metavar="<n>"),
-        no_build: bool = typer.Option(False, "--no-build", help="Reuse installed software and do not build."),
+        no_build: bool = typer.Option(False, "--no-install", "--no-build", help="Reuse installed software and do not build."),
         redo: list[str] = typer.Option([], "--redo", help="Run this step again and replace its results.", metavar="<step>"),
         keep: list[str] = typer.Option([], "--keep", help="Keep old results when inputs differ.", metavar="<step>"),
         verify: Optional[str] = typer.Option(None, "--verify", help="Recheck output checksums. Only 'full' is accepted.", metavar="<full>"),
@@ -98,7 +98,7 @@ def run(ctx: typer.Context,
 def verify(ctx: typer.Context,
            card: Path = typer.Argument(..., help="Bench card.", metavar="<card>"),
            step: str = typer.Option(..., "--step", help="Re-run this step's verify command.", metavar="<step>"),
-           profile: Optional[str] = typer.Option(None, "--profile", help="Select a named profile.", metavar="<name>"),
+           profile: Optional[str] = typer.Option(None, "--plan", "--profile", help="Select a named plan.", metavar="<name>"),
            case: list[str] = typer.Option([], "--case", help="Select case names or globs.", metavar="<id>"),
            env: Optional[str] = typer.Option(None, "--env", help="Use this registered environment.", metavar="<name>")):
     """Re-run verify on finished results. Failures are generated again on the next run."""
@@ -110,7 +110,7 @@ def verify(ctx: typer.Context,
 @app.command()
 def status(ctx: typer.Context,
            target: Optional[str] = typer.Argument(None, help="Run ID or bench card. Defaults to the project main card.", metavar="<run_or_card>"),
-           profile: Optional[str] = typer.Option(None, "--profile", help="Read the gate for this profile of a card.", metavar="<name>"),
+           profile: Optional[str] = typer.Option(None, "--plan", "--profile", help="Read the gate for this plan.", metavar="<name>"),
            env: Optional[str] = typer.Option(None, "--env", help="Require this registered environment.", metavar="<name>")):
     """Show one run, or tell whether a card profile meets its gate."""
     if target is None or profile or target.endswith((".yaml", ".yml")) or Path(target).expanduser().exists():
@@ -237,7 +237,7 @@ def data_prune(ctx: typer.Context,
 def history(ctx: typer.Context,
             card: Optional[str] = typer.Option(None, "--card", help="Filter by card name.", metavar="<name>"),
             case: Optional[str] = typer.Option(None, "--case", help="Filter by case name.", metavar="<id>"),
-            profile: Optional[str] = typer.Option(None, "--profile", help="Filter by profile.", metavar="<name>")):
+            profile: Optional[str] = typer.Option(None, "--plan", "--profile", help="Filter by plan.", metavar="<name>")):
     """List bench runs, newest first."""
     from .cli import emit
     rows = bench.history(ctx.obj.home, card=card, case=case, profile=profile)

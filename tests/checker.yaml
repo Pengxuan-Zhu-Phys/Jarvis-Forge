@@ -59,6 +59,7 @@ groups:
   - src/jarvis_forge/install_log.py
   - src/jarvis_forge/cmake_progress.py
   - src/jarvis_forge/cli.py
+  - src/jarvis_forge/cli_request.py
   - src/jarvis_forge/env_presentation.py
   - tests/test_install_progress.py
   - tests/metadata/package-progress.yaml
@@ -145,6 +146,7 @@ groups:
   - tests/metadata/reports.yaml
   - tests/test_test_reports.py
   - src/jarvis_forge/cli.py
+  - src/jarvis_forge/cli_request.py
   - src/jarvis_forge/presentation.py
   - src/jarvis_forge/cmake.py
   - src/jarvis_forge/builds.py
@@ -179,6 +181,7 @@ groups:
   - src/jarvis_forge/build_tool_reuse.py
   - src/jarvis_forge/install_log.py
   - src/jarvis_forge/cli.py
+  - src/jarvis_forge/cli_request.py
   - src/jarvis_forge/toolchains.py
   - tests/test_build_tool_reuse.py
   - src/jarvis_forge/unified_profiles.py
@@ -364,6 +367,7 @@ groups:
   - src/jarvis_forge/apt_cli.py
   - src/jarvis_forge/build_cli.py
   - src/jarvis_forge/cli.py
+  - src/jarvis_forge/cli_request.py
   skip_allow: []
 - id: acceptance-history
   match:
@@ -420,15 +424,21 @@ groups:
 - id: cli
   match:
   - tests/test_cli.py
+  - tests/test_cli_request.py
   - tests/test_presentation.py
   inputs:
   - src/jarvis_forge/*cli.py
+  - src/jarvis_forge/cli_request.py
   - src/jarvis_forge/install_log.py
   - src/jarvis_forge/cmake_progress.py
   - src/jarvis_forge/presentation.py
   - src/jarvis_forge/env_presentation.py
   - src/jarvis_forge/__init__.py
   - tests/test_cli.py
+  - tests/test_cli_request.py
+  - tests/metadata/cli-request.yaml
+  - src/jarvis_forge/verification/yamlutil.py
+  - examples/forge-validation/**/*.yaml
   - src/jarvis_forge/paths.py
   - src/jarvis_forge/storage.py
   - src/jarvis_forge/package_operations.py
@@ -486,6 +496,7 @@ groups:
   - envs/release.json
   - envs/*.yaml
   - src/jarvis_forge/cli.py
+  - src/jarvis_forge/cli_request.py
   - src/jarvis_forge/presentation.py
   - src/jarvis_forge/testing.py
   - src/jarvis_forge/checker.py
@@ -715,6 +726,7 @@ groups:
   - tests/profile_fixtures.py
   - tests/test_env_catalog.py
   - src/jarvis_forge/cli.py
+  - src/jarvis_forge/cli_request.py
   - src/jarvis_forge/verification_cli.py
   - tests/conftest.py
   - MANIFEST.in

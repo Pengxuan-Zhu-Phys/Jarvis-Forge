@@ -24,7 +24,7 @@ import xml.etree.ElementTree as ET
 from . import __version__, builds, checker, cmake, testing, testing_evidence
 from .package_operations import run_command
 from .paths import record_path, named_path
-from .storage import ForgeError, digest, identifier, new_id, now, read_json, write_json
+from .storage import ForgeError, digest, identifier, new_id, now, read_json, write_request, write_json
 
 
 EXECUTOR = 2  # Bump when argv assembly or evidence parsing changes what a passed slot means.
@@ -674,7 +674,7 @@ class _CardRun:
             "host": {"host_id": self.config["host_id"], "platform": f"{platform.system().lower()}-{platform.machine()}"},
             "environment": None, "source": identity, "packages_digest": None, "started_at": now()}
         self._note_features()
-        write_json(directory / "request.json", self.request)
+        write_request(directory, self.request)
         (directory / "checker.yaml").write_text(card["text"])
         self.result = {**self.request, "path": str(directory), "status": "running", "steps": [], "warnings": []}
         write_json(directory / "result.json", self.result)

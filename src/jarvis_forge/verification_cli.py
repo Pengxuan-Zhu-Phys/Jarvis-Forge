@@ -235,7 +235,7 @@ def run(ctx: typer.Context,
         detach: bool = typer.Option(False, "--detach", help="Return after Slurm confirms submission."),
         redo: bool = typer.Option(False, "--redo", "--full", help="Execute producers again instead of reusing previous results."),
         resume: Optional[str] = typer.Option(None, "--resume", help="Continue one frozen run.", metavar="<id>")):
-    """Prepare and run a record or playlist."""
+    """Prepare and run a record or playlist. Use status to verify formal acceptance."""
     dry = dry_run or ctx.obj.dry_run
     if expected is not None:
         if not plan or any((case, tag, feature, feature_set, batch, acceptance_id, resume, detach)):

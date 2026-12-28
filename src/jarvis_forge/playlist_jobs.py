@@ -15,7 +15,7 @@ from urllib.parse import quote
 from . import env_runtime, playlist_collections as collections, playlist_commands, playlist_library as library, testing
 from .builds import file_lock
 from .paths import named_path
-from .storage import ForgeError, ForgeHome, digest, fingerprint, identifier, new_id, now, read_json, write_json
+from .storage import ForgeError, ForgeHome, digest, fingerprint, identifier, new_id, now, read_json, write_request, write_json
 
 
 ACTIVE = {"queued", "running"}
@@ -109,7 +109,7 @@ def _submit(home, selected, *, name=None, cases=(), jobs=1, environment=None, fr
                           "title": by_id[case].get("title", case.rsplit("/", 1)[1]),
                           "status": "queued", "unit": index}
                          for index, unit in enumerate(units) for case in unit["cases"]]}
-    write_json(directory / "request.json", {"units": units, "jobs": jobs, "fresh": fresh})
+    write_request(directory, {"units": units, "jobs": jobs, "fresh": fresh})
     write_json(directory / "state.json", initial)
     from .test_report_commands import prepare
     prepare(home, directory, initial, units)

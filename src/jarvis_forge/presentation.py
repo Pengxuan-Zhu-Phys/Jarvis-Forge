@@ -1245,7 +1245,10 @@ def render(console, command, values, *, verbose=False):
         package_rows(console,values['installed_instances'])
         for row in values['installed_instances']:field(console,'prefix',row['prefix'])
         return
-    if command=='profile' or command=='profile show' and values.get('view')=='list':
+    if command == 'profile current':
+        line(console, values.get('profile') or 'No profile selected.')
+        return
+    if command in {'profile', 'profile list'} or command=='profile show' and values.get('view')=='list':
         line(console,'Profiles',style='bold')
         for row in values['instances']:
             selected=' · selected' if row['id']==values.get('default') else ''
