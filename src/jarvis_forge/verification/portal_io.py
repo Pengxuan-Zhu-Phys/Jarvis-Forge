@@ -11,7 +11,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 
 from .formulas import NumericBindings
-from .paths import contained
+from .paths import contained, relative_parts
 
 
 class PortalIO:
@@ -47,13 +47,19 @@ class PortalIO:
             evaluate_expression=self.evaluate,
         )
 
-    def check(self, direction, slot, names=()):
+    def check(self, direction, slot, names=(), *, planned=False):
         """Preflight the effective adapter before starting any expensive command."""
         if direction not in ("input", "output"):
             raise ValueError(f"Invalid IO direction: {direction}")
+        def check_path(value):
+            if not planned:
+                self._path(value)
+            elif not relative_parts(value):
+                raise ValueError(f"Unsafe attempt path: {value!r}")
+
         spec = dict(slot)
         if direction == "input" and "source" in spec:
-            self._path(spec.pop("source"))
+            check_path(spec.pop("source"))
         if not isinstance(spec.get("type"), str):
             raise ValueError(f"Missing {direction} format")
         schema = self.registry.schema_for(spec["type"], direction)
@@ -64,7 +70,7 @@ class PortalIO:
             raise ValueError(
                 f"{direction} {spec.get('name')} {problem.json_path}: {problem.message}"
             )
-        self._path(spec["path"])
+        check_path(spec["path"])
         if direction == "output":
             keys = [var["name"] for var in spec.get("variables", [])]
             if len(keys) != len(set(keys)):
@@ -74,7 +80,10 @@ class PortalIO:
                 raise ValueError(f"Missing file binding for {spec['name']}")
             for var in action.get("variables", []):
                 if "expression" in var:
-                    self.evaluate.check(str(var["expression"]), names)
+                    try:
+                        self.evaluate.check(str(var["expression"]), names)
+                    except (KeyError, ValueError) as exc:
+                        raise ValueError(f"{var.get('name')}: {exc}") from exc
                 elif "value" not in var and "name" in var and var["name"] not in names:
                     raise ValueError(f"Missing input {var['name']} in {spec['name']}")
         return spec

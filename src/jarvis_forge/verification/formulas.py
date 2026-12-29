@@ -76,6 +76,7 @@ class NumericBindings:
     def __init__(self, allowed=(), *, registry=None):
         self.allowed = frozenset(allowed)
         self._registry = registry
+        self.trace = None
 
     def _resolve(self, name, argc):
         if name not in self.allowed:
@@ -91,21 +92,27 @@ class NumericBindings:
             raise ValueError(f"{name} expects {declaration.arity} arguments")
 
     def check(self, text, names):
+        variables, functions = set(), set()
+
         def visit(instruction):
             kind, target, args = instruction
+            if kind == "variable":
+                variables.add(target)
             if kind == "variable" and target not in names:
                 raise ValueError(f"Unknown expression variable: {target}")
             if kind == "call":
                 if target.partition(".")[0] in names:
                     raise ValueError(f"Expression namespace conflict: {target}")
                 self._resolve(target, len(args))
+                functions.add(target)
             for arg in args:
                 visit(arg)
 
         visit(_parse(text))
+        return sorted(variables), sorted(functions)
 
     def __call__(self, text, values):
-        self.check(text, values)
+        names, functions = self.check(text, values)
 
         def compute(instruction):
             kind, target, args = instruction
@@ -118,4 +125,7 @@ class NumericBindings:
                 return _number(self._registry.call(target, *args))
             return _number(target(*args))
 
-        return compute(_parse(text))
+        result = compute(_parse(text))
+        if self.trace is not None:
+            self.trace(text, {k: values[k] for k in names}, functions, result)
+        return result

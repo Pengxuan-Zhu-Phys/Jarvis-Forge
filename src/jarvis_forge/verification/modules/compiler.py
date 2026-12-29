@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import json
 
-from ..errors import Diagnostics, Location
+from ..errors import Diagnostics, Location, VerificationError
 from ..exprs import walk_refs
 from ..model import Boundary, Edge, Graph, Leaf, Limits, Port
-from ..modules.ports import assignable, port_from_value, resource_port, value_problems
+from ..modules.foreach import Expansion
+from ..modules.ports import assignable, resource_port, value_problems
 from ..modules.registry import Registry
 from ..scope import bind_inputs, follow_tool, formal_source, parent_scope
 
@@ -31,7 +32,6 @@ class _Builder:
         self.diagnostics = diagnostics
         self.limits = limits
         self.cases = cases
-        self.parameters = parameters
         self.resources = resources
         self.tool_ids = tool_ids
         self.leaves: dict[str, Leaf] = {}
@@ -40,9 +40,14 @@ class _Builder:
         self.scopes: dict[str, dict] = {}
         self.matrix_sites: list[tuple[str, str, Port, Location | None]] = []
         self.halted = False
+        self.expansion = Expansion(parameters, limits)
 
     def build(self) -> Graph:
-        top = self._expand(self.calls, self.registry, "", 0, {}, {}, (), None)
+        try:
+            top = self._expand(self.calls, self.registry, "", 0, {}, {}, (), None)
+        except VerificationError as exc:
+            self.diagnostics.extend(exc)
+            return self._make_graph({})
         self.scopes[""] = top
         if self.halted:
             return self._make_graph(top)
@@ -70,9 +75,12 @@ class _Builder:
         )
 
     def _expand(self, calls, registry: Registry, prefix: str, depth: int, formals, formal_ports,
-                forwards: tuple, owner: object):
+                forwards: tuple, owner: object, parents=()):
         if self.halted:
             return {}
+        calls = self.expansion.lower(calls, parents, self._public_references(owner))
+        if owner is None:
+            self.calls = calls
         nodes = {}
         for call_id, call in calls.items():
             if self.halted:
@@ -84,6 +92,11 @@ class _Builder:
                 self.diagnostics.add("graph.unknown-call", f"Unknown module type {call.type_name!r}.", where)
                 continue
             kind, left, right = resolved
+            if call.specialization:
+                right = call.specialization
+            elif kind == "leaf" and left.provider == "calculator":
+                self.diagnostics.add("graph.private", "Import a Calculator recipe to use its steps.", where)
+                continue
             if owner is not None:
                 ports = right.inputs if kind == "leaf" else left.inputs
                 call = bind_inputs(call, ports, formals, formal_ports)
@@ -136,6 +149,7 @@ class _Builder:
                     module.inputs,
                     forwards + (call.uses,),
                     module,
+                    parents + ((call.inputs, module.inputs),),
                 )
                 if self.halted:
                     break
@@ -155,20 +169,20 @@ class _Builder:
                 )
                 self.boundaries[path] = boundary
                 nodes[call_id] = ("boundary", boundary)
-                self.scopes[path] = {
-                    name: self._node_at(f"{path}/{name}")
-                    for name in module.calls
-                    if self._node_at(f"{path}/{name}") is not None
-                }
         self.scopes[prefix] = nodes
         return nodes
 
-    def _node_at(self, path: str):
-        if path in self.leaves:
-            return ("leaf", self.leaves[path])
-        if path in self.boundaries:
-            return ("boundary", self.boundaries[path])
-        return None
+    def _public_references(self, owner):
+        if owner is not None:
+            for name, (call, _port) in owner.output_from.items():
+                yield call, owner.outputs[name].location
+            return
+        for case in self.cases:
+            yield case.target, case.location
+            for expr in case.evidence:
+                yield expr.name, expr.location
+            for _, expr, _ in case.observe:
+                yield expr.name, expr.location
 
     def _check_binding(self, call, capability, owner, where):
         self._check_contract(call, capability.inputs, capability.one_of, capability.location, where)
@@ -335,7 +349,8 @@ class _Builder:
     def _check_expr(self, expr, port: Port, nodes, formals, formal_ports, formal_scope: str,
                     matrix_owner: str):
         if expr.kind == "literal":
-            self._report(value_problems(expr.value, port), expr.location, port.location)
+            self._report(value_problems(expr.value, port, parameter=expr.namespace == "parameter"),
+                         expr.location, port.location)
             return
         if expr.kind == "list":
             if port.type not in {"array", "json"}:
@@ -371,15 +386,6 @@ class _Builder:
                 if name not in seen:
                     self.diagnostics.add("graph.type", f"Missing property {name!r}.", expr.location,
                                          related=[port.location] if port.location else [])
-            return
-        if expr.namespace == "parameter":
-            if expr.name not in self.parameters:
-                self.diagnostics.add("reference.invalid", f"Unknown parameter {expr.name!r}.", expr.location)
-                return
-            value = self.parameters[expr.name]
-            producer = port_from_value(value, expr.location)
-            self._report(assignable(producer, port), expr.location, port.location)
-            self._report(value_problems(value, port), expr.location, port.location)
             return
         if expr.namespace == "resource":
             resource = self.resources.get(expr.name)

@@ -43,7 +43,8 @@ class Expr:
 
     ``kind`` is ``literal``, ``list``, ``object`` or ``ref``. A ref's
     namespace is ``parameter``, ``resource``, ``matrix``, ``repeat``,
-    ``formal`` or ``port``.
+    ``formal``, ``gather`` or ``port``. An expanded parameter item retains its
+    source name on the literal so that plan provenance includes the list.
     """
 
     kind: str
@@ -53,6 +54,7 @@ class Expr:
     name: str = ""
     port: str = ""
     location: Location | None = None
+    selectors: tuple[str | int, ...] = ()
 
 
 @dataclass
@@ -101,6 +103,9 @@ class CallSpec:
     reuse: bool | None
     location: Location | None
     scope: str
+    foreach: tuple[str, Expr] | None = None
+    batch_member: tuple[str, str, int] | None = None
+    specialization: Capability | None = None
 
 
 @dataclass

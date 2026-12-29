@@ -327,12 +327,16 @@ def _tool_signature(binding: dict):
     )
 
 
+def _resource_identity(row):
+    return row.get("digest"), (row.get("artifact") or {}).get("layout_sha256")
+
+
 def _resource_reasons(old: list, new: list) -> list[dict]:
     fresh = {item.get("id"): item for item in new}
     reasons = []
     for item in old:
         current = fresh.get(item.get("id")) or {}
-        if item.get("status") != current.get("status") or item.get("digest") != current.get("digest"):
+        if item.get("status") != current.get("status") or _resource_identity(item) != _resource_identity(current):
             reasons.append(_reason("identity.input", f"Input {item.get('id')!r} content changed."))
     return reasons
 
@@ -367,7 +371,7 @@ def _implementation_signature(implementation: dict):
 
 
 def _input_digest(plan: dict):
-    return tuple((item.get("id"), item.get("digest")) for item in plan.get("inputs") or [])
+    return tuple((item.get("id"), _resource_identity(item)) for item in plan.get("inputs") or [])
 
 
 def _binding_difference(older: dict, newer: dict, *, allow_subject_change=False) -> list[dict]:

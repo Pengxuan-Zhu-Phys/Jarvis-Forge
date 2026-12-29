@@ -1,0 +1,33 @@
+schema_version: 1
+kind: record
+name: calculator-roundtrip
+revision: "1"
+title: Bind and read back five independent input cards
+subject: {id: reader, kind: command, name: cat}
+tools:
+  transfer: {kind: command, name: cp}
+imports:
+  roundtrip: {path: recipes/roundtrip.yaml, revision: "1"}
+inputs:
+  card: {path: cards/sample.json}
+parameters:
+  jobs: [{seed: 4242}, {seed: 4243}, {seed: 4244}, {seed: 4245}, {seed: 4246}]
+modules:
+  generate:
+    type: roundtrip
+    uses: {copy: transfer, echo_file: subject}
+    inputs: {card: "${inputs.card}", jobs: "${parameters.jobs}"}
+  verify:
+    type: assert.equal
+    inputs:
+      actual: "${generate.seeds}"
+      expected: [5242, 5243, 5244, 5245, 5246]
+cases:
+  ordered:
+    title: Check the offset seeds in input order
+    target: verify
+    observe:
+      seeds: {from: "${generate.seeds}", compare: record}
+default: daily
+plans: {daily: [ordered], check: [ordered]}
+execution: {require: passed, max_concurrency: 3}

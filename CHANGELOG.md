@@ -4,7 +4,10 @@
 
 ### Added
 
+- Import a Calculator recipe from a record. Run ordered commands with separate working directories, environments, streams and time limits. Each step records its own evidence and can reuse verified outputs across runs.
 - Calculator integrations can validate scientific file bindings against Portal V2, use private templates and require named results. Numeric inputs support arithmetic and approved Jarvis-Operas functions by their full names.
+- Pass nested lists and dictionaries as record parameters. Select typed values by key and index in parameters, static composite inputs and `foreach` items.
+- Run a module once per static input with `foreach` and gather its outputs in declaration order with `${call[*].port}`. Independent members can reuse verified results after a sibling fails.
 - Use `jforge --config FILE` to load a command, arguments and options from YAML. Explicit command-line options override the file. Configured runs retain the effective parameters and file digest for review.
 - `profile list` and `profile current` expose the existing profile inventory and saved selection. Test and benchmark commands accept `--plan` alongside their existing plan selectors. Test and playlist runs accept `--redo`. Benchmark runs accept `--no-install`.
 - Full checker plans can travel with a verified source archive and their declared external fixtures. The HEP example checks both the project and the original checker receipts for acceptance and release.

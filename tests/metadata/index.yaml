@@ -31,7 +31,9 @@ documents:
 - env-runtime.yaml
 - dependency-planning.yaml
 - verification.yaml
+- verification-foreach.yaml
 - verification-portal.yaml
+- verification-calculator.yaml
 - verification-run.yaml
 - verification-deliver.yaml
 - verification-phase-a.yaml

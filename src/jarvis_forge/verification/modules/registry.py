@@ -19,7 +19,6 @@ from ..yamlutil import Document, load_yaml, load_yaml_bytes
 from .ports import build_port
 
 
-FORGE_DESCRIPTOR_ID = "jarvis_forge/verification/descriptors/forge.yaml"
 _SCHEMA_ID = re.compile(
     r"^(?P<provider>[A-Za-z][A-Za-z0-9_-]*)\.(?P<name>[A-Za-z][A-Za-z0-9_-]*)/"
     r"(?P<revision>[A-Za-z0-9][A-Za-z0-9._-]*)$"
@@ -159,6 +158,14 @@ class Registry:
         finally:
             if self._stack and self._stack[-1] == logical:
                 self._stack.pop()
+        from ..calculator.recipe import lower, specialize, STEP
+        recipe = isinstance(document.data, dict) and document.data.get("kind") == "calculator"
+        if recipe:
+            try:
+                document = lower(document)
+            except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+                self.diagnostics.add("schema.invalid", f"Invalid Calculator {logical}: {exc}", document.locate(""))
+                return
         if not validate_document(document, "module", self.diagnostics):
             return
         data = document.data
@@ -174,8 +181,19 @@ class Registry:
         local._stack = list(self._stack)
         local._stack.append(logical)
         local.load_imports(data.get("imports") or {}, document, "/imports")
+        if recipe:
+            descriptor = _load_packaged("calculator", self.diagnostics)
+            if descriptor is None:
+                return
+            local.descriptors["calculator"] = descriptor
         module = _build_module(document, logical, local, self.diagnostics)
         if module is not None:
+            if recipe:
+                for key, call in module.calls.items():
+                    base = descriptor.capabilities[call.type_name.partition(".")[2]]
+                    if call.type_name == STEP:
+                        base = specialize(base, data["modules"][key]["inputs"]["layout"])
+                    call.specialization = base
             self.modules[alias] = module
 
     def _import_depth(self) -> int:
@@ -195,19 +213,24 @@ class Registry:
 
 
 def _load_builtin(diagnostics: Diagnostics) -> Descriptor | None:
+    return _load_packaged("forge", diagnostics)
+
+
+def _load_packaged(name: str, diagnostics: Diagnostics) -> Descriptor | None:
+    logical = f"jarvis_forge/verification/descriptors/{name}.yaml"
     try:
-        raw = files("jarvis_forge").joinpath("verification/descriptors/forge.yaml").read_bytes()
+        raw = files("jarvis_forge").joinpath(f"verification/descriptors/{name}.yaml").read_bytes()
     except OSError as exc:
         diagnostics.add("schema.invalid", f"Builtin descriptor is missing: {exc}.", None)
         return None
     try:
-        document = load_yaml_bytes(raw, FORGE_DESCRIPTOR_ID)
+        document = load_yaml_bytes(raw, logical)
     except VerificationError as exc:
         diagnostics.extend(exc)
         return None
     if not validate_document(document, "descriptor", diagnostics):
         return None
-    return _build_descriptor(document, FORGE_DESCRIPTOR_ID, diagnostics)
+    return _build_descriptor(document, logical, diagnostics)
 
 
 def _reserved_aliases(descriptor: Descriptor | None) -> set[str]:
@@ -386,6 +409,11 @@ def parse_call_map(modules: dict, document: Document, pointer: str, scope: str,
             key: parse_expr(value, locator(document, f"{pointer}/{name}/inputs/{key}"), scope, diagnostics)
             for key, value in (raw.get("inputs") or {}).items()
         }
+        foreach = None
+        if "foreach" in raw:
+            axis, values = next(iter(raw["foreach"].items()))
+            locate = locator(document, f"{pointer}/{name}/foreach/{axis}")
+            foreach = (axis, parse_expr(values, locate, scope, diagnostics))
         calls[name] = CallSpec(
             id=name,
             type_name=raw["type"],
@@ -399,6 +427,7 @@ def parse_call_map(modules: dict, document: Document, pointer: str, scope: str,
             reuse=raw.get("reuse"),
             location=where,
             scope=scope,
+            foreach=foreach,
         )
     return calls
 

@@ -1,0 +1,317 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: verification-foreach
+  preconditions: Local Forge controller with isolated temporary directories.
+definitions:
+- id: forge.verification.foreach-damaged-batch-archive
+  title: Fail closed on corrupted evidence
+  purpose: Corrupt an artifact after one sibling fails.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_damaged_batch_archive
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Corrupt an artifact after one sibling fails.
+  criteria:
+  - id: contract
+    expected: No output from the damaged archive is reused.
+    verification: automated
+  failure_meaning: The batch contract failed for fail closed on corrupted evidence.
+  limitations:
+  - Local execution only. No physics generator or cluster is required.
+  review:
+    status: draft
+- id: forge.verification.foreach-matrix-batch-sharing
+  title: Share only invariant work across case variants
+  purpose: Compare matrix variants with and without a varying producer input.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_matrix_batch_sharing
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Compare matrix variants with and without a varying producer input.
+  criteria:
+  - id: contract
+    expected: Only the consumers vary until the batch itself reads the axis.
+    verification: automated
+  failure_meaning: The batch contract failed for share only invariant work across
+    case variants.
+  limitations:
+  - Local execution only. No physics generator or cluster is required.
+  review:
+    status: draft
+- id: forge.verification.foreach-ordered-batch
+  title: Ordered module outputs
+  purpose: Run five concurrent additions and read back the archived case.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_ordered_batch
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Run five concurrent additions and read back the archived case.
+  criteria:
+  - id: contract
+    expected: The gather binds all five results in order and produces one passing
+      case.
+    verification: automated
+  failure_meaning: The batch contract failed for ordered module outputs.
+  limitations:
+  - Local execution only. No physics generator or cluster is required.
+  review:
+    status: draft
+- id: forge.verification.foreach-nested-batches
+  title: Nested composite batches
+  purpose: Invoke two composite calls with different input counts.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_nested_batches
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Invoke two composite calls with different input counts.
+  criteria:
+  - id: contract
+    expected: Each composite receives its own array and exports one verified result.
+    verification: automated
+  failure_meaning: The batch contract failed for nested composite batches.
+  limitations:
+  - Local execution only. No physics generator or cluster is required.
+  review:
+    status: draft
+- id: forge.verification.foreach-bad-batches
+  title: Invalid batch declarations
+  purpose: Compile empty, dynamic, ambiguous and oversized batches.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_bad_batches
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Compile empty, dynamic, ambiguous and oversized batches.
+  criteria:
+  - id: contract
+    expected: Static validation refuses each invalid call before dispatch.
+    verification: automated
+  failure_meaning: The batch contract failed for invalid batch declarations.
+  limitations:
+  - Local execution only. No physics generator or cluster is required.
+  review:
+    status: draft
+- id: forge.verification.foreach-incremental-batch
+  title: Incremental sample reuse
+  purpose: Append a sixth input, then change just the third value.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_incremental_batch
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Append a sixth input, then change just the third value.
+  criteria:
+  - id: contract
+    expected: Only the additional or changed producer runs each time.
+    verification: automated
+  failure_meaning: The batch contract failed for incremental sample reuse.
+  limitations:
+  - Local execution only. No physics generator or cluster is required.
+  review:
+    status: draft
+- id: forge.verification.foreach-failed-batch
+  title: Failed batch member
+  purpose: Fail the third producer and correct its input on the next run.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_failed_batch
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Fail the third producer and correct its input on the next run.
+  criteria:
+  - id: contract
+    expected: The failed batch never reaches the consumer. Only the corrected producer
+      must rerun.
+    verification: automated
+  failure_meaning: The batch contract failed for failed batch member.
+  limitations:
+  - Local execution only. No physics generator or cluster is required.
+  review:
+    status: draft
+- id: forge.verification.foreach-frozen-batch-resume
+  title: Resume a frozen batch
+  purpose: Simulate controller loss between dispatch waves.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_frozen_batch_resume
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Simulate controller loss between dispatch waves.
+  criteria:
+  - id: contract
+    expected: Resume reuses both confirmed results and executes the remaining members
+      once.
+    verification: automated
+  failure_meaning: The batch contract failed for resume a frozen batch.
+  limitations:
+  - Local execution only. No physics generator or cluster is required.
+  review:
+    status: draft
+- id: forge.verification.foreach-failed-comparison-does-not-authorize-reuse
+  title: Failed downstream comparison
+  purpose: Fail only the consumer assertion and then repair the reference.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_failed_comparison_does_not_authorize_reuse
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Fail only the consumer assertion and then repair the reference.
+  criteria:
+  - id: contract
+    expected: The unrelated failure grants no extra permission to reuse outputs.
+    verification: automated
+  failure_meaning: The batch contract failed for failed downstream comparison.
+  limitations:
+  - Local execution only. No physics generator or cluster is required.
+  review:
+    status: draft
+- id: forge.verification.foreach-control-and-data-edges
+  title: Ordered data and control edges
+  purpose: Gather thirteen values inside a nested input and introduce a control cycle.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_control_and_data_edges
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Gather thirteen values inside a nested input and introduce a control cycle.
+  criteria:
+  - id: contract
+    expected: Bindings follow declaration order, retain duplicates and reject the
+      cycle.
+    verification: automated
+  failure_meaning: The batch contract failed for ordered data and control edges.
+  limitations:
+  - Local execution only. No physics generator or cluster is required.
+  review:
+    status: draft
+- id: forge.verification.foreach-static-item-data-and-limits
+  title: Static item values and expansion limits
+  purpose: Use literal references, structured values and an oversized list of gathers.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_static_item_data_and_limits
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Use literal references, structured values and an oversized list of gathers.
+  criteria:
+  - id: contract
+    expected: Values remain data and the graph budget stops excessive expansions.
+    verification: automated
+  failure_meaning: The batch contract failed for static item values and expansion
+    limits.
+  limitations:
+  - Local execution only. No physics generator or cluster is required.
+  review:
+    status: draft
+- id: forge.verification.foreach-example-card
+  title: Shipped sample record
+  purpose: Run the standalone record with five independent generator seeds.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_example_card
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Run the standalone record with five independent generator seeds.
+  criteria:
+  - id: contract
+    expected: The case passes and all five files contain their original seeds.
+    verification: automated
+  failure_meaning: The batch contract failed for shipped sample record.
+  limitations:
+  - Local execution only. No physics generator or cluster is required.
+  review:
+    status: draft
+- id: forge.verification.foreach-structured-parameters
+  title: Preserve nested parameter types
+  purpose: Select a dictionary and nested values through quoted keys and indices.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_structured_parameters
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Select a dictionary and nested values through quoted keys and indices.
+  criteria:
+  - id: contract
+    expected: Each selected value retains its JSON type and literal text. The plan records the source once.
+    verification: automated
+  failure_meaning: Preserve nested parameter types failed.
+  limitations:
+  - Local execution only. No physics generator or cluster is required.
+  review:
+    status: draft
+- id: forge.verification.foreach-nested-item-reuse
+  title: Reuse independent structured items
+  purpose: Change a selected seed and an unread sibling field in a batch.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_nested_item_reuse
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Change a selected seed and an unread sibling field in a batch.
+  criteria:
+  - id: contract
+    expected: Only the producer with the changed seed runs again.
+    verification: automated
+  failure_meaning: Reuse independent structured items failed.
+  limitations:
+  - Local execution only. No physics generator or cluster is required.
+  review:
+    status: draft
+- id: forge.verification.foreach-structured-formals
+  title: Resolve static composite inputs
+  purpose: Pass structured data through composite arguments and defaults.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_structured_formals
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Pass structured data through composite arguments and defaults.
+  criteria:
+  - id: contract
+    expected: Static inputs work for iteration and value selection. Runtime dependencies are rejected.
+    verification: automated
+  failure_meaning: Resolve static composite inputs failed.
+  limitations:
+  - Local execution only. No physics generator or cluster is required.
+  review:
+    status: draft
+- id: forge.verification.foreach-bad-selectors
+  title: Diagnose invalid paths before execution
+  purpose: Compile malformed paths, missing fields, wrong types and out-of-range indices.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_bad_selectors
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Compile malformed paths, missing fields, wrong types and out-of-range indices.
+  criteria:
+  - id: contract
+    expected: Compilation fails at the relevant reference and no worker starts.
+    verification: automated
+  failure_meaning: Diagnose invalid paths before execution failed.
+  limitations:
+  - Local execution only. No physics generator or cluster is required.
+  review:
+    status: draft

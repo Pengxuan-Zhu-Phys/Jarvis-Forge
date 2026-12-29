@@ -2,6 +2,8 @@
 # Keep local workspace data out of both distributions.
 include CHANGELOG.md
 include examples/plot-library/library.yaml examples/plot-library/playlists/plot-*.json
+include examples/calculator-validation/jarvis.forge.yaml examples/calculator-validation/bin/*.yaml
+include examples/calculator-validation/recipes/*.yaml examples/calculator-validation/cards/*.json
 include examples/forge-validation/jarvis.forge.yaml examples/forge-validation/bin/[a-z]*.yaml
 
 include examples/cbs-test-atlas/jarvis.forge.yaml examples/cbs-test-atlas/bin/atlas.yaml

@@ -23,6 +23,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+calculator = ["Jarvis-HEP-Portal", "Jarvis-Operas>=1.6.1"]
 dev = ["pytest>=7", "build>=1", "twine>=6", "setuptools>=77", "wheel"]
 
 [project.scripts]

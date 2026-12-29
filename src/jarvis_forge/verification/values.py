@@ -99,7 +99,7 @@ def _artifact_value(value, port) -> bool:
             or not isinstance(digest, str) or len(digest) != 64
             or not isinstance(value.get("size"), int) or isinstance(value.get("size"), bool)):
         return False
-    if port.media_type and value.get("media_type") not in (None, port.media_type):
+    if port.media_type not in (None, "*/*") and value.get("media_type") not in (None, port.media_type):
         return False
     path = value.get("path")
     return path is None or isinstance(path, str)

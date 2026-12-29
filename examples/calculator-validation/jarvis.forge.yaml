@@ -1,0 +1,7 @@
+schema_version: 1
+kind: playlist
+name: calculator-validation
+revision: "1"
+title: Calculator examples
+records:
+  - card: bin/roundtrip.yaml

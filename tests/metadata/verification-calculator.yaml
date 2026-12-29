@@ -1,0 +1,210 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: verification-calculator
+  preconditions: Portal V2 with typed templates, Jarvis-Operas, python3, cp and cat.
+definitions:
+- id: forge.verification.calculator-explicit-steps
+  title: Run five explicit invocations
+  purpose: Run each input through three commands with separate environments and replay
+    the record.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_calculator.py::test_explicit_steps
+  scenario:
+    inputs:
+      project: Temporary calculator record
+    action: Run each input through three commands with separate environments and replay
+      the record.
+  criteria:
+  - id: contract
+    expected: The ordered integer results match, the template is unchanged and every
+      eligible invocation is reused.
+    verification: automated
+  failure_meaning: Run five explicit invocations failed its execution contract.
+  limitations:
+  - Local execution. No physical simulation.
+  review:
+    status: draft
+- id: forge.verification.calculator-tree-and-foreach
+  title: Reuse a shared workspace tree
+  purpose: Change one item of a batch after preparing a directory with an executable
+    and an empty directory.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_calculator.py::test_tree_and_foreach
+  scenario:
+    inputs:
+      project: Temporary calculator record
+    action: Change one item of a batch after preparing a directory with an executable
+      and an empty directory.
+  criteria:
+  - id: contract
+    expected: Only the changed member runs again. Recovered copies retain executable
+      access and empty directories.
+    verification: automated
+  failure_meaning: Reuse a shared workspace tree failed its execution contract.
+  limitations:
+  - Local execution. No physical simulation.
+  review:
+    status: draft
+- id: forge.verification.calculator-failure-retry-and-timeout
+  title: Record failed commands and enforce timeouts
+  purpose: Fail the second command once, retry, then exceed the command deadline.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_calculator.py::test_failure_retry_and_timeout
+  scenario:
+    inputs:
+      project: Temporary calculator record
+    action: Fail the second command once, retry, then exceed the command deadline.
+  criteria:
+  - id: contract
+    expected: Each attempt has separate logs. The failed attempt stops immediately
+      and a timeout cannot publish results.
+    verification: automated
+  failure_meaning: Record failed commands and enforce timeouts failed its execution
+    contract.
+  limitations:
+  - Local execution. No physical simulation.
+  review:
+    status: draft
+- id: forge.verification.calculator-independent-tools
+  title: Bind unrelated executables
+  purpose: Run cp and cat with separate tool slots and redirect the result.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_calculator.py::test_independent_tools
+  scenario:
+    inputs:
+      project: Temporary calculator record
+    action: Run cp and cat with separate tool slots and redirect the result.
+  criteria:
+  - id: contract
+    expected: Both programs run in sequence and Portal reads the declared value.
+    verification: automated
+  failure_meaning: Bind unrelated executables failed its execution contract.
+  limitations:
+  - Local execution. No physical simulation.
+  review:
+    status: draft
+- id: forge.verification.calculator-bad-calculator-plans
+  title: Reject invalid Calculator plans
+  purpose: Compile invalid commands, scopes, paths, formats and expressions.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_calculator.py::test_bad_calculator_plans
+  scenario:
+    inputs:
+      project: Temporary calculator record
+    action: Compile invalid commands, scopes, paths, formats and expressions.
+  criteria:
+  - id: contract
+    expected: Invalid calls fail planning before launching commands.
+    verification: automated
+  failure_meaning: Reject invalid Calculator plans failed its execution contract.
+  limitations:
+  - Local execution. No physical simulation.
+  review:
+    status: draft
+- id: forge.verification.calculator-failed-explicit-member
+  title: Recover independent calls after a failure
+  purpose: Correct one of five explicit inputs that made a command fail.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_calculator.py::test_failed_explicit_member
+  scenario:
+    inputs:
+      project: Temporary calculator record
+    action: Correct one of five explicit inputs that made a command fail.
+  criteria:
+  - id: contract
+    expected: The failed run has no complete result. Four successful calls are reused.
+    verification: automated
+  failure_meaning: Recover independent calls after a failure failed its execution
+    contract.
+  limitations:
+  - Local execution. No physical simulation.
+  review:
+    status: draft
+- id: forge.verification.calculator-nested-handles-and-dynamic-readout
+  title: Bind artifacts inside structured data
+  purpose: Pass a file handle inside a list in a YAML template, then request a missing
+    field.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_calculator.py::test_nested_handles_and_dynamic_readout
+  scenario:
+    inputs:
+      project: Temporary calculator record
+    action: Pass a file handle inside a list in a YAML template, then request a missing
+      field.
+  criteria:
+  - id: contract
+    expected: The file resolves to a private path. A missing field prevents publication.
+    verification: automated
+  failure_meaning: Bind artifacts inside structured data failed its execution contract.
+  limitations:
+  - Local execution. No physical simulation.
+  review:
+    status: draft
+- id: forge.verification.calculator-path-and-archive-guards
+  title: Guard paths and evidence
+  purpose: Try an escaping link and conflicting output, then edit an archived command
+    log.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_calculator.py::test_path_and_archive_guards
+  scenario:
+    inputs:
+      project: Temporary calculator record
+    action: Try an escaping link and conflicting output, then edit an archived command
+      log.
+  criteria:
+  - id: contract
+    expected: Invalid paths fail. Corrupt evidence stops readback and prevents reuse.
+    verification: automated
+  failure_meaning: Guard paths and evidence failed its execution contract.
+  limitations:
+  - Local execution. No physical simulation.
+  review:
+    status: draft
+- id: forge.verification.calculator-step-value-binding
+  title: Forward extracted values and saved files
+  purpose: Use the first result and input card as the second step inputs.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_calculator.py::test_step_value_binding
+  scenario:
+    inputs:
+      project: Temporary calculator record
+    action: Use the first result and input card as the second step inputs.
+  criteria:
+  - id: contract
+    expected: The computed value is correct and both steps can be reused.
+    verification: automated
+  failure_meaning: Forward extracted values and saved files failed its execution contract.
+  limitations:
+  - Local execution. No physical simulation.
+  review:
+    status: draft
+- id: forge.verification.calculator-private-tree-identity
+  title: Recheck executable bits and directory structure
+  purpose: Exercise reuse when the file bytes have stayed the same.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_calculator.py::test_private_tree_identity
+  scenario:
+    inputs:
+      project: Temporary calculator record with a tree resource
+    action: Repeat a run, change the executable flag, then add an empty directory.
+  criteria:
+  - id: contract
+    expected: Only the unchanged tree is reused. Both changes reach fresh private copies.
+    verification: automated
+  failure_meaning: The consumer ran with a stale workspace.
+  limitations:
+  - Covers local file permissions on POSIX hosts.
+  review:
+    status: draft

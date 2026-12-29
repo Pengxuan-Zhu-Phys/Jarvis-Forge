@@ -1,0 +1,47 @@
+kind: calculator
+name: roundtrip
+revision: "1"
+tools:
+  copy: {capability: command}
+  echo_file: {capability: command}
+inputs:
+  card: {type: artifact, kind: file}
+  jobs: {type: array}
+steps:
+  - id: prepare
+    input:
+      - {name: template, kind: file, source: "${inputs.card}", path: template.json}
+    command:
+      - {tool: copy, cwd: ., argv: [template.json, base.json]}
+    output:
+      - {name: base, kind: file, path: base.json}
+    reuse: true
+  - id: sample
+    foreach: {job: "${inputs.jobs}"}
+    data: {seed: "${item.job.seed}", offset: 1000}
+    input:
+      - name: config
+        type: JSON
+        source: "${steps.prepare.output.base.file}"
+        path: sample.json
+        save: true
+        actions:
+          - type: Replace
+            mode: typed
+            variables:
+              - {name: seed, placeholder: ">>>SEED<<<"}
+              - {name: second, placeholder: ">>>OFFSET<<<", expression: "math.add(seed, offset)"}
+    command:
+      - {id: stage, tool: copy, cwd: ., argv: [sample.json, staged.json]}
+      - {id: emit, tool: echo_file, cwd: ., argv: [staged.json], stdout: result.json, timeout_seconds: 10}
+    output:
+      - name: result
+        type: JSON
+        strict: true
+        save: true
+        path: result.json
+        variables:
+          - {name: second, entry: sample.offset_seed}
+    reuse: true
+outputs:
+  seeds: "${steps.sample[*].output.result.values.second}"

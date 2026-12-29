@@ -4,6 +4,18 @@ Forge prepares native packages and source-built scientific applications in isola
 
 Run `jforge -h` for the command list and `jforge COMMAND -h` for one command. Release history is in [CHANGELOG.md](https://github.com/Pengxuan-Zhu-Phys/Jarvis-Forge/blob/main/CHANGELOG.md).
 
+## Run a Calculator recipe
+
+A record imports a YAML file with `kind: calculator` and binds each tool slot to a verified executable. Each step prepares its inputs, runs an ordered list of commands and publishes named outputs. Commands take an argument array and an explicit working directory. No shell expansion is performed.
+
+The example uses `cp`, `cat`, Jarvis-Operas and a Jarvis-HEP-Portal V2 installation supporting typed JSON replacement. These Python integrations are available through the `calculator` extra. Use the existing Python environment selected for Forge.
+
+```bash
+jforge run examples/calculator-validation/bin/roundtrip.yaml
+```
+
+The example prepares one template and reads back five independently generated integer seeds in the declared order. See `examples/calculator-validation/recipes/roundtrip.yaml` for the recipe. Use only trusted tools and inputs. Private working directories isolate files between attempts but do not sandbox external programs. Keep credentials out of record inputs, arguments and program output.
+
 ## Save a command in YAML
 
 Save a repeatable request in a separate YAML file. For example, save this as `study.yaml` and run it from the Forge checkout.
@@ -165,6 +177,21 @@ Native apt/build/profile commands choose parallelism automatically and have no `
 When you create a profile, install software or upgrade it, copy the printed `tail -f` command into a second terminal. The same file follows the plan, package installation and nested builds. Its path is also available as `install_log` in JSON results. A dry run skips this combined log.
 
 Installation plans and previews show every dependency by default. Long lists use columns that fit your terminal. Add `--verbose` to see commands and raw output. Interactive CMake builds show elapsed time and use the progress reported by Make or Ninja. The original per-command logs stay available.
+
+## Run one module for each input
+
+From the Forge checkout, run the [ordered samples record](examples/forge-validation/bin/foreach.yaml).
+
+```bash
+jforge validate examples/forge-validation/bin/foreach.yaml
+jforge run examples/forge-validation/bin/foreach.yaml
+```
+
+The record runs the same command for five seeds. Each invocation writes its own `sample.json`. One assertion receives all five returned seed values in declaration order, even when workers finish out of order.
+
+Record parameters can contain nested lists and dictionaries. Pass an entire object with `${parameters.batch}` or select a value with `${parameters.batch.samples[0].seed}`. Indices start at zero. Use a JSON string key for punctuation, as in `${parameters.settings["a.b"]}`. A reference fills a whole value and preserves its type. Quote numeric text in YAML when a command expects a string.
+
+The example uses `foreach: {sample: "${parameters.batch.samples}"}` and reads `${item.sample.seed}` in each call. The list must be nonempty and known at compile time. A composite module may use an array supplied through `${inputs.seeds}`. Reference a public output with `${generate[*].stdout}` to gather it as an array. A consumer with `needs: [generate]` waits for the whole group. Use a regular consumer as the case target. A failure blocks the gather. On a new run, an eligible producer with `reuse: true` can recover verified outputs from successful siblings of the failed member.
 
 ## Try the acceptance workflow
 

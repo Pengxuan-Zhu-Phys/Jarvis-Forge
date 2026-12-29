@@ -149,6 +149,8 @@ def _dispatch_one(attempt_dir, deadline, node, draft, prepared, preds, states, b
     if diagnostic is not None:
         _settle(node, states, events, status="failed", diagnostics=[diagnostic])
         return
+    if hasattr(adapter, "specialize"):
+        capability = adapter.specialize(capability, values["layout"])
     problems = input_problems(capability, values)
     if problems:
         _settle(node, states, events, status="failed", diagnostics=problems[:4], inputs=values)
@@ -175,6 +177,7 @@ def _dispatch_one(attempt_dir, deadline, node, draft, prepared, preds, states, b
         "variables": draft["environment"].get("variables", {}),
         "cancel": cancel,
         "project": prepared.get("project"),
+        "resources": prepared["published"],
     }
     for key, value in runtime.items():
         if key != "diagnostic":

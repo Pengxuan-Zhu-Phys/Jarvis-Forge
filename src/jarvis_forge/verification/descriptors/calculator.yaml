@@ -1,0 +1,17 @@
+schema_version: 1
+provider: calculator
+revision: "1"
+capabilities:
+  step:
+    description: Private step specialized by a Calculator recipe.
+    inputs:
+      layout: {type: json}
+      step: {type: json}
+    outputs:
+      result: {type: json}
+  gather:
+    description: Export ordered Calculator batch results.
+    inputs:
+      items: {type: array}
+    outputs:
+      values: {type: array}

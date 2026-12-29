@@ -15,7 +15,6 @@ from ..model import Port
 
 
 _JSON_TYPES = {"boolean", "integer", "number", "string", "object", "array", "json"}
-_SCALAR_TYPES = {"boolean", "integer", "number", "string"}
 
 
 def json_kind(value: object) -> str:
@@ -182,7 +181,7 @@ def _value_matches_type(value: object, port: Port) -> bool:
     return kind == port.type
 
 
-def value_problems(value: object, port: Port) -> list[tuple[str, str]]:
+def value_problems(value: object, port: Port, *, parameter: bool = False) -> list[tuple[str, str]]:
     """Return static problems for one known JSON value."""
     kind = json_kind(value)
     if kind == "null":
@@ -194,6 +193,12 @@ def value_problems(value: object, port: Port) -> list[tuple[str, str]]:
     if not _value_matches_type(value, port):
         return [("graph.type", f"{kind} value is not assignable to {port.type}.")]
     problems: list[tuple[str, str]] = []
+    # Concrete parameters have no unit or named schema. Check every actual
+    # element, including heterogeneous lists, without inferring from item 0.
+    if parameter and port.unit:
+        problems.append(("graph.unit", f"A parameter has no unit {port.unit!r}."))
+    if parameter and port.schema_id:
+        problems.append(("graph.type", f"A parameter has no schema {port.schema_id}."))
     if port.enum is not None and not any(same_number(value, item) for item in port.enum):
         problems.append(("graph.type", f"value {value!r} is outside {list(port.enum)}."))
     if kind in {"integer", "number"} and not isinstance(value, bool):
@@ -203,7 +208,7 @@ def value_problems(value: object, port: Port) -> list[tuple[str, str]]:
             problems.append(("graph.type", f"value {value} is above {port.maximum}."))
     if port.type == "array" and isinstance(value, list) and port.items is not None:
         for index, item in enumerate(value):
-            for code, message in value_problems(item, port.items):
+            for code, message in value_problems(item, port.items, parameter=parameter):
                 problems.append((code, f"item {index}: {message}"))
     if port.type == "object" and isinstance(value, dict):
         for key, item in value.items():
@@ -214,7 +219,7 @@ def value_problems(value: object, port: Port) -> list[tuple[str, str]]:
                 elif json_kind(item) not in _JSON_TYPES and json_kind(item) != "null":
                     problems.append(("graph.type", f"property {key!r} is not JSON."))
                 continue
-            for code, message in value_problems(item, child):
+            for code, message in value_problems(item, child, parameter=parameter):
                 problems.append((code, f"property {key!r}: {message}"))
         for name in port.required_properties:
             if name not in value:
@@ -236,24 +241,6 @@ def types_compatible(source: str, target: str) -> bool:
     return False
 
 
-def port_from_value(value: object, location: Location | None = None) -> Port:
-    """The exact type of a known scalar or scalar list."""
-    kind = json_kind(value)
-    if kind == "array" and isinstance(value, list) and value:
-        element = port_from_value(value[0], location)
-        return Port(type="array", items=element, location=location)
-    port = Port(type=kind if kind in _SCALAR_TYPES | {"array", "object"} else "json", location=location)
-    if kind in {"integer", "number"} and not isinstance(value, bool):
-        port.has_minimum = True
-        port.minimum = value
-        port.has_maximum = True
-        port.maximum = value
-        port.enum = (value,)
-    elif kind in {"boolean", "string"}:
-        port.enum = (value,)
-    return port
-
-
 def assignable(producer: Port, consumer: Port) -> list[tuple[str, str]]:
     """Whether every value the producer can emit is accepted by the consumer."""
     problems: list[tuple[str, str]] = []
@@ -266,7 +253,7 @@ def assignable(producer: Port, consumer: Port) -> list[tuple[str, str]]:
             return problems
         if not producer.kind or not consumer.kind or producer.kind != consumer.kind:
             problems.append(("graph.type", "artifact kind does not match."))
-        if not producer.media_type or producer.media_type != consumer.media_type:
+        if consumer.media_type != "*/*" and (not producer.media_type or producer.media_type != consumer.media_type):
             problems.append(("graph.type",
                              f"media type {producer.media_type!r} is not {consumer.media_type!r}."))
     elif not types_compatible(producer.type, consumer.type):

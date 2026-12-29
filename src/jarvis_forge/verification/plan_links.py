@@ -51,6 +51,28 @@ def _index(document, section, field, errors):
     return result
 
 
+def _check_foreach(nodes, errors):
+    """Check coordinates used for recovery against the logical call paths."""
+    axes = {}
+    positions = defaultdict(set)
+    for path, node in nodes.items():
+        template = _template(path)
+        parent = ""
+        for coordinate in node.get("foreach", []):
+            group, index = coordinate["group"], coordinate["index"]
+            member = f"{group}--{index}"
+            if (not member.startswith(parent) or
+                    (template != member and not template.startswith(member + "/"))):
+                errors.append(f"/nodes/{path}/foreach: {member!r} is not an enclosing batch member.")
+            if axes.setdefault(group, coordinate["axis"]) != coordinate["axis"]:
+                errors.append(f"/nodes/{path}/foreach: conflicting axes for {group!r}.")
+            positions[group].add(index)
+            parent = member + "/"
+    for group, indices in positions.items():
+        if max(indices) != len(indices):
+            errors.append(f"/nodes: missing batch members for {group!r}.")
+
+
 def _check_variants(document, nodes, boundaries, ports, errors):
     """Index every consumer of a shared instance and check public references."""
     calls = _index(document, "calls", "id", errors)
@@ -290,6 +312,7 @@ def audit_links(document):
     ports = {path: set(node["outputs"]) for path, node in nodes.items()}
     ports.update({path: set() for path in boundaries})
     exports = _exports(document, nodes, boundaries, ports, errors)
+    _check_foreach(nodes, errors)
     owners = _check_variants(document, nodes, boundaries, ports, errors)
     for (boundary, port), source in exports.items():
         if not owners[boundary] <= owners[source]:

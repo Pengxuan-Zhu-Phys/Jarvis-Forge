@@ -372,6 +372,9 @@ def _evaluate_call(parsed, call, scope: str, variant, binding, ports=None):
 
 def _eval_expr(parsed, expr, scope: str, variant, binding, reads):
     if expr.kind == "literal":
+        if expr.namespace == "parameter":
+            reads["parameters"].append(expr.name)
+            return {"k": "value", "v": expr.value, "parameter": expr.name}
         return {"k": "value", "v": expr.value}
     if expr.kind == "list":
         return {"k": "list", "items": [_eval_expr(parsed, item, scope, variant, binding, reads) for item in expr.items]}
@@ -379,9 +382,6 @@ def _eval_expr(parsed, expr, scope: str, variant, binding, reads):
         return {"k": "object", "items": [
             (key, _eval_expr(parsed, item, scope, variant, binding, reads)) for key, item in expr.items
         ]}
-    if expr.namespace == "parameter":
-        reads["parameters"].append(expr.name)
-        return {"k": "value", "v": parsed.parameters[expr.name], "parameter": expr.name}
     if expr.namespace == "resource":
         reads["resources"].append(expr.name)
         return {"k": "resource", "id": expr.name}
@@ -640,6 +640,21 @@ def _resource_ids(node) -> set[str]:
     return set()
 
 
+def _batch_membership(graph, leaf):
+    """Preserve logical batch coordinates, including enclosing composite calls."""
+    coordinates = []
+    node = leaf
+    while True:
+        prefix = parent_scope(node.path)
+        if node.call.batch_member:
+            name, axis, index = node.call.batch_member
+            coordinates.append({"group": f"{prefix}/{name}" if prefix else name,
+                                "axis": axis, "index": index})
+        if not prefix:
+            return list(reversed(coordinates))
+        node = graph.boundaries[prefix]
+
+
 def _document(parsed, plan_name, chosen, variants, closures, built: _Built, *, partial: bool = False, batch=None) -> dict:
     by_display = {instance.display: instance for instance in built.instances.values()}
     token_path = {instance.token: instance.display for instance in built.instances.values()}
@@ -664,6 +679,8 @@ def _document(parsed, plan_name, chosen, variants, closures, built: _Built, *, p
             ],
             "needs": needs_for.get(instance.token, []),
         }
+        if coordinates := _batch_membership(parsed.graph, leaf):
+            node["foreach"] = coordinates
         if leaf.call.location is not None:
             node["location"] = leaf.call.location.to_dict()
         if leaf.resources:
@@ -678,6 +695,14 @@ def _document(parsed, plan_name, chosen, variants, closures, built: _Built, *, p
             node["reuse"] = leaf.call.reuse
         if leaf.capability.reproducible is not None:
             node["reproducible"] = leaf.capability.reproducible
+        if leaf.call.specialization and "layout" in leaf.call.inputs:
+            from .calculator.validation import preflight
+            owner = parsed.graph.boundaries[leaf.boundary].call
+            for setting in ("timeout_seconds", "retries"):
+                value = getattr(owner, setting)
+                if value is not None:
+                    node.setdefault(setting, value)
+            preflight(node, leaf.call.location)
         nodes.append(node)
     edges = _edges(parsed, built, token_path)
     tools, tool_reasons = _tools(parsed, built)
@@ -927,7 +952,7 @@ def _resources(parsed, built, token_path):
 def _parameters(parsed, built, token_path) -> list:
     reasons: dict[str, list] = {}
     for instance in built.instances.values():
-        for name in instance.reads["parameters"]:
+        for name in dict.fromkeys(instance.reads["parameters"]):
             reasons.setdefault(name, []).append({"node": instance.display})
     rows = []
     for name in parsed.parameter_order:
@@ -1084,6 +1109,8 @@ def _boundaries(parsed, built, token_path) -> list:
             row["retries"] = boundary.call.retries
         if boundary.call.reuse is not None:
             row["reuse"] = boundary.call.reuse
+        elif any(c.specialization and c.reuse for c in boundary.module.calls.values()):
+            row["reuse"] = True
         rows.append(row)
     return rows
 

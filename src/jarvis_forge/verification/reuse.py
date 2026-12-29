@@ -46,7 +46,7 @@ def _environment(prepared, consumers, *, primary):
 def key_for(call, node, draft, prepared, predecessors, states=None, graph=None):
     """Reuse only explicit deterministic chains, never measurements."""
     if (node.get("reuse") is not True or call["attempt"] != 1
-            or not (node.get("reproducible") or node["provider"] == "forge"
+            or not (node.get("reproducible") or _recipe(node) or node["provider"] == "forge"
                     and node["capability"] in {"command.json", "command.run", "python.call", "bench.step"})
             or prepared["environment"]["status"] != "verified"
             or prepared["environment"].get("executor")):
@@ -115,16 +115,50 @@ def _read(root, name):
     return strict_loads(checked_file(root, name).read_text(encoding="utf-8"))
 
 
-def _origins(project, record):
+def _origins(project, record, allowed):
     from .sessions import list_runs
 
     for row in reversed(list_runs(project)):
-        if row["record_path"] != record or row.get("status") not in {"passed", "reported"}:
+        if row["record_path"] != record or row.get("status") not in allowed:
             continue
         path = project / ".jforge/runs"
         if row.get("parent"):
             path = path / row["parent"] / "children"
         yield path / row["directory"]
+
+
+def _recipe(node):
+    if node.get("provider") == "calculator" and node.get("capability") == "step":
+        return next((row["value"]["recipe"] for row in node["inputs"] if row["port"] == "layout"), None)
+    return None
+
+
+def _failed_siblings(plan, result, instance, coordinates, recipe=None):
+    """A failed gather permits recovery only from other successful members.
+
+    Fail closed for unrelated failures, assertion failures and incomplete
+    evidence. The archived and current producer must have the same coordinates.
+    """
+    if not (coordinates or recipe) or result["summary"]["status"] != "failed":
+        return False
+    members = {n["path"]: n.get("foreach", []) for n in plan["draft"]["nodes"]}
+    if members.get(instance) != (coordinates or []):
+        return False
+    failures = [case for case in result["cases"] if case["verdict"] not in {"passed", "reported"}]
+    for case in failures:
+        source = case.get("error", {}).get("source")
+        if recipe and not coordinates:
+            # Independent explicit invocations of the same recipe have no batch axis.
+            other = next((n for n in plan["draft"]["nodes"] if n["path"] == source), {})
+            if (_recipe(other) != recipe or other.get("foreach") or
+                    source.rpartition("/")[0] == instance.rpartition("/")[0]):
+                return False
+            continue
+        other = members.get(source, [])
+        if not any(a["group"] == b["group"] and a["axis"] == b["axis"] and a["index"] != b["index"]
+                   for a, b in zip(coordinates, other)):
+            return False
+    return bool(failures)
 
 
 def restore(call, request, draft, key):
@@ -133,7 +167,12 @@ def restore(call, request, draft, key):
 
     if not key:
         return None
-    for source in _origins(Path(call["project"]), draft["source"]["path"]):
+    node = next(n for n in draft["nodes"] if n["path"] == call["instance"])
+    coordinates = node.get("foreach")
+    allowed = {"passed", "reported"}
+    if coordinates or _recipe(node):
+        allowed.add("failed")
+    for source in _origins(Path(call["project"]), draft["source"]["path"], allowed):
         try:
             plan = _read(source, "plan.json")
             module = next((m for m in plan["modules"] if m["instance"] == call["instance"]), None)
@@ -147,8 +186,10 @@ def restore(call, request, draft, key):
             if proof != {"schema": "jforge.producer/1", "key": key}:
                 continue
             result = read_result(source)
+            if proof_path not in result["artifacts"]:
+                continue
             if (result["summary"]["status"] not in {"passed", "reported"}
-                    or proof_path not in result["artifacts"]):
+                    and not _failed_siblings(plan, result, call["instance"], coordinates, _recipe(node))):
                 continue
             old = source / relative
             saved = _read(old, "response.json")
@@ -174,8 +215,12 @@ def _copy(source, relative_path, result, call, request, saved, key):
     with tempfile.TemporaryDirectory(dir=target.parent) as stage:
         folder = Path(stage) / "receipt"
         folder.mkdir()
+        from .adapters import adapter_for
+        adapter = adapter_for(call["contract"])
+        if hasattr(adapter, "restore_saved"):
+            outputs, artifacts = adapter.restore_saved(old, folder, (source, result["artifacts"]), outputs, call)
         files = dict(outputs.get("files", {}))
-        for doc in outputs.values():
+        for doc in (() if hasattr(adapter, "restore_saved") else outputs.values()):
             if not isinstance(doc, dict) or not str(doc.get("uri", "")).startswith("artifact://"):
                 continue
             name = Path(doc["path"]).relative_to(relative_path / "work").as_posix()

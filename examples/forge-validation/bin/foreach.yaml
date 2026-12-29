@@ -1,0 +1,48 @@
+schema_version: 1
+kind: record
+name: ordered-samples
+revision: "1.0.0"
+title: Five independent samples, one ordered comparison
+subject: {id: runtime, kind: command, name: python3}
+default: daily
+parameters:
+  batch:
+    samples:
+      - {seed: "4242"}
+      - {seed: "4243"}
+      - {seed: "4244"}
+      - {seed: "4245"}
+      - {seed: "4246"}
+    expected: ["4242", "4243", "4244", "4245", "4246"]
+modules:
+  generate:
+    type: command.run
+    uses: {program: subject}
+    foreach: {sample: "${parameters.batch.samples}"}
+    reuse: true
+    inputs:
+      argv:
+        - "-I"
+        - "-c"
+        - |
+          import json, random, sys
+          from pathlib import Path
+          seed = sys.argv[1]
+          sample = {"seed": seed, "value": random.Random(int(seed)).random()}
+          Path("sample.json").write_text(json.dumps(sample), encoding="utf-8")
+          print(seed, end="")
+        - "${item.sample.seed}"
+      artifacts: [sample.json]
+  verify:
+    type: assert.equal
+    inputs:
+      actual: "${generate[*].stdout}"
+      expected: "${parameters.batch.expected}"
+cases:
+  ordered:
+    title: Each sample exists and the returned seeds match the requested order
+    target: verify
+plans:
+  check: [ordered]
+  daily: [ordered]
+execution: {require: passed, max_concurrency: 3}

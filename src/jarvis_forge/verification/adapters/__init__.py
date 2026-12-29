@@ -7,6 +7,7 @@ function name, a case id, or a project name.
 from __future__ import annotations
 
 from .assert_equal import AssertEqual
+from .calculator import Calculator, Gather
 from .command_run import CommandJson, CommandRun
 from .json_select import JsonSelect
 from .native import CTest, Pytest
@@ -40,6 +41,8 @@ def _install_providers():
     from pathlib import Path
     from .collider import ADAPTERS as collider
     register_provider(Path(__file__).parents[1] / "descriptors/collider.yaml", collider)
+    register_provider(Path(__file__).parents[1] / "descriptors/calculator.yaml",
+                      {"step": Calculator(), "gather": Gather()})
 
 
 def register_provider(path, adapters):

@@ -368,8 +368,19 @@ def _version_ok(actual: str, constraint: str) -> bool:
 def _bind_resources(draft: dict, project: Path):
     rows = []
     published = {}
+    # Content hashes stay compatible with declared downloads. Only a private
+    # executable copy also depends on directory structure and executable bits.
+    copied = {ref for node in draft.get("nodes", []) if node["provider"] == "calculator"
+              for row in node["inputs"] for ref in [row.get("ref"), *(b["ref"] for b in row.get("bindings", []))]}
     for resource in draft.get("resources") or []:
         row = _bind_resource(resource, project)
+        if row["status"] == "verified" and f"inputs.{resource['id']}" in copied:
+            from .calculator.artifacts import layout_digest
+            handle = row["artifact"]
+            try:
+                handle["layout_sha256"] = layout_digest(project / handle["path"], handle["kind"])
+            except (ValueError, OSError) as exc:
+                row.update(status="blocked", code="resource.digest", message=str(exc))
         rows.append(row)
         if row["status"] == "verified":
             published[("inputs", resource["id"])] = row["artifact"]

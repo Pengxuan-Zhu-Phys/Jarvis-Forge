@@ -312,28 +312,7 @@
         "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
       },
       "additionalProperties": {
-        "oneOf": [
-          {
-            "type": [
-              "string",
-              "integer",
-              "number",
-              "boolean"
-            ]
-          },
-          {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": [
-                "string",
-                "integer",
-                "number",
-                "boolean"
-              ]
-            }
-          }
-        ]
+        "description": "A JSON value. Object keys are strings and nested values retain their types."
       }
     },
     "imports": {
@@ -405,6 +384,18 @@
           "type": {
             "type": "string",
             "pattern": "^[A-Za-z][A-Za-z0-9_-]*(\\.[A-Za-z][A-Za-z0-9_-]*)?$"
+          },
+          "foreach": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "propertyNames": {"pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+            "additionalProperties": {
+              "oneOf": [
+                {"type": "array", "minItems": 1},
+                {"type": "string", "minLength": 1}
+              ]
+            }
           },
           "inputs": {
             "type": "object"
