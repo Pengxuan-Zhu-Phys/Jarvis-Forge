@@ -1,0 +1,66 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: verification-portal
+  preconditions: Isolated temporary directories with test adapters.
+definitions:
+- id: forge.verification.portal-numeric-bindings
+  title: Evaluate only approved numeric formulas
+  purpose: Evaluate only approved numeric formulas.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_portal_io.py::test_numeric_bindings
+  scenario:
+    inputs:
+      project: Temporary calculator workspace
+    action: Bind two integer inputs and try invalid expressions.
+  criteria:
+  - id: contract
+    expected: A qualified function preserves its integer result. Invalid calls fail
+      before execution.
+    verification: automated
+  failure_meaning: Forge no longer enforces the calculator IO boundary.
+  limitations:
+  - Uses test adapters. Real formats require Portal integration tests.
+  review:
+    status: draft
+- id: forge.verification.portal-slot-preflight
+  title: Validate Portal slots before execution
+  purpose: Validate Portal slots before execution.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_portal_io.py::test_slot_preflight
+  scenario:
+    inputs:
+      project: Temporary calculator workspace
+    action: Supply invalid paths, symbols, format names and duplicate output names.
+  criteria:
+  - id: contract
+    expected: Unsafe or unsupported slots fail. The adapter sees only its own fields.
+    verification: automated
+  failure_meaning: Forge no longer enforces the calculator IO boundary.
+  limitations:
+  - Uses test adapters. Real formats require Portal integration tests.
+  review:
+    status: draft
+- id: forge.verification.portal-private-io
+  title: Keep templates isolated and enforce required outputs
+  purpose: Keep templates isolated and enforce required outputs.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_portal_io.py::test_private_io
+  scenario:
+    inputs:
+      project: Temporary calculator workspace
+    action: Materialize a private template and request present, missing and null fields.
+  criteria:
+  - id: contract
+    expected: The source stays intact, false and zero survive and absent fields cause
+      failure.
+    verification: automated
+  failure_meaning: Forge no longer enforces the calculator IO boundary.
+  limitations:
+  - Uses test adapters. Real formats require Portal integration tests.
+  review:
+    status: draft

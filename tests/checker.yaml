@@ -607,6 +607,7 @@ groups:
   - tests/test_verification_yaml.py
   - tests/test_verification_project.py
   - tests/test_verification_plan.py
+  - tests/test_verification_portal_io.py
   - tests/test_verification_review.py
   - tests/test_verification_run.py
   - tests/test_verification_integrity.py
@@ -644,6 +645,7 @@ groups:
   - tests/test_verification_yaml.py
   - tests/test_verification_project.py
   - tests/test_verification_plan.py
+  - tests/test_verification_portal_io.py
   - tests/test_verification_review.py
   - tests/test_verification_run.py
   - tests/test_verification_integrity.py
@@ -668,6 +670,7 @@ groups:
   - src/jarvis_forge/build_apps.py
   - src/jarvis_forge/build_environment.py
   - tests/metadata/verification.yaml
+  - tests/metadata/verification-portal.yaml
   - tests/metadata/verification-run.yaml
   - tests/metadata/verification-deliver.yaml
   - tests/metadata/verification-phase-a.yaml
