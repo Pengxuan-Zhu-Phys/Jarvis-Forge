@@ -1093,7 +1093,7 @@ definitions:
   review:
     status: draft
 - id: forge.verification.sdist-collects-verification-tests-away-from-the-worktree
-  title: Collect verification tests from the sdist
+  title: Run verification tests from the sdist
   purpose: The sdist includes the shared verification fixtures and the wheel includes
     the static compiler resources.
   binding:
@@ -1102,12 +1102,13 @@ definitions:
   scenario:
     inputs:
       suite: temporary local YAML projects and packaged schemas
-    action: Build an sdist and a wheel from a copy, then collect the verification
-      tests from the unpacked sdist.
+    action: Build an sdist and a wheel from a copy, check the example inputs, then run
+      the verification suite from the unpacked sdist.
   criteria:
   - id: contract
-    expected: The sdist contains the fixture module and the tests pass away from the
-      original tree. The wheel contains the compiler, descriptor and schemas.
+    expected: The sdist contains the fixture module and runnable Calculator and foreach
+      examples. Tests pass away from the original tree. The wheel contains the compiler,
+      Calculator adapter, descriptors and schemas.
     verification: automated
   failure_meaning: A source distribution could omit the fixtures the tests import.
   limitations:
