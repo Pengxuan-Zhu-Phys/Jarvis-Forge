@@ -1,7 +1,6 @@
 # Changelog
 
-## Unreleased
-
+## 1.2.15 — 2027-01-01
 ### Added
 
 **Records and scientific validation**
