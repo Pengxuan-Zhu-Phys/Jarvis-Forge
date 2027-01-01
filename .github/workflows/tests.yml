@@ -1,0 +1,88 @@
+name: Jarvis-Forge tests
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: [CHANGELOG.md]
+  pull_request:
+    branches: [main]
+    paths-ignore: [CHANGELOG.md]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Ubuntu / Python 3.10 / shard ${{ matrix.shard }} of 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      # The card allows no skipped tests, so every shell it covers must be present.
+      - name: Install zsh and the development dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zsh
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Run one shard of the test card
+        shell: bash
+        run: |
+          jforge --home "$RUNNER_TEMP/forge" init
+          jforge --home "$RUNNER_TEMP/forge" --json test run tests/checker.yaml --profile daily \
+            --batch "${{ matrix.shard }}/4" --acceptance-id "ci-${{ github.run_id }}" | tee "$RUNNER_TEMP/result.json"
+      - name: Keep the result and individual test cases
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: forge-tests-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/result.json
+            ${{ runner.temp }}/forge/checker/reports/*.json
+            ${{ runner.temp }}/forge/runs/*/cases.jsonl
+            ${{ runner.temp }}/forge/runs/*/steps/*/junit.xml
+            ${{ runner.temp }}/forge/runs/*/steps/*/*.log
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    name: Build and install the wheel
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+      - name: Build both distributions
+        run: |
+          python -m pip install build twine
+          python -m build
+          python -m twine check --strict dist/*
+      - name: Run the installed command outside the source
+        run: |
+          python -m venv "$RUNNER_TEMP/installed"
+          "$RUNNER_TEMP/installed/bin/python" -m pip install dist/*.whl
+          cp -R examples/forge-validation "$RUNNER_TEMP/project"
+          cd "$RUNNER_TEMP"
+          installed/bin/jforge --version
+          installed/bin/jforge --home "$RUNNER_TEMP/forge" init
+          installed/bin/jforge validate "$RUNNER_TEMP/project"
