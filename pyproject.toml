@@ -23,11 +23,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-calculator = ["Jarvis-HEP-Portal", "Jarvis-Operas>=1.6.1"]
-dev = ["pytest>=7", "build>=1", "twine>=6", "setuptools>=77", "wheel"]
+calculator = ["Jarvis-HEP-Portal>=1.6.0", "Jarvis-Operas>=1.6.1"]
+dev = ["Jarvis-Forge[calculator]", "pytest>=7", "build>=1", "twine>=6", "setuptools>=77", "wheel"]
 
 [project.scripts]
-jforge = "jarvis_forge.cli:main"
+jforge = "jarvis_forge.cli:entrypoint"
 
 [project.urls]
 Repository = "https://github.com/Pengxuan-Zhu-Phys/Jarvis-Forge"
@@ -57,6 +57,7 @@ jarvis_forge = [
 ]
 "jarvis_forge.verification" = [
     "descriptors/*.yaml",
+    "plot_layout.yaml",
 ]
 "jarvis_forge.dashboard" = [
     "demo/v1.html", "demo/v2.html",

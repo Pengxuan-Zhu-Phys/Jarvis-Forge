@@ -68,3 +68,8 @@ projects:
     assert report["instance"]["record_id"] == "cbs-test-atlas"
     assert report["observed"]["verdict"] == "passed" and report["html_href"]
     assert len(report["modules"]) == 3
+    from jarvis_forge.verification import library as reports, plot_report
+    view = reports.report(checkout, job["run_id"])
+    export = plot_report.export(checkout, view, render=False)
+    assert export["members"][0]["name"] == "cbs-test-atlas"
+    assert export["members"][0]["result_digest"] == job["cases"][0]["result_digest"]

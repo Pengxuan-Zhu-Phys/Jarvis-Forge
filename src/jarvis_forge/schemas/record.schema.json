@@ -478,6 +478,7 @@
             "type": "string",
             "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
           },
+          "native": {"type": "string", "minLength": 1},
           "description": {
             "type": "string"
           },
@@ -525,7 +526,23 @@
                 "compare": {
                   "oneOf": [
                     {
-                      "const": "record"
+                      "enum": ["record", "required"]
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["reference", "revision", "value"],
+                      "properties": {
+                        "reference": {"const": "expected"},
+                        "revision": {"type": "string", "pattern": "\\S"},
+                        "value": {"type": ["number", "boolean", "string"]},
+                        "combine": {"enum": ["all", "any", "sum"]},
+                        "abs": {"type": "number", "minimum": 0},
+                        "rel": {"type": "number", "minimum": 0}
+                      },
+                      "dependentSchemas": {"combine": {"anyOf": [{"required": ["abs"]}, {"required": ["rel"]}]}},
+                      "if": {"anyOf": [{"required": ["abs"]}, {"required": ["rel"]}]},
+                      "then": {"properties": {"value": {"type": "number"}}}
                     },
                     {
                       "type": "object",
@@ -547,9 +564,9 @@
                       ],
                       "properties": {
                         "reference": {
-                          "type": "string",
-                          "minLength": 1
+                          "enum": ["golden", "daily"]
                         },
+                        "combine": {"enum": ["all", "any", "sum"]},
                         "abs": {
                           "type": "number",
                           "minimum": 0

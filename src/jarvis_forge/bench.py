@@ -10,13 +10,13 @@ from __future__ import annotations
 from contextlib import contextmanager, nullcontext
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
 import re
 import shutil
 import socket
-import subprocess
 import sys
 import time
 
@@ -24,9 +24,10 @@ import yaml
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import Version
 
+from . import numeric, process_groups
 from . import __version__, app_dependencies, bench_cards, bench_project, builds, cmake, env_runtime
 from .build_names import app_name
-from .paths import record_path, named_path, logical_name, temporary_directory
+from .paths import record_path, named_path, logical_name, sequence, temporary_directory
 from .storage import ForgeError, digest, identifier, new_id, now, read_json, write_request, write_json, write_text
 from .recipe_values import UniqueLoader
 
@@ -126,9 +127,11 @@ def run(home, path, *, profile=None, cases=(), tags=(), jobs=1, redo=(), keep=()
         write_request(directory, request)
         write_json(directory / "bench.json", {**request, "card_snapshot": prepared["card"]["sha256"]})
         write_json(directory / "plan.json", _plan_view(prepared))
-        write_json(directory / "result.json", {**request, "status": "running"})
         if prepared["executor_spec"]["kind"] == "slurm":
             from . import bench_exec
+            bench_exec.initialize(directory)
+        write_json(directory / "result.json", {**request, "status": "running"})
+        if prepared["executor_spec"]["kind"] == "slurm":
             outcome = bench_exec.run_slurm(home, directory, prepared, detach=detach, progress=progress)
             if outcome.get("interrupted"):
                 raise KeyboardInterrupt
@@ -246,11 +249,14 @@ def status(home, run_id):
         from . import bench_exec
         prepared = _prepare_saved(home, request)
         prepared["run_id"] = run_id
-        bench_exec.reconcile(home, directory, prepared)
-        result = read_json(directory / "result.json") if (directory / "result.json").is_file() else {}
+        outcome = bench_exec.reconcile(home, directory, prepared)
+        result = read_json(directory / "result.json")
+        if outcome.get("waiting_for"):
+            result["waiting_for"] = outcome["waiting_for"]
     tasks = _task_rows(directory)
     return {"run_id": run_id, "status": result.get("status", request.get("status", "running")),
             "name": request["name"], "profile": request["profile"], "tasks": tasks,
+            **({"waiting_for": result["waiting_for"]} if result.get("waiting_for") else {}),
             "text": _status_text(request, result, tasks)}
 
 
@@ -322,13 +328,8 @@ def resume(home, run_id, *, retry_failed=False, jobs=None, progress=None):
             request["jobs"] = jobs
         if prepared["executor_spec"]["kind"] == "slurm":
             from . import bench_exec
-            if retry_failed:
-                bench_exec.forget_failed(directory)
-            while True:
-                outcome = bench_exec.reconcile(home, directory, prepared, progress=progress)
-                if outcome["status"] != "running":
-                    return outcome
-                time.sleep(bench_exec._poll())
+            return bench_exec.run_slurm(home, directory, prepared, detach=False, progress=progress,
+                                        retry_failed=retry_failed, resume=True)
         with builds.file_lock(directory / "run.lock", blocking=True, message=f"Bench run is busy: {run_id}"):
             _execute(home, directory, prepared, jobs=request.get("jobs", 1), progress=progress,
                      retry_failed=retry_failed)
@@ -521,24 +522,35 @@ def report(home, run_id, *, case=None):
 
 def judge(actual, expected, actual_error, expected_error, tolerance):
     """One numeric comparison. No tolerance reports the values and does not pass or fail."""
-    delta = None if actual is None or expected is None else actual - expected
+    try:
+        if any(not numeric.finite(x) or x < 0 for x in (actual_error, expected_error) if x is not None):
+            raise ValueError("Invalid measurement uncertainty")
+        bounds = tolerance or {}
+        if any(k not in bench_cards.TOLERANCE_FIELDS or (k != "combine" and (not numeric.finite(v) or v < 0))
+               for k, v in bounds.items()):
+            raise ValueError("Invalid tolerance")
+        diff = numeric.compare(expected, actual, bounds, default="all")
+    except ValueError as exc:
+        return {"status": "failed", "delta": None, "sigma": None, "reason": str(exc)}
+    delta = diff["delta"]
     sigma = None
-    if delta is not None and actual_error is not None and expected_error is not None:
-        scale = (actual_error ** 2 + expected_error ** 2) ** 0.5
-        sigma = None if scale == 0 and delta != 0 else (0.0 if scale == 0 else delta / scale)
+    if actual_error is not None and expected_error is not None:
+        try:
+            scale = math.hypot(actual_error, expected_error)
+            sigma = delta / scale if scale else (None if delta else 0.0)
+        except OverflowError:
+            scale = math.inf
+        if not math.isfinite(scale) or (sigma is not None and not math.isfinite(sigma)):
+            return {"status": "failed", "delta": delta, "sigma": None, "reason": "Unrepresentable uncertainty"}
     if not tolerance:
         return {"status": "reported", "delta": delta, "sigma": sigma}
-    ok = True
+    ok = diff.get("passed", True)
     reason = None
-    if "abs" in tolerance and abs(delta) > tolerance["abs"]:
-        ok = False
-    if "rel" in tolerance and abs(delta) > tolerance["rel"] * abs(expected):
-        ok = False
     if "sigma" in tolerance:
         if actual_error is None or expected_error is None:
             ok = False
             reason = "missing error"
-        elif abs(delta) > tolerance["sigma"] * (actual_error ** 2 + expected_error ** 2) ** 0.5:
+        elif sigma is None or abs(sigma) > tolerance["sigma"]:
             ok = False
     if "max_ratio" in tolerance:
         if expected == 0:
@@ -552,7 +564,8 @@ def judge(actual, expected, actual_error, expected_error, tolerance):
             reason = "reference is 0"
         elif actual / expected < tolerance["min_ratio"]:
             ok = False
-    return {"status": "passed" if ok else "failed", "delta": delta, "sigma": sigma, "reason": reason}
+    return {"status": "passed" if ok else "failed", "delta": delta, "sigma": sigma, "reason": reason,
+            **{k: diff[k] for k in ("combine", "limit") if k in diff}}
 
 
 def select_items(data, select):
@@ -1170,6 +1183,7 @@ def _execute(home, directory, prepared, *, jobs, progress, retry_failed=False):
         _execute_chains(home, directory, prepared, jobs, progress, retry_failed, env)
 
 
+@process_groups.signals()
 def _execute_chains(home, directory, prepared, jobs, progress, retry_failed, env):
     chains = []
     for case in prepared["cases"]:
@@ -1184,7 +1198,7 @@ def _execute_chains(home, directory, prepared, jobs, progress, retry_failed, env
     from concurrent.futures import ThreadPoolExecutor
     workers = min(jobs, len(chains))
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(_run_chain, home, directory, prepared, chain, env, progress, retry_failed)
+        futures = [process_groups.submit(pool, _run_chain, home, directory, prepared, chain, env, progress, retry_failed)
                    for chain in chains]
         for future in futures:
             future.result()
@@ -1255,12 +1269,18 @@ def _ran(produced):
             if any(item["action"] == "run" for item in unit["repeats"]) or unit.get("status") == "failed"}
 
 
-def _run_repeat(home, directory, prepared, case, step, unit, repeat, work_root, env, progress):
+def _run_repeat(home, directory, prepared, case, step, unit, repeat, work_root, env, progress, *, allocation=None):
     index = repeat["index"]
     final = work_root / f"{index+1:04d}-repeat"
-    partial = work_root / f"{index+1:04d}-repeat.partial"
-    if partial.exists():
-        shutil.rmtree(partial)
+    if allocation is None:
+        partial = work_root / f"{index+1:04d}-repeat.partial"
+        if partial.exists():
+            shutil.rmtree(partial)
+    else:
+        # A killed worker may have left a child writing into its old working directory.
+        pending = work_root.parent / ".attempts"
+        partial = pending / sequence(pending, "repeat.partial")
+        work_root.mkdir(parents=True, exist_ok=True)
     partial.mkdir(parents=True)
     count = unit["count"]
     # Expand with the final path so the saved file hashes match the next decision.
@@ -1314,6 +1334,8 @@ def _run_repeat(home, directory, prepared, case, step, unit, repeat, work_root, 
             "verify": None if verify_summary is None else {"exit": 0, "summary": verify_summary},
             "run": directory.name, "host": socket.gethostname(), "seconds": round(time.monotonic() - started, 3),
             "finished_at": now(), "kept": [], "forge": __version__}
+    if allocation is not None:
+        done["allocation"] = allocation
     write_json(metadata / "done.json", done)
     if unit["replace"]:
         if final.exists():
@@ -1422,12 +1444,11 @@ def _compare_document(found, reference, compare, prefix):
             target, target_error = _metric(spec, "value", "error")
             tolerance = spec.get("tolerance") or default
         else:
-            target, target_error = float(spec), None
+            target, target_error = spec, None
             tolerance = default
         result = judge(actual, target, actual_error, target_error, tolerance)
-        items.append({"name": label, "status": result["status"], "actual": actual, "expected": target,
-                      "actual_error": actual_error, "expected_error": target_error, "delta": result["delta"],
-                      "sigma": result["sigma"], "reason": result.get("reason"),
+        items.append({**result, "name": label, "actual": actual, "expected": target,
+                      "actual_error": actual_error, "expected_error": target_error,
                       "source": reference.get("source"), "tolerance": tolerance})
     for name in found:
         if name in expected or str(name) in expected:
@@ -1453,7 +1474,9 @@ def _metric(node, value_key, error_key):
         raise ForgeError(f"Compared {value_key} is not a number.")
     if error is not None and (isinstance(error, bool) or not isinstance(error, (int, float))):
         raise ForgeError(f"Compared {error_key} is not a number.")
-    return float(value), None if error is None else float(error)
+    if not numeric.finite(value) or (error is not None and (not numeric.finite(error) or error < 0)):
+        raise ForgeError("Comparison needs finite measurements and nonnegative uncertainties.")
+    return value, error
 
 
 def _load_document(path):
@@ -1573,15 +1596,7 @@ def _command_env(base, prepared, step, case, task, bindings):
         env = cmake.capture(script, environment=env)
     libraries = [path for paths in _step_libraries(prepared, step).values() for path in paths]
     env = app_dependencies.command_environment(env, libraries)
-    seed = bindings.get("seed")
-    env.update({
-        "BENCH_DIR": prepared["card"]["dir"],
-        "CASE_DIR": case.get("dir") or "",
-        "CASE_NAME": case["name"],
-        "TASK_DIR": str(task),
-        "SEED": "" if seed is None else str(seed),
-        "REPEAT_INDEX": str(bindings["repeat"]["index"]),
-    })
+    env.update(bench_cards.task_environment(prepared["card"], case, bindings, task))
     if project := prepared["card"].get("project"):
         checkpoint = bench_project.inside(project["root"], project["roots"]["checkpoints"])
         for component in (prepared["card"]["name"], prepared["data_profile"], case["name"], step["name"],
@@ -1601,7 +1616,7 @@ def _invoke(command, bindings, cwd, prepared, *, log, env=None, already_expanded
         argv = ["bash", "--noprofile", "--norc", "-c", command]
     else:
         argv = [str(part) for part in command]
-    result = subprocess.run(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    result = process_groups.capture(argv, cwd=cwd, env=env)
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text(result.stdout or "")
     return result.returncode, result.stdout or ""
@@ -1971,7 +1986,7 @@ def _case_status(units):
 
 def _custom_report(prepared, case_dir):
     argv = bench_cards.command_argv(prepared["card"], prepared["card"]["report"])
-    result = subprocess.run(argv, cwd=case_dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    result = process_groups.capture(argv, cwd=case_dir)
     if result.returncode != 0:
         raise ForgeError(f"Report command failed (exit {result.returncode}).\n{result.stdout}")
     if not (case_dir / "report.md").is_file():
@@ -2229,6 +2244,8 @@ def _task_rows(directory):
 
 def _status_text(request, result, tasks):
     lines = [f"{request['name']} {request['profile']} {result.get('status', 'running')}"]
+    if result.get("waiting_for"):
+        lines.append("Waiting for Slurm evidence: " + ", ".join(result["waiting_for"]))
     for task in tasks:
         lines.append(f"  {task['case']} {task['task']} {task['status']}")
     if request.get("logs_dir"):

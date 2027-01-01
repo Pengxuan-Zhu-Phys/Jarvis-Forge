@@ -54,6 +54,12 @@ def card(method):
     bounds = {"Bridson": {"radius": 0.35, "max_attempt": 30, "seed": 42},
               "Random": {"point_number": 6, "seed": 11}, "Grid": {"seed": 0}}
     limits = {"min": 0.0, "max": 1.0, **({"num": 3} if method == "Grid" else {"length": 1.0})}
+    if method == "CSV":
+        task = card("Grid")
+        task["Scan"]["name"] = "csv-opera"
+        task["Sampling"] = {"Method": method, "Bounds": {"path": "points.csv", "variables": ["x", "y"]},
+                            "LogLikelihood": task["Sampling"]["LogLikelihood"]}
+        return task
     return {
         "Scan": {"name": method.lower() + "-opera"},
         "EnvReqs": {"V2": {"workers": 2, "batch_size": {"Random": 2, "Grid": 3, "Bridson": 4}[method]}},
@@ -105,13 +111,57 @@ def verify_rows(method, count, records):
     return {"method": method, "count": count, "max_absolute_error": max_error, "points": sorted(points)}
 
 
-def scan(method, root):
+def measurements(task, count, records, source):
+    """Return actual observations even on a scientific mismatch. The record owns the limits."""
+    from importlib.metadata import version
+    import numpy as np
+
+    samples = []
+    errors = []
+    for row in records:
+        x, y = float(row["x"]), float(row["y"])
+        exact = (math.sin(x) * math.cos(y) + 2.0) ** 5
+        values = {k: float(row[k]) for k in ("z", "LogL_Z", "LogL")}
+        residuals = {k: v - exact for k, v in values.items()}
+        errors.extend(abs(d) for d in residuals.values())
+        samples.append({"x": x, "y": y, "theory": exact, **values, "residuals": residuals,
+                        "max_error": max(map(abs, residuals.values()))})
+    samples.sort(key=lambda r: (r["x"], r["y"]))
+    points = [(r["x"], r["y"]) for r in samples]
+    method = task["Sampling"]["Method"]
+    result = {"task": task, "version": version("Jarvis-HEP"), "samples": samples,
+              "completed": count, "count": len(points), "duplicates": len(points) - len(set(points)),
+              "outside": sum(not (0 <= x <= 1 and 0 <= y <= 1) for x, y in points),
+              "max_error": max(errors, default=None), "checks": len(errors)}
+    if method == "Bridson":
+        distance = min((math.dist(a, b) for a, b in itertools.combinations(points, 2)), default=0.0)
+        result.update(min_distance=distance, shortfall=max(0, 4 - len(points)),
+                      radius_deficit=max(0.0, 0.35 - distance))
+    else:
+        if method == "Grid":
+            source = list(itertools.product((0.0, 0.5, 1.0), repeat=2))
+        elif method == "Random":
+            source = np.random.default_rng(11).random((6, 2)).tolist()
+        # Pair by coordinate, independently of worker completion order.
+        reference = sorted(source)
+        result.update(reference=reference, unmatched=abs(len(points) - len(reference)),
+                      max_distance=max((math.dist(p, q) for p, q in zip(points, reference)), default=None))
+    return result
+
+
+def scan(method, root, *, measure=False):
     import yaml
     from jarvishep2.core import Jarvis2Core
     from jarvishep2.database import SimpleHDF5Writer
 
     path = root / "task.yaml"
     task = card(method)
+    source = None
+    if method == "CSV":
+        source = [(0.125, 0.875), (0.75, 0.25), (0.375, 0.625), (0.5, 0.75), (0.875, 0.125)]
+        points = root / "points.csv"
+        points.write_text("uuid,x,y\n" + "".join(f"id-{i},{x},{y}\n" for i, (x, y) in enumerate(source)))
+        task["Sampling"]["Bounds"]["path"] = str(points)
     # HEP checks live process names across workspaces, even with private Redis.
     task["Scan"]["name"] = f"vf-{method.lower()}-{uuid.uuid4().hex[:12]}"
     path.write_text(yaml.safe_dump(task, sort_keys=False))
@@ -119,7 +169,7 @@ def scan(method, root):
         core = Jarvis2Core()
         core.load_task_yaml(str(path))
         core.config.update(task_root=str(root), project_root=str(root), task_result_dir=str(root),
-                           skip_render_plots=method != "Bridson")
+                           skip_render_plots=measure or method != "Bridson")
         core.config["Runtime"].update(redis=redis, Watchdog={"enabled": False})
         core.runtime = core.config["Runtime"]
         core._populate_info_from_config()
@@ -128,6 +178,16 @@ def scan(method, root):
                 or outcome.submitted != outcome.completed or outcome.completed != outcome.archived):
             raise ValueError(f"Incomplete run: {outcome}")
         records = SimpleHDF5Writer(str(root / "DATABASE/samples.hdf5")).read_records()
+        if measure:
+            if not records or len(records) != outcome.completed:
+                raise ValueError("The HDF5 archive does not contain the completed sample set")
+            result = measurements(task, outcome.completed, records, source)
+            # Avoid publishing a volatile working directory as a reproducible input.
+            task["Scan"]["name"] = method.lower() + "-opera"
+            if source is not None:
+                task["Sampling"]["Bounds"]["path"] = "points.csv"
+                result["csv"] = points.read_text()
+            return result
         report = verify_rows(method, outcome.completed, records)
         if method == "Bridson":
             images = [p for p in root.rglob("*") if p.suffix.lower() in {".png", ".pdf", ".svg"}
@@ -142,5 +202,5 @@ def scan(method, root):
 if __name__ == "__main__":
     method = sys.argv[1]
     with workspace() as root:
-        result = scan(method, root)
+        result = scan(method, root, measure=sys.argv[2:] == ["measure"])
         Path(method.lower() + ".json").write_text(json.dumps(result, allow_nan=False, indent=2) + "\n")

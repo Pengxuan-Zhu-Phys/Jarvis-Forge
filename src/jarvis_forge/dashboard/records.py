@@ -51,6 +51,15 @@ def editor_catalog(data, home, selected):
     for album in albums:
         key = album["id"]
         project, source, root = playlists.select(home, selected, key)
+        if selected.get("standalone") and (root / "report.yaml").is_file():
+            from ..verification.plot_report import project_style
+            try:
+                style = project_style(root)
+                if style.get("records"):
+                    data = dict(data, projects=[dict(p, title=style["title"]) if p["id"] == project["id"] else p
+                                                for p in data["projects"]])
+            except ForgeError as exc:
+                data = dict(data, messages=[*data["messages"], str(exc)])
         cards = {r["card"]: r for r in album["records"]}
         ids = [f"{key}/{card}" for card in cards]
         edited[key] = dict(album, members=ids, entries=[{"case": path} for path in ids])
@@ -271,6 +280,88 @@ def read(home, selected, job_id, tail, query):
     raise ForgeError("Unknown record endpoint.", code=404)
 
 
+def _report_view(home, selected, job_id, run_id=None):
+    """Bind a report to the selected playback job and its exact archived evidence."""
+    from ..verification import library, playlists
+    directory = jobs._directory(home, selected, job_id)
+    job = read_json(directory / "state.json")
+    if (job.get("schema") != playback.SCHEMA or job["id"] != job_id or
+            job["status"] in playback.ACTIVE or not job.get("run_id")):
+        raise ForgeError("Choose a finished record or playlist run.", code=409)
+    spec = playback.request(directory, job)
+    found = playlists.select(home, selected, job["playlist"])
+    if not found or str(found[2]) != spec["root"]:
+        raise ForgeError("The project location changed. Use the original library.", code=409)
+    root = found[2]
+    if run_id is not None:
+        # Check the requested child independently. A damaged sibling must not
+        # make the remaining records unreadable or trigger a latest-run fallback.
+        matches = [r for r in job["records"] if r.get("run_id") == run_id]
+        if len(matches) != 1:
+            raise ForgeError("This record does not belong to the playback job.", code=404)
+        record = matches[0]
+        cases = [c for c in job["cases"] if c["record_id"] == record["record_id"]]
+        view = library.report(root, run_id)
+        if ("members" in view or view["run_id"] != run_id or not cases
+                or view["context"]["record"] != record["record_id"]
+                or view["context"]["plan"] != record["plan"]
+                or [(c["case"], c["variant"]) for c in view["cases"]] !=
+                   [(c["case_id"], c["variant"]) for c in cases]
+                or any(c.get("run_id") != run_id or c.get("result_digest") != view["source_digest"] for c in cases)):
+            raise ForgeError("The selected record does not match the archived run.", code=409)
+        return root, view
+    view = library.report(root, job["run_id"])
+    expected = [(r["record_id"], r.get("run_id")) for r in job["records"]]
+    actual = ([(m.get("name"), m.get("run_id")) for m in view["members"]] if "members" in view
+              else [(view["context"]["record"], view["run_id"])])
+    if actual != expected or view["run_id"] != job["run_id"]:
+        raise ForgeError("The archived run does not match the playback job.", code=409)
+    digests = ({m["run_id"]: m["result_digest"] for m in view["members"] if "run_id" in m}
+               if "members" in view else {view["run_id"]: view["source_digest"]})
+    for case in job["cases"]:
+        if case.get("run_id") and (not case.get("result_digest")
+                                   or digests.get(case["run_id"]) != case["result_digest"]):
+            raise ForgeError("The recorded case belongs to different evidence.", code=409)
+    return root, view
+
+
+def _archive(home, selected, run_id):
+    """Resolve CLI evidence only in a current library member. Never accept a client path."""
+    from ..verification import library, playlists
+    if not isinstance(run_id, str) or len(run_id) != 32 or any(c not in "0123456789abcdef" for c in run_id):
+        raise ForgeError("Invalid archived run ID.", code=404)
+    roots = set()
+    for project, source in playlists.sources(home, selected):
+        if project["available"]:
+            root = playlists.root_for(project, source)
+            path = find_run(root, run_id)
+            if path and (path / "plan.json").is_file():
+                cards = playlists._document(root / playlists.MANIFEST).data["records"]
+                plan = read_json(checked_file(path, "plan.json"))
+                if plan["record"]["path"] in {card["card"] for card in cards}:
+                    roots.add(root)
+    if len(roots) != 1:
+        raise ForgeError("Unknown or ambiguous archive.", code=404)
+    root = roots.pop()
+    view = library.report(root, run_id)
+    if view["run_id"] != run_id or "members" in view:
+        raise ForgeError("Select an archived record.", code=409)
+    return root, view
+
+
+def export_pdf(home, selected, job_id, body):
+    """The client can select a member, never a filesystem path or renderer."""
+    from ..verification import plot_report
+    if (type(body.get("api_version")) is not int or body["api_version"] != 2
+            or set(body) - {"api_version", "record_run_id"}
+            or ("record_run_id" in body and (not isinstance(body["record_run_id"], str) or not body["record_run_id"]))):
+        raise ForgeError("Use record API version 2 and an optional record run ID.", code=409)
+    run = body.get("record_run_id")
+    root, view = _archive(home, selected, run) if job_id is None else _report_view(home, selected, job_id, run)
+    receipt = plot_report.export(root, view, render=True)
+    return checked_file(Path(receipt["directory"]), "pdf/JarvisPLOT-Flow-Print.pdf")
+
+
 def dispatch(service, selected, method, path, query, body):
     from ..playlist_library import _fields, _text
     from ..verification import playlists
@@ -283,14 +374,14 @@ def dispatch(service, selected, method, path, query, body):
                 raise ForgeError("Request the supported record API version before writing.", code=409)
             body = {k: v for k, v in body.items() if k != "api_version"}
         if method == "GET" and action == ["capabilities"]:
-            return {"api_version": 2, "features": ["records", "preview", "edit", "jobs", "reports"]}
+            return {"api_version": 2, "features": ["records", "preview", "edit", "jobs", "reports", "pdf", "record_reports"]}
         if method == "GET" and action == ["playlists"]:
             items = [i for i in service.catalog(selected)["playlists"] if i.get("kind") == "forge"]
             return {"api_version": 2, "playlists": items}
         if method == "POST" and action in (["preview"], ["jobs"]):
             submit = action == ["jobs"]
             _fields(body, "Playback", ["playlist"] + (["request_id", "digest"] if submit else []),
-                    ["plan", "card", "cases"])
+                    ["plan", "card", "cases"] + (["fresh", "no_install"] if submit else []))
             options = {k: _text(body[k], k) for k in ("card", "plan") if k in body}
             if "cases" in body:
                 from ..playlist_library import _strings
@@ -300,6 +391,11 @@ def dispatch(service, selected, method, path, query, body):
                 return {"api_version": 2, **playback.preview(home, selected, name, **options)}
             if not playlists.select(home, selected, name):
                 raise ForgeError("The playlist does not use the record API.", code=409)
+            for key in ("fresh", "no_install"):
+                if key in body:
+                    if type(body[key]) is not bool:
+                        raise ForgeError(f"{key} must be a boolean.")
+                    options[key] = body[key]
             job = jobs.submit(home, selected, name=name, expected=_text(body["digest"], "digest"),
                               request_id=_text(body["request_id"], "request_id"), **options)
             return {"api_version": 2, "job": job}
@@ -317,7 +413,15 @@ def dispatch(service, selected, method, path, query, body):
         if method == "GET" and action == ["jobs"]:
             return {"api_version": 2, "jobs": [j for j in jobs.list_jobs(home, selected)
                                                if j.get("schema") == playback.SCHEMA]}
+        if method == "GET" and len(action) == 3 and action[0] == "archives" and action[2] == "report":
+            from ..verification import plot_report
+            root, view = _archive(home, selected, action[1])
+            return {"api_version": 2, "report": plot_report.record_reading(root, view)}
         if len(action) >= 2 and action[0] == "jobs" and action[1].endswith("-play"):
+            if method == "GET" and len(action) == 5 and action[2] == "records" and action[4] == "report":
+                from ..verification import plot_report
+                root, view = _report_view(home, selected, action[1], action[3])
+                return {"api_version": 2, "report": plot_report.record_reading(root, view)}
             if method == "GET":
                 return {**read(home, selected, action[1], action[2:], query), "api_version": 2}
             if method == "POST" and action[2:] == ["cancel"] and not body:

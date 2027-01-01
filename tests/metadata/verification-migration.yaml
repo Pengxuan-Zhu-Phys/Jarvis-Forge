@@ -214,3 +214,15 @@ definitions:
   - No packages are installed into the selected interpreter.
   review:
     status: draft
+- id: forge.verification.required-status-cli
+  title: Propagate required observations through the CLI
+  purpose: Keep successful execution distinct from acceptance of its results.
+  binding: {adapter: pytest, selector: 'tests/test_verification_migration.py::test_required_status_cli'}
+  scenario:
+    inputs: {record: An independent status and a numeric assertion}
+    action: Change the observed status and inspect the saved report and formal gate.
+  criteria:
+  - {id: outcome, expected: A required nonpassing status prevents acceptance while both observations remain available., verification: automated}
+  failure_meaning: A failed producer decision could be lost before the CLI returns.
+  limitations: [Uses a local fixture.]
+  review: {status: draft}

@@ -1,0 +1,444 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: homebrew-recovery
+  preconditions: Use isolated Forge homes and a disposable Cellar. No real Homebrew installation and no network.
+definitions:
+- id: forge.homebrew.killed-change
+  title: Undo a killed Homebrew rebuild or upgrade
+  purpose: The next command restores the kegs, links, ownership and profile files that the change had replaced.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_killed_change_is_undone_by_the_next_command
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: End the process during the backup, after an incomplete or complete installation, during publication and before the commit. Then take both locks and rebuild the package.
+  criteria:
+  - id: contract
+    expected: Every file, link, reference and ownership record equals the earlier state, no backup remains, and the later rebuild succeeds.
+    verification: automated
+  failure_meaning: A killed command leaves a package that Forge refuses to change, or drops it from the profile.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Homebrew installation and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.killed-upgrade-keg
+  title: Settle the new keg of a killed upgrade
+  purpose: Forge claims a keg only when it registered the keg itself.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_new_keg_of_a_killed_upgrade
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: End an upgrade after an incomplete keg, after a complete keg and after its registration.
+  criteria:
+  - id: contract
+    expected: The incomplete keg is removed. A complete keg stays, belongs to Forge only when it was registered, and is reported otherwise.
+    verification: automated
+  failure_meaning: Forge later removes a package that the user installed, or keeps a broken one.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Homebrew installation and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.killed-removal
+  title: Undo a killed removal
+  purpose: A removal publishes a new profile state, so it uses the same journal.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_killed_removal_keeps_the_package_selected
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: End a removal while it publishes the profile.
+  criteria:
+  - id: contract
+    expected: The package, its shared reference and the activation are back.
+    verification: automated
+  failure_meaning: A half published profile loses the protection of its kegs.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Homebrew installation and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.recovery-by-another-profile
+  title: Recover from another profile
+  purpose: The Cellar is shared, but the files of a profile need its own lock.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_another_profile_restores_the_cellar_but_not_the_files
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: End a rebuild, install a package from another Forge home, then use the first profile again.
+  criteria:
+  - id: contract
+    expected: The second home restores the kegs, links and references and leaves the files. The first profile restores its files later.
+    verification: automated
+  failure_meaning: A command changes the files of a profile that it did not lock.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Homebrew installation and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.killed-recovery
+  title: Repeat a killed Homebrew recovery
+  purpose: Recovery can stop at any step and run again.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_killed_recovery_can_run_again
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: End the recovery after each of its steps, then recover again.
+  criteria:
+  - id: contract
+    expected: The earlier state is complete and no backup remains.
+    verification: automated
+  failure_meaning: A second interruption loses the saved keg.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Homebrew installation and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.killed-rollback
+  title: Finish a killed Homebrew rollback
+  purpose: A command that failed and is then killed while it puts packages back leaves nothing half restored.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_killed_rollback_is_finished_by_the_next_command
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: Fail the profile commit and end the process during the rollback.
+  criteria:
+  - id: contract
+    expected: The earlier state is complete and no backup remains.
+    verification: automated
+  failure_meaning: The profile and the Cellar disagree after a failure.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Homebrew installation and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.killed-cleanup
+  title: Keep a committed Homebrew change after a killed cleanup
+  purpose: After the commit, an interruption only leaves files to delete.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_kill_after_the_commit_keeps_the_new_package
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: End the process while the saved keg is deleted.
+  criteria:
+  - id: contract
+    expected: The new package stays and the rest of the backup is removed.
+    verification: automated
+  failure_meaning: A partly deleted old keg replaces the new one.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Homebrew installation and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.later-brew-use
+  title: Keep a later selection made with brew
+  purpose: The user can use brew between the interruption and the next jforge command.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_later_use_of_brew_is_kept
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: End an upgrade, select a third version as brew does, then recover.
+  criteria:
+  - id: contract
+    expected: The later selection stays and the message names it.
+    verification: automated
+  failure_meaning: Recovery breaks packages that the user installed with brew.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Homebrew installation and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.killed-reinstall-leftovers
+  title: Remove the leftovers of brew reinstall
+  purpose: Homebrew renames and unlinks the old keg and does not undo this when it is killed.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_leftovers_of_a_killed_reinstall
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: End a rebuild after the old keg was unlinked and renamed.
+  criteria:
+  - id: contract
+    expected: The keg is back under its own name, the renamed copy is gone, and the message gives the brew link command.
+    verification: automated
+  failure_meaning: Homebrew lists a second version that does not exist.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Homebrew installation and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.interrupted-preview
+  title: Refuse a Homebrew preview of incomplete packages
+  purpose: A preview does not change packages and does not plan from a half finished state.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_previews_stop_and_env_repair_restores
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: End a rebuild, preview an installation, an upgrade and an autoremove, then run env repair.
+  criteria:
+  - id: contract
+    expected: Each preview fails, changes nothing and names jforge env repair. The repair restores the packages.
+    verification: automated
+  failure_meaning: A preview shows a wrong plan or changes the Cellar.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Homebrew installation and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.app-change-after-recovery
+  title: Settle Homebrew packages before an app change
+  purpose: A later recovery must not overwrite an app change.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_app_changes_start_after_the_recovery
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: End a rebuild, then take the app lock.
+  criteria:
+  - id: contract
+    expected: The profile files are restored before the change starts.
+    verification: automated
+  failure_meaning: The recovery removes an app that was installed after the interruption.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Homebrew installation and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.failed-recovery
+  title: Keep the backup of a failed Homebrew recovery
+  purpose: A recovery that cannot replace the keg stops and can be repeated.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_failed_recovery_keeps_the_backup_and_is_repeated
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: Make the keg busy, try two installations, then release it.
+  criteria:
+  - id: contract
+    expected: Both installations fail and name the journal. The backup stays, and the recovery completes afterwards.
+    verification: automated
+  failure_meaning: Forge deletes the only complete copy of a package.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Homebrew installation and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.unusable-journal
+  title: Never delete files because of an unusable Homebrew journal
+  purpose: Recovery accepts only journals that name kegs and links of this installation.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_unusable_journal_never_deletes_files
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: Write journals that name another directory as a keg, a new keg and a link.
+  criteria:
+  - id: contract
+    expected: The command stops and no file is deleted.
+    verification: automated
+  failure_meaning: A damaged journal deletes user files.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Homebrew installation and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.older-backup
+  title: Leave a backup without a journal alone
+  purpose: Nothing says what such a backup belongs to.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_backup_without_a_journal_is_left_alone
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: Put a backup of an older Forge next to a new change.
+  criteria:
+  - id: contract
+    expected: The older backup is unchanged.
+    verification: automated
+  failure_meaning: Forge deletes the only copy of a package.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Homebrew installation and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.removed-profile
+  title: Forget the files of a removed profile
+  purpose: A new profile at the same path must not receive the files of the earlier one.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_removed_profile_takes_its_files_out_of_the_journal
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: End a rebuild, remove the profile with and without access to the shared installation, create it again and install a package.
+  criteria:
+  - id: contract
+    expected: The kegs are restored and the new profile contains only its own package.
+    verification: automated
+  failure_meaning: A new profile starts with the state of a deleted one.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Homebrew installation and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.orphaned-brew
+  title: Wait for a Homebrew that outlives Forge
+  purpose: Recovery must not run while the Homebrew process of a killed command still writes.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_homebrew_that_outlives_forge_keeps_the_prefix_lock
+  scenario:
+    inputs:
+      environment: A temporary prefix and a real child process
+    action: Kill Forge with SIGKILL while its command runs, take the prefix lock, then let the command end.
+  criteria:
+  - id: contract
+    expected: The lock is refused with an explanation until the command ends and is available afterwards.
+    verification: automated
+  failure_meaning: Recovery replaces a keg that is still being written.
+  limitations:
+  - Tested with a shell command, not with a real Homebrew installation.
+  review:
+    status: draft
+- id: forge.homebrew.full-disk
+  title: Undo a package change on a full disk
+  purpose: The command that fills the disk puts everything back itself.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_full_disk_is_undone_by_the_same_command
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: Fill the disk during the installation, during publication and at the commit. Then free it and change packages again.
+  criteria:
+  - id: contract
+    expected: Files, native records and ownership equal the earlier state, no backup remains, the error names the full disk, and the later change succeeds.
+    verification: automated
+  failure_meaning: A full disk leaves a profile with half of its packages replaced.
+  limitations:
+  - The full disk is simulated for the Forge process. A real Spack store and a real Homebrew installation are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.full-disk-rollback
+  title: Finish a rollback that found no space
+  purpose: Another program can use the space that Forge kept.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_rollback_without_any_space_is_finished_by_the_next_command
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: Fill the disk and keep it full during the rollback. Then free it and take the package lock.
+  criteria:
+  - id: contract
+    expected: No profile file is empty, the only copy of each package stays, and the next command restores the earlier state.
+    verification: automated
+  failure_meaning: The rollback destroys the files that it should restore.
+  limitations:
+  - The full disk is simulated for the Forge process. A real Spack store and a real Homebrew installation are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.full-disk-recovery
+  title: Recover a killed change with little space
+  purpose: The recovery uses the space that the killed command kept.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_recovery_of_a_killed_change_uses_the_kept_space
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: End the process during publication, fill the disk, then take the package lock.
+  criteria:
+  - id: contract
+    expected: The earlier state is complete and no backup remains.
+    verification: automated
+  failure_meaning: The user must free much space before Forge can restore the packages.
+  limitations:
+  - The full disk is simulated for the Forge process. A real Spack store and a real Homebrew installation are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.rollback-space
+  title: Refuse a change without space for its rollback
+  purpose: Forge keeps the space before it changes the first package.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_a_change_starts_only_with_space_for_its_rollback
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: Let the reservation fail, then request a rebuild.
+  criteria:
+  - id: contract
+    expected: The error says that no package changed, the package engine is not called, and no backup remains.
+    verification: automated
+  failure_meaning: A change starts that Forge cannot undo.
+  limitations:
+  - The full disk is simulated for the Forge process. A real Spack store and a real Homebrew installation are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.open-journal
+  title: Stop when a recovery cannot close its journal
+  purpose: An open journal would undo the changes of the current command later.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_recovery_that_cannot_close_its_journal_stops_the_command
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: End a change, let the last write of the recovery fail, then request a rebuild twice.
+  criteria:
+  - id: contract
+    expected: The first request fails with the earlier packages in place. The second one succeeds.
+    verification: automated
+  failure_meaning: A later command silently reverts a completed change.
+  limitations:
+  - The full disk is simulated for the Forge process. A real Spack store and a real Homebrew installation are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.profile-files-journal
+  title: Keep the journal until the profile files are back
+  purpose: Removing the new keg can free enough space for the old one after the profile files failed.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_journal_stays_until_the_profile_files_are_back
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: Let the profile files fail to restore while the kegs come back. Then run the next command.
+  criteria:
+  - id: contract
+    expected: The error says that the profile files are not back and names the journal. The next command restores them.
+    verification: automated
+  failure_meaning: The journal with the only copy of the profile files is deleted.
+  limitations:
+  - The full disk is simulated for the Forge process. A real Spack store and a real Homebrew installation are not covered.
+  review:
+    status: draft
+- id: forge.homebrew.full-disk-ownership
+  title: Record new kegs on a full disk
+  purpose: New kegs stay after a failure, so Forge must be able to remove them.
+  binding:
+    adapter: pytest
+    selector: tests/test_homebrew_recovery.py::test_new_kegs_are_recorded_on_a_full_disk
+  scenario:
+    inputs:
+      environment: A disposable Cellar with a local stand-in for brew
+    action: Fill the disk after Homebrew installed a new package, then free it and run autoremove.
+  criteria:
+  - id: contract
+    expected: The new keg is recorded and autoremove deletes it. Other packages stay.
+    verification: automated
+  failure_meaning: A failed installation keeps disk space that Forge cannot free.
+  limitations:
+  - The full disk is simulated for the Forge process. A real Spack store and a real Homebrew installation are not covered.
+  review:
+    status: draft

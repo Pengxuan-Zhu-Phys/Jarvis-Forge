@@ -4,7 +4,8 @@ This module does not resolve dependencies or build packages; Spack owns those.
 """
 
 from __future__ import annotations
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, suppress
+from contextvars import ContextVar
 import fcntl
 import json
 import os
@@ -17,7 +18,7 @@ import socket
 import subprocess
 import sys
 import time
-from . import __version__, install_log
+from . import __version__, install_log, process_groups
 from .downloads import fetch
 from .paths import object_path
 from .storage import ForgeError, ForgeHome, digest, new_id, now, read_json, write_json
@@ -52,12 +53,24 @@ def _inside(home, path):
     return path
 
 
+# An engine that outlives a killed Forge keeps the package lock until it stops writing.
+_LOCK_FILES = ContextVar("forge_package_lock_files", default=())
+
+
 @contextmanager
-def locked(home: ForgeHome):
+def locked(home: ForgeHome, *, unfinished="restore"):
+    """Hold the package lock. A change that a stopped process left behind is undone first.
+
+    A preview passes "refuse", because it must not change packages. The removal
+    of the whole profile passes "ignore".
+    """
+    from .package_lifecycle import recover
     from .scope_locks import lease
 
     with lease(home):
         with _locked(home):
+            if unfinished != "ignore":
+                recover(home, preview=unfinished == "refuse")
             yield
 
 
@@ -87,7 +100,12 @@ def _locked(home: ForgeHome):
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise ForgeError(f"Another package operation holds {lock}.") from exc
+            raise ForgeError(
+                f"Another package operation holds {lock}.",
+                hint="If no jforge command is running, the package engine of an interrupted command is still "
+                "stopping. Wait for it, then try again.",
+            ) from exc
+        token = _LOCK_FILES.set((*_LOCK_FILES.get(), stream.fileno()))
         try:
             stream.seek(0)
             stream.truncate()
@@ -103,6 +121,7 @@ def _locked(home: ForgeHome):
             stream.flush()
             yield
         finally:
+            _LOCK_FILES.reset(token)
             fcntl.flock(stream, fcntl.LOCK_UN)
 
 
@@ -136,34 +155,42 @@ def operation(home, action, request):
             exc.hint = (
                 exc.hint + "\n" if exc.hint else ""
             ) + f"Operation logs: {directory}"
+        with suppress(OSError):  # A full disk must not hide the failure itself.
+            write_json(directory / "result.json", {**result, "finished_at": now()})
         raise
-    finally:
-        write_json(directory / "result.json", {**result, "finished_at": now()})
+    write_json(directory / "result.json", {**result, "finished_at": now()})
 
 
-def stream_output(process, started, timeout, *, log_stdout=True):
+def stream_output(process, started, timeout, *, log_stdout=True, log_output=True):
     """Drain both pipes concurrently, teeing each read before the child exits."""
     with selectors.DefaultSelector() as selector:
         selector.register(process.stdout, selectors.EVENT_READ, "stdout")
         selector.register(process.stderr, selectors.EVENT_READ, "stderr")
         while selector.get_map():
+            process_groups.check()
+            if process.returncode is None and process.poll() is not None:
+                # A background child can keep both pipes open after its leader exits.
+                process_groups.finish(process)
             remaining = timeout - (time.monotonic() - started)
             if remaining <= 0:
                 raise subprocess.TimeoutExpired(process.args, timeout)
-            for key, _ in selector.select(min(remaining, 1.0)):
+            for key, _ in selector.select(min(remaining, 0.1)):
                 data = os.read(key.fileobj.fileno(), 65536)
                 if not data:
                     selector.unregister(key.fileobj)
                     continue
-                if log_stdout or key.data == "stderr":
+                if log_output and (log_stdout or key.data == "stderr"):
                     install_log.output(data)
                 yield key.data, data
-        process.wait(timeout=max(0, timeout - (time.monotonic() - started)))
+        if process.returncode is None:
+            process_groups.wait(process, max(0, timeout - (time.monotonic() - started)))
+        process_groups.check()
 
 
+@process_groups.signals()
 def run_command(argv, cwd, environment_script, logs, number, timeout, progress=None, *, process_env=None,
                 combined_logs=None, log_stdout=True):
-    from .runner import _stop
+    process_groups.check()
 
     script = logs / f"command-{number}.sh"
     probe = logs / f"command-{number}.json"
@@ -189,6 +216,7 @@ def run_command(argv, cwd, environment_script, logs, number, timeout, progress=N
     if not bash:
         raise ForgeError("Spack commands require Bash on PATH.")
     started = time.monotonic()
+    process, passed = None, False
     try:
         with (
             ExitStack() as stack,
@@ -210,6 +238,7 @@ def run_command(argv, cwd, environment_script, logs, number, timeout, progress=N
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 start_new_session=True,
+                pass_fds=_LOCK_FILES.get(),
                 env=process_env,
             )
             try:
@@ -235,13 +264,13 @@ def run_command(argv, cwd, environment_script, logs, number, timeout, progress=N
                     exit_code=code, status="passed" if code == 0 else "failed"
                 )
             except subprocess.TimeoutExpired as exc:
-                _stop(process)
+                process_groups.stop(process)
                 record.update(status="timeout", exit_code=process.returncode)
                 raise ForgeError(
                     f"Build/check command timed out: {argv[0]}", code=1
                 ) from exc
             except BaseException:
-                _stop(process)
+                process_groups.stop(process)
                 record.update(status="interrupted", exit_code=process.returncode)
                 raise
             finally:
@@ -255,15 +284,23 @@ def run_command(argv, cwd, environment_script, logs, number, timeout, progress=N
                 f"Package command failed with exit {code}: {shlex.join(argv)}; logs: {logs}",
                 code=1,
             )
+        passed = True
     except OSError as exc:
-        record.update(status="failed", error=str(exc))
-        raise ForgeError(f"Cannot start package command: {exc}", code=1) from exc
+        if process is None:
+            record.update(status="failed", error=str(exc))
+            raise ForgeError(f"Cannot start package command: {exc}", code=1) from exc
+        record.update(status="interrupted", error=str(exc))
+        raise ForgeError(f"Stopped the package command, because its output could not be saved: {exc}", code=1) from exc
     finally:
         finished = getattr(progress, "output_finished", None)
         if finished is not None:
             finished()
         record.update(finished_at=now(), elapsed_seconds=time.monotonic() - started)
-        write_json(probe, record)
+        try:
+            write_json(probe, record)
+        except OSError:
+            if passed:
+                raise
 
 
 def archive_name(source):

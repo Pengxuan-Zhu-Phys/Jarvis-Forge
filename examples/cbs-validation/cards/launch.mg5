@@ -1,0 +1,12 @@
+set run_mode 0 --no_save
+set nb_core 1 --no_save
+launch PROC -n run_01
+shower=Pythia8
+done
+./native/run_card.dat
+./native/param_card.dat
+./native/pythia8_card.dat
+set nevents >>>EVENTS<<<
+set iseed >>>SEED<<<
+set pythia8_card Random:seed >>>SHOWER_SEED<<<
+done

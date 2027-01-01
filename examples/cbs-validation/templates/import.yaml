@@ -1,0 +1,274 @@
+schema_version: 1
+kind: record
+name: atlas-import
+revision: "1"
+title: ATLAS_EXOT_2019_04 signal validation
+subject: {id: cbs, kind: app, name: cbs, version: "2.7.0+preset.1", entry: CBS}
+environment: {profiles: [ubuntu24, ubuntu26], exclude: [rivet]}
+
+imports:
+  inspect: {path: recipes/inspect.yaml, revision: "1"}
+  analyze: {path: recipes/cbs.yaml, revision: "1"}
+
+parameters:
+  point: B1200-k04
+  samples:
+    - {id: s01, seed: 4242, shower_seed: 5242, events: 20000}
+    - {id: s02, seed: 4243, shower_seed: 5243, events: 20000}
+    - {id: s03, seed: 4244, shower_seed: 5244, events: 20000}
+    - {id: s04, seed: 4245, shower_seed: 5245, events: 20000}
+    - {id: s05, seed: 4246, shower_seed: 5246, events: 20000}
+
+  weight_name: Weight
+  benchmark:
+    source: https://doi.org/10.1007/JHEP11(2023)168
+    analysis: ATLAS_EXOT_2019_04
+    point: B1200-k04
+    region: SR
+    luminosity_fb_inverse: 139
+    items:
+      # 只有同口径且有明确容差的项设为必需。其余项如实记录缺失、不可比或无容差。
+      - {id: observed, kind: n_obs, locator: Table 4, unit: events, required: true, reference: {value: 262, atol: 0}}
+      - {id: background, kind: n_bkg, locator: Table 4 post-fit, unit: events, required: true, reference: {value: 260, atol: 0}}
+      - {id: background_error, kind: n_bkg_err, locator: Table 4 post-fit, unit: events, required: true, reference: {value: 17, atol: 0}}
+      - id: efficiency
+        kind: efficiency
+        locator: Section 5
+        unit: fraction
+        reference: {value: 0.007, approximate: true}
+      - id: signal
+        kind: yield
+        locator: Table 4 pre-fit
+        unit: events
+        reference: {value: 33, uncertainty: 6}
+        incompatible: LO generator cross section versus NLO-corrected signal.
+      - {id: selection, kind: cutflow, name: SR, locator: Table 1 SR path, unit: events}
+      - id: mass
+        kind: histogram
+        name: m_VLB
+        locator: Figure 7
+        unit: events
+        incompatible: The native histogram precedes the final Higgs mass window. Figure 7 uses a different signal point at 1.3 TeV.
+  # 只用于校验。Portal 对原卡与生效卡使用同一组字段，不向模型写入数值。
+  model_readout:
+    - {name: mass_GeV, block: MASS, entry: 6000007}
+    - {name: width_GeV, block: DECAY, entry: 6000007}
+    - {name: kblw, block: KBLW, entry: 3}
+    - {name: kblz, block: KBLZ, entry: 3}
+    - {name: kblh, block: KBLH, entry: 3}
+
+  process_name: inclusive-bH
+  luminosity_fb_inverse: 139
+  analysis: ATLAS_EXOT_2019_04
+  region: SR
+  # Portal V2 JSON 的 entry 用点分隔。这里明确选择这一项分析和 SR。
+  readout:
+    - {name: count, entry: run.n_events}
+    - {name: accounting, entry: run}
+    - {name: regions, entry: analyses.ATLAS_EXOT_2019_04.signal_regions}
+    - {name: luminosity, entry: analyses.ATLAS_EXOT_2019_04.luminosity}
+    - {name: yield, entry: analyses.ATLAS_EXOT_2019_04.signal_regions.SR.n_sig_scaled}
+    - {name: yield_error, entry: analyses.ATLAS_EXOT_2019_04.signal_regions.SR.n_sig_scaled_err}
+    - {name: cutflows, entry: analyses.ATLAS_EXOT_2019_04.cutflows}
+    - {name: histograms, entry: analyses.ATLAS_EXOT_2019_04.histograms.1d}
+
+inputs:
+  native_cards:
+    path: cards/native
+    media_type: application/x-directory
+    sha256: 098106dc5be96e3d329902347220b286ded16441ce8b8dc723eb9b827f5edb03
+  cbs_card: {path: cards/cbs.yaml}
+
+  s01_run_card: {path: samples/inclusive-bH/s01/run_card.dat}
+  s01_param_card: {path: samples/inclusive-bH/s01/param_card.dat}
+  s01_shower_card: {path: samples/inclusive-bH/s01/tag_1_pythia8.cmd}
+  s01_banner: {path: samples/inclusive-bH/s01/run_01_tag_1_banner.txt}
+  s01_partons: {path: samples/inclusive-bH/s01/unweighted_events.lhe.gz}
+  s01_events: {path: samples/inclusive-bH/s01/tag_1_pythia8_events.hepmc.gz}
+
+  s02_run_card: {path: samples/inclusive-bH/s02/run_card.dat}
+  s02_param_card: {path: samples/inclusive-bH/s02/param_card.dat}
+  s02_shower_card: {path: samples/inclusive-bH/s02/tag_1_pythia8.cmd}
+  s02_banner: {path: samples/inclusive-bH/s02/run_01_tag_1_banner.txt}
+  s02_partons: {path: samples/inclusive-bH/s02/unweighted_events.lhe.gz}
+  s02_events: {path: samples/inclusive-bH/s02/tag_1_pythia8_events.hepmc.gz}
+
+  s03_run_card: {path: samples/inclusive-bH/s03/run_card.dat}
+  s03_param_card: {path: samples/inclusive-bH/s03/param_card.dat}
+  s03_shower_card: {path: samples/inclusive-bH/s03/tag_1_pythia8.cmd}
+  s03_banner: {path: samples/inclusive-bH/s03/run_01_tag_1_banner.txt}
+  s03_partons: {path: samples/inclusive-bH/s03/unweighted_events.lhe.gz}
+  s03_events: {path: samples/inclusive-bH/s03/tag_1_pythia8_events.hepmc.gz}
+
+  s04_run_card: {path: samples/inclusive-bH/s04/run_card.dat}
+  s04_param_card: {path: samples/inclusive-bH/s04/param_card.dat}
+  s04_shower_card: {path: samples/inclusive-bH/s04/tag_1_pythia8.cmd}
+  s04_banner: {path: samples/inclusive-bH/s04/run_01_tag_1_banner.txt}
+  s04_partons: {path: samples/inclusive-bH/s04/unweighted_events.lhe.gz}
+  s04_events: {path: samples/inclusive-bH/s04/tag_1_pythia8_events.hepmc.gz}
+
+  s05_run_card: {path: samples/inclusive-bH/s05/run_card.dat}
+  s05_param_card: {path: samples/inclusive-bH/s05/param_card.dat}
+  s05_shower_card: {path: samples/inclusive-bH/s05/tag_1_pythia8.cmd}
+  s05_banner: {path: samples/inclusive-bH/s05/run_01_tag_1_banner.txt}
+  s05_partons: {path: samples/inclusive-bH/s05/unweighted_events.lhe.gz}
+  s05_events: {path: samples/inclusive-bH/s05/tag_1_pythia8_events.hepmc.gz}
+
+modules:
+  s01:
+    type: inspect
+    timeout_seconds: 5400
+    inputs:
+      point: "${parameters.point}"
+      process_name: "${parameters.process_name}"
+      cards: "${inputs.native_cards}"
+      sample: "${parameters.samples[0]}"
+      weight_name: "${parameters.weight_name}"
+      model_readout: "${parameters.model_readout}"
+      run_card: "${inputs.s01_run_card}"
+      param_card: "${inputs.s01_param_card}"
+      shower_card: "${inputs.s01_shower_card}"
+      banner: "${inputs.s01_banner}"
+      partons: "${inputs.s01_partons}"
+      events: "${inputs.s01_events}"
+
+  s02:
+    type: inspect
+    timeout_seconds: 5400
+    inputs:
+      point: "${parameters.point}"
+      process_name: "${parameters.process_name}"
+      cards: "${inputs.native_cards}"
+      sample: "${parameters.samples[1]}"
+      weight_name: "${parameters.weight_name}"
+      model_readout: "${parameters.model_readout}"
+      run_card: "${inputs.s02_run_card}"
+      param_card: "${inputs.s02_param_card}"
+      shower_card: "${inputs.s02_shower_card}"
+      banner: "${inputs.s02_banner}"
+      partons: "${inputs.s02_partons}"
+      events: "${inputs.s02_events}"
+
+  s03:
+    type: inspect
+    timeout_seconds: 5400
+    inputs:
+      point: "${parameters.point}"
+      process_name: "${parameters.process_name}"
+      cards: "${inputs.native_cards}"
+      sample: "${parameters.samples[2]}"
+      weight_name: "${parameters.weight_name}"
+      model_readout: "${parameters.model_readout}"
+      run_card: "${inputs.s03_run_card}"
+      param_card: "${inputs.s03_param_card}"
+      shower_card: "${inputs.s03_shower_card}"
+      banner: "${inputs.s03_banner}"
+      partons: "${inputs.s03_partons}"
+      events: "${inputs.s03_events}"
+
+  s04:
+    type: inspect
+    timeout_seconds: 5400
+    inputs:
+      point: "${parameters.point}"
+      process_name: "${parameters.process_name}"
+      cards: "${inputs.native_cards}"
+      sample: "${parameters.samples[3]}"
+      weight_name: "${parameters.weight_name}"
+      model_readout: "${parameters.model_readout}"
+      run_card: "${inputs.s04_run_card}"
+      param_card: "${inputs.s04_param_card}"
+      shower_card: "${inputs.s04_shower_card}"
+      banner: "${inputs.s04_banner}"
+      partons: "${inputs.s04_partons}"
+      events: "${inputs.s04_events}"
+
+  s05:
+    type: inspect
+    timeout_seconds: 5400
+    inputs:
+      point: "${parameters.point}"
+      process_name: "${parameters.process_name}"
+      cards: "${inputs.native_cards}"
+      sample: "${parameters.samples[4]}"
+      weight_name: "${parameters.weight_name}"
+      model_readout: "${parameters.model_readout}"
+      run_card: "${inputs.s05_run_card}"
+      param_card: "${inputs.s05_param_card}"
+      shower_card: "${inputs.s05_shower_card}"
+      banner: "${inputs.s05_banner}"
+      partons: "${inputs.s05_partons}"
+      events: "${inputs.s05_events}"
+
+  collect:
+    type: events.collect
+    timeout_seconds: 1800
+    inputs:
+      point: "${parameters.point}"
+      processes:
+        - name: "${parameters.process_name}"
+          mode: shards
+          streams: {seed: [banner.seed], shower_seed: [shower_card.seed]}
+          counts: [run_card.events, banner.events, partons.events]
+          shared_inputs: [cards]
+          normalization: {branching: included, filter: not_applicable}
+          expected: "${parameters.samples}"
+          samples: ["${s01.sample}", "${s02.sample}", "${s03.sample}", "${s04.sample}", "${s05.sample}"]
+          # 本设计选固定主分片作为同过程截面来源，不能按完成顺序选取或相加。
+          cross_section: {sample: s01, source: partons, unit: pb, verify: [banner], rtol: 0.00001, max_pull: 5}
+          weights: {name: "${parameters.weight_name}", require: constant_positive_per_file}
+
+  run:
+    type: analyze
+    timeout_seconds: 5400
+    uses: {program: subject}
+    inputs:
+      card: "${inputs.cbs_card}"
+      values: {processes: "${collect.processes}"}
+      bindings:
+        - {name: processes, placeholder: ">>>PROCESSES<<<"}
+      readout: "${parameters.readout}"
+
+  count:
+    type: assert.equal
+    inputs: {actual: "${run.count}", expected: "${collect.events}"}
+
+  signal:
+    type: events.signal
+    inputs:
+      run_field: accounting
+      benchmark: "${parameters.benchmark}"
+      metrics: "${run.metrics}"
+      collection: "${collect.collection}"
+      luminosity_fb_inverse: "${parameters.luminosity_fb_inverse}"
+      analysis: "${parameters.analysis}"
+      region: "${parameters.region}"
+
+cases:
+  completeness:
+    title: CBS processed every validated HepMC event
+    target: count
+    evidence: ["${run.config}", "${run.result}"]
+  counts:
+    title: Published SR counts used by the analysis
+    target: signal
+    observe:
+      benchmark: {from: "${signal.metrics}", pointer: /comparison/required_status, compare: required}
+  sr:
+    title: Final SR efficiency and pre-fit signal yield
+    target: signal
+    observe:
+      benchmark: {from: "${signal.metrics}", pointer: /comparison/status, compare: record}
+      efficiency: {from: "${signal.metrics}", pointer: /efficiency, unit: "1", compare: record}
+      yield: {from: "${signal.metrics}", pointer: /yield, uncertainty_pointer: /yield_error, unit: events, compare: record}
+    evidence:
+      - "${s01.sample}"
+      - "${s02.sample}"
+      - "${s03.sample}"
+      - "${s04.sample}"
+      - "${s05.sample}"
+      - "${run.config}"
+      - "${run.result}"
+default: physics
+plans: {physics: [completeness, counts, sr]}
+execution: {require: complete, max_concurrency: 5, timeout_seconds: 10800}

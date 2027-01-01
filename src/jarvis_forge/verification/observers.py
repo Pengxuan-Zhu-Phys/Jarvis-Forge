@@ -47,16 +47,33 @@ class _AssertEqual:
 
 def evaluate(execution, assertions, require, observations, missing_evidence, references=None):
     """Keep the state of the executed target separate from the case verdict."""
+    from .comparison import expected_assertion, required_assertion
+
+    # Preserve every difference even when the first metric or a native assertion fails.
+    native = list(assertions)
+    expected = {}
+    for name, obs in observations.items():
+        rule = obs.get("compare")
+        if rule == "required":
+            expected[name] = required_assertion(name, obs)
+        elif isinstance(rule, dict) and rule["reference"] == "expected":
+            expected[name] = expected_assertion(name, obs)
+    assertions.extend(expected.values())
     if execution != "succeeded":
         return "failed", None
-    for item in assertions:
+    for item in native:
         if not item["passed"]:
             if item["op"] == "native":
                 return "failed", {"code": "native.verdict", "message": f"{item['id']}: {item['actual']}."}
             return "failed", {"code": "assert.unequal", "message": "actual and expected differ."}
     for name, obs in observations.items():
-        if obs.get("missing"):
+        if obs.get("missing") and obs.get("compare") != "required":
             return "failed", {"code": "case.observation", "message": f"Missing observation {name!r}."}
+        if name in expected:
+            if not expected[name]["passed"]:
+                state = expected[name]["verdict"]
+                return "failed", {"code": "case.comparison", "message": f"Benchmark {name!r}: {state}."}
+            continue
         if isinstance(obs.get("compare"), dict):
             from .comparison import compare_value
             key = obs["compare"]["reference"]
@@ -66,8 +83,12 @@ def evaluate(execution, assertions, require, observations, missing_evidence, ref
                                   "message": f"No verified reference for observation {name!r}."}
             diff = compare_value(baseline, obs, reference=key)
             ok = diff["verdict"] == "passed"
-            assertions.append({"op": "compare", "id": name, "actual": obs["value"], "expected": baseline["value"],
-                               "reference": key, "passed": ok, "limit": diff.get("limit")})
+            assertion = {"op": "compare", "id": name, "actual": obs["value"], "expected": baseline["value"],
+                         "reference": key, "passed": ok, "limit": diff.get("limit")}
+            if "combine" in obs["compare"]:
+                assertion.update({k: diff[k] for k in ("verdict", "absolute", "relative", "combine", "reason")
+                                  if k in diff})
+            assertions.append(assertion)
             if not ok:
                 return "failed", {"code": "case.comparison", "message": f"{name!r} differs from {key}."}
     if missing_evidence:

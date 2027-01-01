@@ -40,6 +40,8 @@ _extensions = {}
 def _install_providers():
     from pathlib import Path
     from .collider import ADAPTERS as collider
+    from .events import ADAPTERS as events
+    register_provider(Path(__file__).parents[1] / "descriptors/events.yaml", events)
     register_provider(Path(__file__).parents[1] / "descriptors/collider.yaml", collider)
     register_provider(Path(__file__).parents[1] / "descriptors/calculator.yaml",
                       {"step": Calculator(), "gather": Gather()})

@@ -1,0 +1,216 @@
+# A4 validation sheets. The design proof uses the Jarvis-PLOT reference grid and rulers.
+frame:
+  schema: jarvisplot.design-frame/draft-1
+  id: forge-verification
+  paper: A4
+  unit: pt
+  grid:
+    columns: 12
+    rows: 22
+    module: [40, 30]
+    cell: 5
+    gutter: 3
+  anchor: top-left
+  title: Jarvis-Forge
+  subtitle: VERIFICATION REPORT
+  icon: JarvisHEP.png
+  guides:
+    column:
+      prefix: C
+      sides: [top, bottom]
+    row:
+      prefix: R
+      sides: [left, right]
+    dimensions: {end: bar, cap_pt: 4}
+  footer:
+  - {id: sheet, label: Page}
+  components: page/index.json
+page:
+  schema: jarvisplot.page-components/draft-1
+  formats: {title: title.json, subtitle: subtitle.json, header: header.json, footer: footer.json, column: column.json,
+    row: row.json, grid: grid.json, height: height.json}
+  components:
+  - {cid: HD01, format: header, visible: true}
+  - {cid: FB01, format: footer, visible: true}
+  - {cid: CR01, format: column, visible: true}
+  - {cid: RR01, format: row, visible: true}
+  - {cid: HR01, format: height, visible: true}
+  - {cid: GR01, format: grid, visible: true}
+  content: {page_digits: 2, layout: '{columns} COL  /  FLOW', frame_layout: '{columns} COL  ×  {rows} ROW', paper: 210
+      × 297 mm, manual_title: Jarvis-Forge, manual_cover: Validation, manual_plate: Validation, manual_print: Print,
+    manual_design: Design}
+furniture:
+  title:
+    type: page_text
+    style: {font: Semi, size: 12, color: '#132B48'}
+  subtitle:
+    type: page_text
+    style: {font: Semi, size: 9, color: '#087964'}
+  header:
+    type: page_header
+    style:
+      offset: 20
+      children:
+      - {cid: HT01, format: title, column: 1, dx: 0, dy: 0, visible: true, text: '{title}'}
+      - {cid: HT02, format: subtitle, column: 9, dx: 0, dy: 0, visible: true, text: '{subtitle}'}
+  footer:
+    type: page_footer
+    style:
+      offset: 24
+      children:
+      - {cid: FT01, format: subtitle, column: 1, dx: 0, dy: 0, visible: true, text: Jarvis-PLOT    /    Scientific
+          verification}
+      - {cid: FT02, format: title, column: 11, dx: 0, dy: 0, visible: true, text: '{page} / {total}'}
+  column:
+    type: column_ruler
+    style:
+      digits: 2
+      side_offsets: {top: -13, bottom: 4}
+      index:
+        font: Semi
+        size: 8
+        color: '#292CB0'
+        offset: [0, 0]
+        visible: true
+      reading:
+        font: Reg
+        size: 5.7
+        color: '#18247C'
+        offset: [21, 0]
+        visible: true
+        text: '{length} pt'
+      dimension: {color: '#292CB0', stroke: 0.48, offset: 11, visible: true}
+      marks: {}
+  row:
+    type: row_ruler
+    style:
+      digits: 2
+      side_offsets: {left: -31.137795, right: 5}
+      index:
+        font: Semi
+        size: 8
+        color: '#292CB0'
+        offset: [0, 0]
+        visible: true
+      reading:
+        font: Reg
+        size: 5.7
+        color: '#18247C'
+        offset: [0, 12]
+        visible: true
+        text: '{length} pt'
+      dimension: {color: '#292CB0', stroke: 0.48, offset: 23, visible: true}
+      marks: {}
+  grid:
+    type: page_grid
+    style:
+      fill: '#FFF6D0'
+      fine: {color: '#C6C1D6', stroke: 0.24}
+      module: {color: '#918DDC', stroke: 0.38}
+      frame: {color: '#7976DF', stroke: 0.36}
+      guide: {color: '#D2D1F5', stroke: 0.36}
+      boundary: {color: '#FF3FA4', stroke: 0.55}
+      wash: 0.23
+  height:
+    type: height_ruler
+    style:
+      cid: {font: Semi, size: 5.35, color: lane}
+      height: {font: Reg, size: 4.7, color: '#132349'}
+      height_offset: [0, 6.4]
+      height_text: '{height}pt'
+      tick_label: {font: Reg, size: 4.7, color: lane}
+      tick_label_offset: [0, -2.5]
+      major_stroke: 0.54
+      minor_stroke: 0.31
+      dimension_stroke: 0.48
+      ticks_visible: true
+      labels_visible: true
+      lanes:
+        first: {side: left, label: -19, tick: -2.8, color: '#1261AE', caption: FULL / FIRST}
+        middle: {side: left, label: -37.5, tick: -21.5, color: '#7941A9', caption: MIDDLE}
+        last: {side: right, label: 5.3, tick: 2.8, color: '#007562', caption: LAST}
+        group: {side: right, label: 23, tick: 20.5, color: '#BE1B67', caption: COLUMN GROUP}
+      group_fill: '#FFE0C4'
+      group_stroke: 0.4
+      top_stroke: 0.38
+      bottom_stroke: 0.22
+      bottom_dash: [1, 2]
+      boxes:
+        allocation: {visible: true, color: '#2363D5', stroke: 0.58}
+        content:
+          visible: true
+          color: '#00945F'
+          stroke: 0.47
+          dash: [2.4, 1.8]
+        ink: {visible: true, color: '#E14654', stroke: 0.24}
+      legend:
+        visible: true
+        clearance: 29
+        top: -25
+        bottom: -14
+        heading: {font: Semi, size: 6.5, color: lane}
+        body: {font: Body, size: 6.5, color: '#132349'}
+        title: CID  /  HEIGHT IN PT
+        title_color: '#18247C'
+        description: Blue = allocation     Green = content     Red = ink
+        scale: '{step} pt ticks  /  {major} pt labels  /  {gutter} pt gap'
+      right_tick_shift: 1
+styles:
+  figure: {span: 12, cells_high: 36}
+  caption:
+    font: Body
+    size: 8.8
+    line_height: 15
+    color: '#43637B'
+    offset: [0, 0.05]
+    right_inset: 0
+  columns:
+    spans: [6, 6]
+  divider: {height: 20, stroke: 0.7, color: '#93B6C6'}
+  formula: {font: Semi, size: 10.5, line_height: 20, color: '#16456A', right_inset: 0}
+  heading_1:
+    font: Title
+    size: 24
+    line_height: 45
+    color: '#132B48'
+    offset: [0, 10]
+    right_inset: 0
+  heading_2:
+    font: Title
+    size: 14
+    line_height: 30
+    color: '#16456A'
+    offset: [0, 5]
+    right_inset: 0
+  heading_3:
+    font: Semi
+    size: 12
+    line_height: 20
+    color: '#16456A'
+    offset: [0, 1]
+    right_inset: 0
+  label:
+    font: Semi
+    size: 9
+    line_height: 15
+    color: '#087964'
+    offset: [0, 0]
+    right_inset: 0
+  paragraph:
+    font: Body
+    size: 10.5
+    line_height: 15
+    color: '#223450'
+    offset: [0, 0.05]
+    right_inset: 0
+  table:
+    font: Body
+    size: 9.5
+    line_height: 21
+    color: '#132B48'
+    header_font: Title
+    header_color: '#087964'
+    columns: [4, 4, 4]
+    rule_inset: 4
+    header_rule: {color: '#589B98', stroke: 0.7}
+    body_rule: {color: '#C2D7E2', stroke: 0.5}

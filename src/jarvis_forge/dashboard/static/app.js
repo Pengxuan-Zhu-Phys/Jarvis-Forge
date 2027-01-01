@@ -69,7 +69,9 @@ function measureRunBar() {
 }
 const active = new Set(["queued", "running"]);
 const state = {catalog: null, selected: new Set(), filter: "", kind: "", result: "", log: null, playerJob: null, expandedShelves: new Set(), shelfPositions: new Map()};
-const nav = [["overview", "Home"], ["playlists", "Albums"],
+const recordLibrary = data => data.playlists.length > 0 && data.playlists.every(item => item.kind === "forge");
+const playlistLabel = data => recordLibrary(data) ? "Playlists" : "Albums";
+const nav = data => [["overview", "Home"], ["playlists", playlistLabel(data)],
   ["library", "Case library"], ["runs", "Runs"]];
 let toastTimer;
 let generation = 0;
@@ -325,7 +327,7 @@ function shell(data, view, id) {
   const counts = {playlists: data.playlists.filter(row => row.stored).length, library: data.cases.length,
     runs: running || data.jobs.length};
   $("navigation").replaceChildren(el("div", {class: "rail-heading"}, el("span", {}, "Library"), sidebarToggle(railCollapsed, toggleSidebar)),
-    ...navigation(nav.map(([value, label]) => ({id: value, label, href: to(value), count: counts[value],
+    ...navigation(nav(data).map(([value, label]) => ({id: value, label, href: to(value), count: counts[value],
       context: view !== value, live: value === "runs" && running > 0})), navState[view] || view));
   const album = view === "playlist" && data.playlists.find(row => row.id === id);
   const projectId = view === "collection" || view === "project" ? id : album ? albumProject(data, album) || "shared" : null;
@@ -337,7 +339,8 @@ function shell(data, view, id) {
   if (albumsForProject(data, "shared").length) projects.push(collectionProject(data, "shared"));
   $("collections").replaceChildren(el("div", {class: "rail-heading"}, el("span", {}, "Collections"), create),
     ...navigation(projects.map(project => ({id: project.id, label: project.title, href: to("collection", project.id),
-      emoji: project.icon || "📦", theme: project.theme, count: albumsForProject(data, project.id).length,
+      emoji: project.icon || "📦", theme: project.theme, count: albumsForProject(data, project.id)
+        .reduce((total, item) => total + (item.kind === "forge" ? item.records.length : 1), 0),
       context: view !== "collection"})), projectId));
   $("shelves").replaceChildren(...(data.shelves.length ? [el("div", {class: "rail-heading"}, el("span", {}, "Shelves")),
     ...navigation(data.shelves.map(shelf => ({id: shelf.id, label: shelf.title,
@@ -447,19 +450,20 @@ async function removeFromQueue(job) {
 
 function routeBreadcrumbs(data, view, id) {
   const home = {label: "Home", href: to("overview")};
+  if (view === "record") return [home, {label: "Runs", href: to("runs")}, {label: "Record report"}];
   if (view === "report") return [home, {label: "Runs", href: to("runs")}, {label: "Test report"}];
-  const pages = {playlists: "Albums", library: "Case library", runs: "Runs", demo: "Demo scenarios"};
+  const pages = {playlists: playlistLabel(data), library: "Case library", runs: "Runs", demo: "Demo scenarios"};
   if (view === "overview") return [{label: "Home"}];
   if (pages[view]) return [home, {label: pages[view]}];
   if (view === "shelf") return [home, {label: data.shelves.find(row => row.id === id)?.title || "Unavailable shelf"}];
   if (view === "project") return [home, {label: "Case library", href: to("library")},
     {label: data.projects.find(row => row.id === id)?.title || "Unavailable project"}];
-  if (view === "collection") return [home, {label: "Albums", href: to("playlists")},
+  if (view === "collection") return [home, {label: pages.playlists, href: to("playlists")},
     {label: collectionProject(data, id)?.title || "Unavailable collection"}];
   if (view === "playlist") {
     const item = data.playlists.find(row => row.id === id);
     const project = item && collectionProject(data, albumProject(data, item) || "shared");
-    return [home, {label: "Albums", href: to("playlists")},
+    return [home, {label: pages.playlists, href: to("playlists")},
       ...(project ? [{label: project.title, href: to("collection", project.id)}] : []),
       {label: item?.title || "Unavailable album"}];
   }
@@ -471,12 +475,13 @@ function routeBreadcrumbs(data, view, id) {
 function openQuickJump() {
   if (!state.catalog || dialog.open) return;
   const data = state.catalog;
+  const playlistGroup = playlistLabel(data);
   const destinations = [
-    ...nav.map(([view, label]) => ({label, group: "Pages", detail: "Workspace page", href: to(view)})),
+    ...nav(data).map(([view, label]) => ({label, group: "Pages", detail: "Workspace page", href: to(view)})),
     ...data.projects.map(row => ({label: row.title, group: "Collections", detail: "Album collection", href: to("collection", row.id)})),
     ...(albumsForProject(data, "shared").length ? [{label: "Shared albums", group: "Collections", detail: "Album collection", href: to("collection", "shared")}] : []),
     ...data.shelves.map(row => ({label: row.title, group: "Shelves", detail: "Project shelf", href: to("shelf", row.id)})),
-    ...data.playlists.map(row => ({label: row.title, group: "Albums",
+    ...data.playlists.map(row => ({label: row.title, group: playlistGroup,
       detail: data.projects.find(project => project.id === albumProject(data, row))?.title || "Shared album", href: to("playlist", row.id)})),
     ...data.jobs.slice(0, 5).map(row => ({label: row.label, group: "Recent runs", detail: timestamp(row.submitted_at), href: to("job", row.id)}))
   ];
@@ -486,13 +491,13 @@ function openQuickJump() {
   const update = () => {
     const query = input.value.trim().toLowerCase();
     const matches = destinations.filter(item => `${item.label} ${item.group} ${item.detail}`.toLowerCase().includes(query));
-    results.replaceChildren(...["Pages", "Collections", "Shelves", "Albums", "Recent runs"].flatMap(group => {
+    results.replaceChildren(...["Pages", "Collections", "Shelves", playlistGroup, "Recent runs"].flatMap(group => {
       const items = matches.filter(item => item.group === group);
       return items.length ? [el("section", {class: "quick-group"}, el("h3", {}, group), items.map(item =>
         el("a", {class: "quick-destination", href: item.href, onclick: event => {
           $("search").value = "";
           dialog.close();
-          if (item.group === "Albums") {
+          if (item.group === playlistGroup) {
             event.preventDefault();
             const album = data.playlists.find(row => to("playlist", row.id) === item.href);
             if (album) openAlbumDialog(album);
@@ -604,6 +609,10 @@ function drawAlbum(data, item, project = null) {
 
 function openAlbumDialog(item) {
   if (dialog.open) return;
+  if (item.kind === "forge") {
+    location.hash = to("playlist", item.id);
+    return;
+  }
   const data = state.catalog;
   const project = collectionProject(data, albumProject(data, item) || "shared") || {title: "Shared album", theme: "mint"};
   const latest = latestAlbumJob(data, item);
@@ -683,6 +692,7 @@ function latestAlbumJob(data, item) {
 }
 
 async function startAlbum(item) {
+  if (item.kind === "forge") return previewRecords(item);
   if (startingAlbums.has(item.id)) return;
   startingAlbums.add(item.id);
   render();
@@ -720,12 +730,75 @@ function toggleShelf(projectId) {
   } else section?.querySelector(".album-cover")?.focus({preventScroll: true});
 }
 
-function renderShelf(data, project, items) {
-  return projectShelf(project, items.map(item => drawAlbum(data, item, project)), {
+function albumSummary(items) {
+  const lists = items.filter(item => item.kind === "forge");
+  if (!lists.length) return count(items.length, "album");
+  return [items.length > lists.length && count(items.length - lists.length, "album"),
+    count(lists.length, "playlist"), count(lists.reduce((n, item) => n + item.records.length, 0), "record")].filter(Boolean).join(" · ");
+}
+
+const recordHref = (job, member) => to("record", job.id + "/" + member.run_id);
+
+function recordJobs(data, item, record) {
+  const matches = [];
+  for (const job of data.jobs) {
+    if (job.playlist !== item.id) continue;
+    const member = job.records?.find(row => row.record_id === record.record_id);
+    if (member && job.cases.some(row => row.record_id === record.record_id && row.card === record.card)) {
+      matches.push({job, member});
+    }
+  }
+  return matches;
+}
+
+function drawRecord(data, item, record, project) {
+  const matches = record.available ? recordJobs(data, item, record) : [];
+  const pending = matches.find(({job}) => active.has(job.status));
+  const archive = record.latest;
+  const finished = archive ? matches.find(({member}) => member.run_id === archive.run_id) ||
+    {job: {id: "archive"}, member: archive} : matches.find(({job, member}) => !active.has(job.status) && member.run_id);
+  const latest = pending || finished || matches[0];
+  const target = latest && to("job", latest.job.id);
+  const reportHref = finished && recordHref(finished.job, finished.member);
+  const preview = () => record.available ? previewRecords(item, record) : openAlbumDialog(item);
+  const detail = finished ? `${finished.member.plan} · ${finished.job.id}` :
+    record.available ? count(record.cases.length, "case") : "Unavailable";
+  const card = {kind: "record", id: item.id + "/" + record.card, title: record.record_id || record.card,
+    engine: record.plan || "Record", members: record.cases || []};
+  const queued = pending?.job.status === "queued" ? pending.job : null;
+  return albumCard({item: card, project, latest: latest?.member, detail, summary: record.problem || record.title,
+    onOpen: preview, onRun: preview, running: pending?.job.status === "running", queued,
+    queuePosition: queued ? upcomingJobs(data).indexOf(queued) + 1 : 0,
+    reportHref, lastRunHref: latest === finished ? reportHref : target});
+}
+
+function albumGroups(data, items, project = null, shelf = false) {
+  const cards = items.flatMap(item => item.kind === "forge" ?
+    item.records.map(record => drawRecord(data, item, record, project || collectionProject(data, item.project) ||
+      collectionProject(data, "shared"))) : [drawAlbum(data, item, project)]);
+  if (!shelf) return el("div", {class: "album-grid collection-grid",
+    "aria-label": project && `${project.title} complete collection`}, cards);
+  const recordsOnly = items.length > 0 && items.every(item => item.kind === "forge");
+  return projectShelf(project, cards, {
+    unit: recordsOnly ? "record" : "album",
     collectionHref: to("collection", project.id),
     expanded: state.expandedShelves.has(project.id), startIndex: state.shelfPositions.get(project.id) || 0,
     onToggle: () => toggleShelf(project.id), onPosition: index => state.shelfPositions.set(project.id, index)
   });
+}
+
+function playlistControls(data, items) {
+  return items.filter(item => item.kind === "forge").map(item =>
+    el("div", {class: "section-head"},
+      link(item.title, to("playlist", item.id)),
+      el("div", {class: "page-actions"}, link("Manage playlist", to("playlist", item.id)),
+        runPlaylistButton(data, item))));
+}
+
+function matchesAlbum(data, item, search, project = null) {
+  return !search || [item.title, item.description, item.engine, project?.title,
+    ...(item.records || []).flatMap(row => [row.title, row.record_id, row.card]),
+    ...item.members.map(id => data.cases.find(row => row.id === id)?.title)].filter(Boolean).join(" ").toLowerCase().includes(search);
 }
 
 function collection(data, id) {
@@ -733,15 +806,15 @@ function collection(data, id) {
   if (!project) return missing("Collection");
   const search = $("search").value.trim().toLowerCase();
   const all = albumsForProject(data, id);
-  const items = all.filter(item => !search || [item.title, item.description, item.engine,
-    ...item.members.map(key => data.cases.find(row => row.id === key)?.title)].filter(Boolean).join(" ").toLowerCase().includes(search));
+  const items = all.filter(item => matchesAlbum(data, item, search));
   const caseHref = id === "shared" ? to("library") : to("project", id);
-  return [pageHeader(project.title, search ? `${items.length} / ${count(all.length, "album")}` : count(all.length, "album"),
+  return [pageHeader(project.title, search ? `${items.length} / ${albumSummary(all)}` : albumSummary(all),
     [link("Cases", caseHref, {variant: "button secondary"}),
       button("New album", () => editDialog({shelf: project.shelf, project: id === "shared" ? null : id}), {variant: "primary", glyph: "plus"})],
     {label: "Home", href: to("overview")}),
-    items.length ? el("div", {class: "album-grid collection-grid", "aria-label": `${project.title} complete collection`},
-      items.map(item => drawAlbum(data, item, project))) : empty("No matching albums", "Try another album or case name.")];
+    ...playlistControls(data, items),
+    items.length ? albumGroups(data, items, project) :
+      empty("No matching albums", "Try another album or case name.")];
 }
 
 function overview(data, shelfId) {
@@ -750,20 +823,18 @@ function overview(data, shelfId) {
   const search = $("search").value.trim().toLowerCase();
   const projects = data.projects.filter(row => !shelf || row.shelf === shelf.id);
   const saved = data.playlists.filter(row => row.stored && (!shelf || row.shelf === shelf.id));
-  const matches = (item, project) => !search || [item.title, item.description, item.engine, project.title,
-    ...item.members.map(id => data.cases.find(row => row.id === id)?.title)].filter(Boolean).join(" ").toLowerCase().includes(search);
   const shelves = projects.map(project => {
     const own = saved.filter(item => albumProject(data, item) === project.id);
-    const filtered = own.filter(item => matches(item, project));
-    return search && !filtered.length ? null : renderShelf(data, project, filtered);
+    const filtered = own.filter(item => matchesAlbum(data, item, search, project));
+    return search && !filtered.length ? null : albumGroups(data, filtered, project, true);
   }).filter(Boolean);
   const sharedProject = collectionProject(data, "shared");
-  const shared = saved.filter(item => !data.projects.some(project => project.id === albumProject(data, item)) && matches(item, sharedProject));
-  if (shared.length) shelves.push(renderShelf(data, sharedProject, shared));
+  const shared = saved.filter(item => !data.projects.some(project => project.id === albumProject(data, item)) && matchesAlbum(data, item, search, sharedProject));
+  if (shared.length) shelves.push(albumGroups(data, shared, sharedProject, true));
   return [el("div", {class: "library-intro"},
-    pageHeader(shelf ? shelf.title : "Albums", null,
+    pageHeader(shelf ? shelf.title : playlistLabel(data), null,
       [button("New album", () => editDialog({shelf: shelf?.id}), {variant: "secondary", glyph: "plus"})]),
-    el("p", {class: "shelf-summary"}, `${count(projects.length, "project")} · ${count(saved.length, "album")}`)),
+    el("p", {class: "shelf-summary"}, `${count(projects.length, "project")} · ${albumSummary(saved)}`)),
     data.messages.length ? feedback(data.messages) : null,
     shelves.length ? el("div", {class: "project-shelves"}, shelves) :
       empty("No matching albums", "Try a project, module, or test name.")];
@@ -772,7 +843,7 @@ function overview(data, shelfId) {
 
 function playlistCard(row) {
   const card = recordCard({title: row.title, subtitle: row.id, name: "playlists", href: to("playlist", row.id),
-    state: row.problem ? "blocked" : null, detail: count(row.members.length, "case")});
+    state: row.problem ? "blocked" : null, detail: count(row.members.length, row.kind === "forge" ? "record" : "case")});
   card.querySelectorAll("a").forEach(anchor => anchor.addEventListener("click", event => { event.preventDefault(); openAlbumDialog(row); }));
   return card;
 }
@@ -885,20 +956,76 @@ function library(data, projectId) {
 function playlists(data) {
   const stored = data.playlists.filter(row => row.stored);
   const derived = data.playlists.filter(row => !row.stored);
-  return [pageHeader("Albums", "Acceptance suites and saved groups of cases, ready to run.",
-    [button("New album", () => editDialog({}), {variant: "primary", glyph: "plus"})]),
-  section("Saved albums", stored.length ? el("div", {class: "album-grid"}, stored.map(row => drawAlbum(data, row))) :
+  const create = button("New album", () => editDialog({}), {variant: "primary", glyph: "plus"});
+  if (recordLibrary(data)) {
+    return [pageHeader(playlistLabel(data), albumSummary(stored), [create]),
+      ...playlistControls(data, stored), albumGroups(data, stored)];
+  }
+  return [pageHeader("Albums", "Acceptance suites and saved groups of cases, ready to run.", [create]),
+  ...playlistControls(data, stored),
+  section("Saved albums", stored.length ? albumGroups(data, stored) :
     empty("No saved playlists", "Create a playlist or save a selection from the case library.",
       link("Open case library", to("library")))),
   section("Derived profiles", derived.length ? grid(derived.map(row => cell(4, playlistCard(row)))) :
     empty("No derived profiles", "Test cards with named profiles appear here when their checkouts are available."))];
 }
 
+function previewRecords(item, record = null) {
+  const records = record ? [record] : item.records;
+  const shared = (records[0]?.plans || []).filter(plan => records.every(r => r.plans?.includes(plan)));
+  const selector = el("select", {name: "plan"}, el("option", {value: ""}, "Record defaults"),
+    shared.map(plan => el("option", {value: plan}, plan)));
+  if (record?.plan) selector.value = record.plan;
+  const summary = el("div", {class: "record-preview", "aria-live": "polite"});
+  let revision = 0, ready = null;
+  async function preview() {
+    const current = ++revision;
+    ready = null;
+    summary.textContent = "Checking selection…";
+    const selection = {api_version: 2, playlist: item.id};
+    if (record) selection.card = record.card;
+    if (selector.value) selection.plan = selector.value;
+    try {
+      const caps = await api("/api/v2/capabilities");
+      if (caps.api_version !== 2 || !caps.features.includes("preview")) throw Error("Update the record service to preview this run.");
+      const plan = await api("/api/v2/preview", "POST", selection);
+      if (current !== revision) return;
+      const total = plan.records.flatMap(row => row.cases).reduce((n, row) => n + row.variants.length, 0);
+      summary.replaceChildren(el("strong", {}, count(total, "case instance")),
+        plan.records.map(row => el("div", {}, el("strong", {}, row.record_id + " · " + row.plan),
+          el("p", {}, row.cases.map(c => c.id).join(", ")),
+          el("small", {}, [row.environment.name || row.environment.form, ...row.tools.map(t => t.id)].join(" · ")))));
+      ready = {...selection, digest: plan.plan_digest, request_id: crypto.randomUUID()};
+    } catch (error) { if (current === revision) summary.textContent = error.message; }
+  }
+  selector.addEventListener("change", preview);
+  dialogForm(dialog, record?.title || item.title, [field("Plan", selector), summary,
+    el("label", {class: "form-row run-info"}, el("input", {type: "checkbox", name: "fresh"}), "Run fresh"),
+    el("label", {class: "form-row run-info"}, el("input", {type: "checkbox", name: "install"}), "Allow dependency installation")],
+  "Queue run", async data => {
+    if (!ready) throw Error("Wait for a valid preview.");
+    const {job} = await api("/api/v2/jobs", "POST", {...ready, fresh: data.has("fresh"), no_install: !data.has("install")});
+    state.selected.clear();
+    state.playerJob = job.id;
+    state.catalog.jobs.unshift(job);
+    location.hash = to("job", job.id);
+    await refresh();
+  });
+  preview();
+}
+
+function runPlaylistButton(data, item) {
+  return button(currentJob(data) ? "Add to queue" : "Run playlist", () => previewRecords(item),
+    {variant: "primary", glyph: "run", disabled: !item.records.length || !!item.problem ||
+      data.jobs.some(job => job.playlist === item.id && active.has(job.status))});
+}
+
 function playlist(data, id) {
   const item = data.playlists.find(row => row.id === id);
   if (!item) return missing("Playlist");
   const members = item.members.map(member => data.cases.find(row => row.id === member)).filter(Boolean);
-  const actions = [button(currentJob(data) ? "Add to queue" : "Run album", () => confirmRun({playlist: item.id}, members.length),
+  const forge = item.kind === "forge";
+  const actions = [forge ? runPlaylistButton(data, item) : button(currentJob(data) ? "Add to queue" : "Run album", () => confirmRun({playlist: item.id}, members.length),
     {variant: "primary", glyph: "run", disabled: !members.length || data.jobs.some(job => job.playlist === item.id && active.has(job.status))})];
   if (item.stored) actions.unshift(button("Add entries", () => editDialog({item}), {glyph: "plus"}));
   const summary = item.shelf ? data.shelves.find(shelf => shelf.id === item.shelf)?.title : null;
@@ -926,10 +1053,18 @@ function playlist(data, id) {
     if (tests.open && !content.childNodes.length) content.append(testBrowser({album: item}));
   });
   const parent = collectionProject(data, albumProject(data, item) || "shared");
+  const records = forge && section("Records", el("div", {class: "record-list panel"}, item.records.map((row, index) =>
+    el("div", {class: "record-item"}, el("div", {}, el("strong", {}, row.title || row.card),
+      el("p", {class: "subtext"}, row.available ? [row.record_id, row.revision, row.plan,
+        count(row.cases.length, "case")].join(" · ") : row.problem)),
+      button("Run", () => previewRecords(item, row), {disabled: !row.available, glyph: "run"}),
+      button("Remove", () => removeDialog(item, item.entries[index]), {variant: "subtle"})))));
+  const latest = forge && latestAlbumJob(data, item);
+  if (latest) actions.unshift(link("Latest run", to("job", latest.id)));
   return [pageHeader(item.title, item.goal || item.id, actions,
     parent ? {label: `${parent.title} albums`, href: to("collection", parent.id)} : {label: "All albums", href: to("playlists")}),
     item.problem ? feedback([item.problem]) : null,
-    el("div", {class: "album-management"}, split([entries, section("Execution steps", resolved)], section("Details", details), 7), tests)];
+    el("div", {class: "album-management"}, split(forge ? [records] : [entries, section("Execution steps", resolved)], section("Details", details), 7), tests)];
 }
 
 function runs(data) {
@@ -954,6 +1089,79 @@ function demoScenarios() {
       el('h2',{},item.title),el('p',{},item.description),link('Open scenario',`/?mode=demo&scenario=${encodeURIComponent(item.id)}#job/scenario-${encodeURIComponent(item.id)}`,{variant:'button secondary'}))))];
 }
 
+async function downloadReport(id, control, member) {
+  control.disabled = true;
+  control.textContent = "Rendering PDF…";
+  try {
+    const response = await fetch(id === "archive" ? "/api/v2/archives/report.pdf" : `/api/v2/jobs/${encodeURIComponent(id)}/report.pdf`, {
+      method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({api_version: 2, record_run_id: member.run_id})});
+    if (!response.ok) throw Error((await response.json()).error.message);
+    if (response.headers.get("Content-Type") !== "application/pdf") throw Error("The service did not return a PDF.");
+    const url = URL.createObjectURL(await response.blob());
+    const anchor = el("a", {href: url, download: member.record_id + "-" + id + ".pdf"});
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    toast("PDF saved in the project reports folder.");
+  } catch (error) { toast(error.message); }
+  finally { control.disabled = false; control.textContent = "Download PDF"; }
+}
+
+function recordLinks(job) {
+  if (active.has(job.status) || job.schema !== "jforge.playback/2") return null;
+  return section("Record reports", el("div", {class: "panel"}, job.records.map(member =>
+    el("div", {class: "list-row"},
+      member.run_id ? link(member.record_id, recordHref(job, member)) : el("span", {}, member.record_id),
+      el("div", {class: "page-actions"}, status(member.status), member.run_id &&
+        button("Download PDF", e => downloadReport(job.id, e.currentTarget, member)))))));
+}
+
+function recordClock(timing, full = false) {
+  if (!timing) return "Timing unavailable";
+  const first = timing.start.slice(full ? 0 : 11, 23).replace("T", " ");
+  const last = timing.end.slice(timing.end.slice(0, 10) === timing.start.slice(0, 10) ? 11 : 0, 23).replace("T", " ");
+  const seconds = full ? timing.elapsed : timing.active;
+  return `${first} – ${last} UTC · ${seconds.toFixed(3)} s ${full ? "elapsed" : "active"}`;
+}
+
+function recordPage(id) {
+  const [job, run, ...extra] = id.split("/");
+  if (!job || !run || extra.length) return missing("Record report");
+  const target = el("article", {class: "record-reading", "aria-live": "polite"}, "Checking archived evidence…");
+  const archived = job === "archive";
+  api(archived ? `/api/v2/archives/${encodeURIComponent(run)}/report` :
+    `/api/v2/jobs/${encodeURIComponent(job)}/records/${encodeURIComponent(run)}/report`).then(({report}) => {
+    if (!target.isConnected) return;
+    if (report.run_id !== run) throw Error("The server returned another record.");
+    const actions = [button("Download PDF", e => downloadReport(job, e.currentTarget, report), {variant: "primary"})];
+    const content = el("div", {},
+      pageHeader(report.title, [report.project, report.record_id, report.plan, report.partial && "Partial selection"].filter(Boolean).join(" · "),
+        actions, archived ? null : {label: "View run", href: to("job", job)}),
+      el("div", {class: "reading-meta"}, status(report.status), recordClock(report.timing, true)),
+      report.description && el("p", {}, report.description),
+      report.history?.length > 0 && el("p", {class: "subtext"}, "Previous full runs · " +
+        report.history.map(row => row.run_id + " (" + row.status + ")").join(" · ")),
+      report.cases.some(item => item.shared) && el("p", {class: "subtext"},
+        "Case timings include shared steps. The record measures elapsed time once across all steps."),
+      report.cases.map((item, index) => el("section", {},
+        item.section && item.section !== report.cases[index - 1]?.section && el("div", {class: "subtext"}, item.section),
+        el("h2", {}, String(index+1).padStart(2, "0") + "  " + item.title),
+        el("div", {class: "reading-meta"}, status(item.verdict), recordClock(item.timing),
+          item.reused && "Earlier evidence reused"),
+        el("p", {}, item.method), el("h3", {}, "Expected"), item.expected.map(text => el("p", {}, text)),
+        el("h3", {}, "Observed"), item.observed.map(text => el("p", {}, text)),
+        item.note && el("p", {class: "subtext"}, item.note))),
+      el("footer", {class: "subtext"}, [`Revision ${report.revision}`, report.python && "Python " + report.python,
+        "Run " + report.run_id].filter(Boolean).join(" · "), el("p", {}, "Result SHA-256  " + report.source_digest)));
+    target.replaceChildren(...content.childNodes);
+  }).catch(error => target.replaceChildren(feedback([error.message]), link("View run", to("job", job))));
+  return target;
+}
+
+function runActions(job, cancel) {
+  return active.has(job.status) ? [cancel] : [];
+}
+
 function jobPage(data, id) {
   const job = data.jobs.find(item => item.id === id);
   if (!job) return missing("Run");
@@ -972,13 +1180,14 @@ function jobPage(data, id) {
     state.log?.job === id && state.log.case === logId ? state.log.text || "Waiting for output…" : "Select a case to view output.");
   if (logId) updateLog(id, logId, generation);
   if (!demoMode) updateArtifacts(id, generation);
-  return [pageHeader(job.label, job.id, active.has(job.status) ? [cancel] : [],
+  return [pageHeader(job.label, job.id, runActions(job, cancel),
     {label: "All runs", href: to("runs")}),
   job.reason ? feedback([job.reason]) : null,
   job.warnings?.length ? feedback(job.warnings) : null,
   job.acceptance ? feedback([`Acceptance evidence: ${job.acceptance.status}. ${(job.acceptance.reasons || []).join(" ")}`]) : null,
   el('div', {id: 'test-run-progress'}, progressPanel(job)),
   state.connectionError && feedback([`Connection interrupted · ${state.connectionError}. Last progress retained.`]),
+  recordLinks(job),
   testBrowser({job}),
   el('details', {class: 'step-results'}, el('summary', {}, `Execution steps & step logs · ${job.cases.length}`),
   split(el("section", {id:"step-results"}, el("h2", {}, "Step results"), gridTable([{label: "Case", span: 4}, {label: "Status", span: 2, type: "status"}, {label: "Time", span: 1, type: "number"}, {label: "Log", span: 1}], job.cases.map(row => [
@@ -1024,7 +1233,8 @@ function updateStepView(job, artifacts = false) {
     const report=row.querySelector('[data-step-report]'), href=safeHref(job.progress_snapshot?.steps?.find(item=>item.id===step.id)?.report_href);
     report.hidden=!href; if (href) report.href=href;
   });
-  const cancel=[...workspace.querySelectorAll('button')].find(node=>node.textContent==='Cancel run'); if (cancel) cancel.disabled=!active.has(job.status);
+  const cancel=[...workspace.querySelectorAll('button')].find(node=>node.textContent==='Cancel run');
+  if (cancel && !active.has(job.status)) cancel.replaceWith(...runActions(job, cancel));
   const selected=state.log?.job===job.id ? state.log.case : job.cases[0]?.id;
   if (selected) updateLog(job.id,selected,generation);
   if (artifacts && !demoMode) updateArtifacts(job.id,generation);
@@ -1081,7 +1291,7 @@ function render() {
   shell(data, view, id);
   const views = {demo: () => demoScenarios(), overview: () => overview(data), shelf: () => overview(data, id),
     library: () => library(data), project: () => library(data, id), playlists: () => playlists(data),
-    playlist: () => playlist(data, id), collection: () => collection(data, id), runs: () => runs(data), job: () => jobPage(data, id), report: () => reportReader(id)};
+    playlist: () => playlist(data, id), collection: () => collection(data, id), runs: () => runs(data), job: () => jobPage(data, id), report: () => reportReader(id), record: () => recordPage(id)};
   workspace.classList.toggle("case-library-view", ["library", "project"].includes(view));
   workspace.classList.toggle("grid-view", ["runs", "job", "library", "project", "playlist"].includes(view));
   workspace.classList.toggle("runs-view", ["runs", "job"].includes(view));
@@ -1104,6 +1314,17 @@ function confirmDialog(title, text, label, work) {
 }
 
 function confirmRun(choice, size) {
+  if (choice.cases) {
+    const album = state.catalog.playlists.find(row => row.kind === "forge" && choice.cases.some(key => key.startsWith(row.id + "/bin/")));
+    if (album) {
+      const record = album.records.find(row => album.id + "/" + row.card === choice.cases[0]);
+      if (choice.cases.length === 1 && record) return previewRecords(album, record);
+      if (choice.cases.length === album.members.length && album.members.every(key => choice.cases.includes(key))) {
+        return previewRecords(album);
+      }
+      if (choice.cases.length > 1) return toast("Select a single record or a complete album.");
+    }
+  }
   dialogForm(dialog, "Run verification", [el("p", {}, count(size, "selected case")),
     field("Parallel projects", el("input", {name: "jobs", type: "number", min: 1, max: 8, value: 1})),
     el("label", {class: "form-row run-info"}, el("input", {type: "checkbox", name: "fresh"}), "Run fresh")],
@@ -1203,6 +1424,7 @@ setInterval(() => {
 setInterval(() => {
   if (state.catalog && !currentJob(state.catalog) && !dialog.open) {
     if (["job", "report"].includes(route()[0])) refreshPlayer();
+    else if (route()[0] === "record") return;
     else if (!workspace.contains(document.activeElement)) refresh();
   }
 }, 8000);

@@ -1,0 +1,25 @@
+title|records|summary
+Installation and versions|installation|Package discovery, version reporting, installation reuse and dependency checks.
+Command line and projects|command-line|CLI arguments, help text, project creation and error handling.
+Tasks and workflows|workflow|Task files, input validation, variable names, execution plans and dependencies between workflow layers.
+Agent interfaces|agent|Agent requests, command outputs, inspection, saved artifacts and diagnostics.
+Physics and Operas|physics|Physics expressions, parameter distributions, unit conversion, nuisance parameters and the Operas interface.
+Calculators and Portal|calculator|Calculator isolation, resources, invocation modes, file staging and Portal communication.
+Sampling algorithms|basic:pytest|Grid, Random, CSV and Bridson sampler registration, dispatch, coordinate generation, coverage and archive readback.
+Adaptive Bridson|adaptive|Geometric bounds, neighbourhoods, refinement, stopping conditions and feedback.
+Markov chain Monte Carlo|mcmc|Chain initialization, proposal generation, state updates and reproducibility.
+Nested sampling|nested|Prior transformations, nested sampler integration, state handling and results.
+Sampler SDK|sampler-sdk|Sampler registration, plugin contracts, execution budgets and exported state.
+Scientific diagnostics|diagnostics|Diagnostic method registration, numerical behaviour and reporting of invalid inputs.
+Workers and queues|workers|Worker scheduling, queues, liveness and acknowledgement.
+Process management|management|Manager lifecycle, process discovery, cancellation and resource release.
+Archive and HDF5|archive|Database access, exclusive writes, persistence, readers and archived outputs.
+Checkpoints and recovery|resume|Checkpoint persistence, interruption, recovery and consistency of resumed work.
+Monitoring and logging|monitoring|Progress records, run summaries, logs and monitoring interfaces.
+Distributed performance|performance|Work distribution, archive pressure and performance limits under controlled workloads.
+Cross-feature regressions|regressions|Regression scenarios spanning multiple components, input validation and execution paths.
+Installed CLI|cli|Three command probes exercise the installed executable, its help output and its handling of invalid arguments.
+Sampler boundary examples|sampling|Clip an out-of-bounds point and verify the distance of proposals generated inside a ball.
+Worker feedback failure|feedback|Inject a connection failure during feedback publication and check whether the worker acknowledges the job.
+Eggbox scan validation|basic:example|Run Grid, Random, CSV and Bridson on the unit square. Compare point coverage and archived observables separately for each scan.
+Installed runtime and examples|runtime|Installed package checks, real scans, worker throughput and recovery of an interrupted 256-sample run.

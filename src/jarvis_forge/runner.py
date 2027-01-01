@@ -17,7 +17,7 @@ from . import __version__
 from .environment import VARIABLES, probe_command
 from .environment_registry import verify as verify_environment
 from .paths import named_path
-from .process_groups import stop as _stop
+from . import process_groups
 from .storage import ForgeError, ForgeHome, digest, new_id, now, read_json, write_request, write_json
 from .suite import load_suite, make_plan
 
@@ -129,6 +129,7 @@ def execute(home: ForgeHome, suite_path: Path, progress=None, *, environment_nam
     return result
 
 
+@process_groups.signals()
 def _execute_step(step, plan, run_dir, step_dir, record, event):
     if plan["environment_profile"]:
         verify_environment(plan["environment_profile"])
@@ -158,6 +159,7 @@ def _execute_step(step, plan, run_dir, step_dir, record, event):
     started = time.monotonic()
     with (step_dir / "stdout.log").open("wb") as stdout, (step_dir / "stderr.log").open("wb") as stderr:
         try:
+            process_groups.check()
             process = subprocess.Popen(command, cwd=cwd, stdout=stdout, stderr=stderr,
                                        env={**os.environ, **step["variables"]}, stdin=subprocess.DEVNULL,
                                        start_new_session=True)
@@ -165,14 +167,10 @@ def _execute_step(step, plan, run_dir, step_dir, record, event):
             record.update(status="failed", reason=str(exc))
             return
         try:
-            record["exit_code"] = process.wait(timeout=step["timeout_seconds"])
+            record["exit_code"] = process_groups.wait(process, step["timeout_seconds"])
             record["status"] = "passed" if record["exit_code"] == step["expect_exit_code"] else "failed"
         except subprocess.TimeoutExpired:
-            _stop(process)
             record.update(status="failed", reason="timeout", exit_code=process.returncode)
-        except BaseException:
-            _stop(process)
-            raise
         finally:
             record["elapsed_seconds"] = time.monotonic() - started
             activation = step_dir / "activation.json"

@@ -14,9 +14,9 @@ import time
 from .adapters import adapter_for
 from .adapters.protocol import invocation, request_document, verify_response
 from .checkpoint import load_outcome, refuse, save_outcome
-from .reuse import key_for, restore, stamp
+from .reuse import Archives, carry, key_for, restore, stamp
 from .layout import attempt_name, attempt_path
-from .plan_links import boundary_members
+from .plan_links import DEFAULT_TIMEOUT_SECONDS, boundary_members, module_timeouts
 from .values import input_problems, output_problems, resolve_inputs
 
 
@@ -31,7 +31,7 @@ def groups_for(path, nodes, boundaries, members):
     return groups
 
 
-def dispatch(draft: dict, prepared: dict, run_dir: Path, events, *, timeout: float, cancel, plan_digest: str,
+def dispatch(draft: dict, prepared: dict, run_dir: Path, events, *, plan, cancel, legacy_timeout=DEFAULT_TIMEOUT_SECONDS,
              reused=None, active=None, settled=None, attempts=None) -> dict:
     nodes = {node["path"]: node for node in draft["nodes"]}
     boundaries = {item["path"]: item for item in draft.get("boundaries") or []}
@@ -41,6 +41,10 @@ def dispatch(draft: dict, prepared: dict, run_dir: Path, events, *, timeout: flo
     reused = reused or {}
     active = active or {}
     attempts = attempts or {}
+    if "timeout_default_seconds" in plan:
+        budgets = {m["instance"]: m for m in plan["modules"]}
+    else:
+        budgets = module_timeouts(draft, legacy_timeout)
     limit = draft["execution"].get("timeout_seconds")
     deadline = time.monotonic() + limit if limit else None
     states: dict[str, dict] = {}
@@ -48,6 +52,7 @@ def dispatch(draft: dict, prepared: dict, run_dir: Path, events, *, timeout: flo
     published = dict(prepared["published"])
     remaining = list(draft["order"])
     prepared["predecessors"] = predecessors
+    prepared["archives"] = Archives(prepared.get("project"), draft["source"]["path"])
     while remaining:
         _publish_boundaries(draft, members, remaining, states, boundary_state, published, events)
         ready = [path for path in remaining if _ready(predecessors[path], states, boundary_state, nodes, boundaries)]
@@ -81,7 +86,8 @@ def dispatch(draft: dict, prepared: dict, run_dir: Path, events, *, timeout: flo
                 _dispatch_one(
                     run_dir / attempt_path(directories[path], attempt), deadline,
                     nodes[path], draft, prepared, predecessors[path], states, boundary_state,
-                    published, run_dir, events, timeout=timeout, cancel=cancel, plan_digest=plan_digest,
+                    published, run_dir, events, timeout=budgets[path]["timeout_seconds"],
+                    cancel=cancel, plan_digest=plan["digest"],
                     attempt=attempt, pending=active.get(path) == attempt,
                 )
                 if not states[path].get("retry"):
@@ -102,6 +108,9 @@ def dispatch(draft: dict, prepared: dict, run_dir: Path, events, *, timeout: flo
 def _dispatch_one(attempt_dir, deadline, node, draft, prepared, preds, states, boundary_state, published, run_dir, events, *, timeout, cancel, plan_digest, attempt, pending):
     path = node["path"]
     capability_name = node["capability"]
+    if "restart" in prepared and cancel is not None and cancel.is_set():
+        # The scheduler may requeue the allocation. Leave a resumable prefix.
+        raise KeyboardInterrupt
     if not pending and cancel is not None and cancel.is_set():
         _settle(node, states, events, status="cancelled", diagnostics=[{
             "code": "module.cancelled",
@@ -159,7 +168,7 @@ def _dispatch_one(attempt_dir, deadline, node, draft, prepared, preds, states, b
     if runtime.get("diagnostic"):
         _settle(node, states, events, status="blocked", diagnostics=[runtime["diagnostic"]], inputs=values)
         return
-    remaining = node.get("timeout_seconds") or timeout
+    remaining = timeout
     if deadline is not None and not pending:
         remaining = min(remaining, deadline - time.monotonic())
         if remaining <= 0:
@@ -191,14 +200,22 @@ def _dispatch_one(attempt_dir, deadline, node, draft, prepared, preds, states, b
         return
     if not pending:
         events.emit(instance=path, attempt=attempt, status="running", origin="scheduler")
+    outcome = None
     if pending and attempt_dir.exists():
         outcome = load_outcome(attempt_dir, request)
-    else:
-        try:
-            key = key_for(call, node, draft, prepared, preds, states, prepared["predecessors"])
+        if prepared.get("restart") and outcome.get("killed") == "cancelled":
+            # Only a verified, stopped command can be replaced. Unknown side
+            # effects (no valid outcome) still block replay on a newer worker.
+            archive = attempt_dir.parent / f"{prepared['restart']:04d}-preempted"
+            attempt_dir.rename(archive)
             outcome = None
-            if key and not pending and not prepared.get("force"):
-                outcome = restore(call, request, draft, key)
+    if outcome is None:
+        try:
+            key = key_for(call, node, draft, prepared, preds, states, prepared["predecessors"], timeout=timeout)
+            if not pending and prepared.get("follows"):
+                outcome = carry(call, request, draft, prepared["follows"], preds)
+            if outcome is None and key and not pending and not prepared.get("force"):
+                outcome = restore(call, request, draft, key, prepared["archives"])
             if outcome is None:
                 outcome = adapter.execute(call)
                 stamp(outcome, attempt_dir, key)
@@ -209,6 +226,8 @@ def _dispatch_one(attempt_dir, deadline, node, draft, prepared, preds, states, b
                 "code": "module.start", "message": f"Could not start the module: {exc}",
             }]}
         save_outcome(attempt_dir, request, outcome)
+    if "restart" in prepared and outcome.get("killed") == "cancelled" and cancel.is_set():
+        raise KeyboardInterrupt
     retries = node.get("retries", draft["execution"].get("retries", 0))
     _accept(
         {**node, "retry_limit": retries}, capability, call, request, outcome, attempt_dir, run_dir,

@@ -12,6 +12,7 @@ from pathlib import Path
 import tempfile
 import uuid
 
+from .. import process_groups
 from ..storage import record_invocation
 from .adapters import adapter_for
 from .binding import freeze, prepare
@@ -22,6 +23,7 @@ from .layout import reserve
 from .observers import member_event_status, playlist_summary
 from .evidence import EventLog, build_result, commit_result, write_json
 from .planning import compile_target
+from .plan_links import DEFAULT_TIMEOUT_SECONDS
 from .project import locate
 from .schedule import dispatch
 from .schemaio import audit_plan, validate_execution
@@ -46,21 +48,22 @@ def run_target(target, *, plan=None, cases=None, cwd=None, root=None,
     return run_compiled(draft, project=found.root, parent=parent, plan=plan, timeout=timeout, cancel=cancel)
 
 
+@process_groups.cancellable
 def run_compiled(draft, *, project, parent, plan=None, timeout=None, cancel=None, runtimes=None, force=False, home=None, notify=None):
     """Consume exactly the selection that was checked by the project planner."""
     if draft["schema"] == "jforge.verification.playlist-draft/1":
         return _run_playlist(
             draft, project=project, parent=parent, requested=plan, notify=notify, runtimes=runtimes, force=force, home=home,
-            timeout=60.0 if timeout is None else timeout, cancel=cancel,
+            timeout=timeout, cancel=cancel,
         )
     result = execute_plan(
         draft, project=project, parent=parent, notify=notify, force=force, home=home, runtime=(runtimes or {}).get(draft["digest"]),
-        timeout=60.0 if timeout is None else timeout, cancel=cancel,
+        timeout=timeout, cancel=cancel,
     )
     return result
 
 
-def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=None, runtime=None, deferred=None, force=False, home=None, notify=None) -> dict:
+def execute_plan(draft: dict, *, project, parent, timeout=None, cancel=None, runtime=None, deferred=None, force=False, home=None, notify=None) -> dict:
     """Bind, freeze, and dispatch one plan draft. The draft is audited first."""
     if not digest_matches(draft):
         raise VerificationError([Diagnostic(
@@ -89,11 +92,12 @@ def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=
         implementations[node["path"]] = (
             adapter.implementation(node, prepared["bindings"]) if adapter is not None else {"id": "unsupported"}
         )
+    prepared["timeout_default_seconds"] = DEFAULT_TIMEOUT_SECONDS if timeout is None else timeout
     prepared["implementations"] = implementations
     prepared["force"] = force
     prepared["project"] = str(project)
     prepared["home"] = home
-    from .references import snapshot, finalize, freeze_values
+    from .references import snapshot, freeze_values
     prepared["references"] = snapshot(project, {"selection": draft["selection"], "record": draft["source"],
                                                "plan": draft["selection"]["plan"]})
     frozen = freeze(draft, prepared, implementations)
@@ -110,6 +114,11 @@ def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=
     if deferred and prepared["environment"]["status"] != "verified":
         raise VerificationError([Diagnostic("execution.unprepared", prepared["environment"]["reasons"][0],
                                              Location(draft["source"]["path"], 1, 1))])
+    return start(draft, frozen, prepared, parent=parent, project=project, cancel=cancel, deferred=deferred, notify=notify)
+
+
+def start(draft, frozen, prepared, *, parent, project, cancel=None, deferred=None, notify=None) -> dict:
+    """Dispatch one frozen plan in a new run directory."""
     run_id = uuid.uuid4().hex
     run_dir = reserve(parent, "run")
     with exclusive_run(run_dir):
@@ -131,8 +140,9 @@ def execute_plan(draft: dict, *, project, parent, timeout: float = 60.0, cancel=
             notify(draft, run_id, run_dir, None)
         graph = dispatch(
             draft, prepared, run_dir, events,
-            timeout=timeout, cancel=cancel, plan_digest=frozen["digest"],
+            plan=frozen, cancel=cancel,
         )
+        from .references import finalize
         result = build_result(draft, frozen, graph, run_id=run_id, run_dir=run_dir)
         commit_result(run_dir, result, frozen["digest"])
         finalize(project, run_dir, frozen, result)

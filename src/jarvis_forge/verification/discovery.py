@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .. import process_groups
+
 
 DISCOVERERS: dict = {}
 
@@ -27,16 +29,19 @@ def discover(draft: dict) -> dict:
     }
 
 
-def native_inventory(draft, project, runtime):
+@process_groups.cancellable
+def native_inventory(draft, project, runtime, *, cancel=None):
     """Collect only directly bound native trees. Never execute upstream producers."""
     from .adapters import adapter_for
     from .binding import prepare
+    from .plan_links import module_timeouts
     from .values import input_problems, resolve_inputs
     from ..storage import ForgeError
 
     prepared = prepare(draft, project, runtime=runtime)
     if prepared["environment"]["status"] != "verified":
         raise ForgeError(" ".join(prepared["environment"]["reasons"]))
+    budgets = module_timeouts(draft)
     results = []
     for node in draft["nodes"]:
         adapter = adapter_for(node)
@@ -52,9 +57,9 @@ def native_inventory(draft, project, runtime):
         bound = adapter.bind_runtime(node["uses"], prepared["bindings"])
         if "diagnostic" in bound:
             raise ForgeError(bound["diagnostic"]["message"])
-        call = {**bound, "inputs": values, "project": project, "process": prepared.get("processes", {}).get(node["path"], prepared["process"]),
+        call = {**bound, "cancel": cancel, "inputs": values, "project": project, "process": prepared.get("processes", {}).get(node["path"], prepared["process"]),
                 "variables": draft["environment"].get("variables", {}),
-                "timeout": node.get("timeout_seconds") or draft["execution"].get("timeout_seconds") or 60}
+                "timeout": budgets[node["path"]]["timeout_seconds"]}
         if rejected := adapter.reject(call):
             raise ForgeError(rejected["message"])
         names = adapter.inventory(call)

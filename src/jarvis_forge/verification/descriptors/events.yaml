@@ -1,0 +1,31 @@
+schema_version: 1
+provider: events
+revision: "1"
+schemas:
+  collection:
+    revision: "1"
+    type: object
+    open: true
+capabilities:
+  collect:
+    description: Verify ordered, independently generated shards and select one normalization per process.
+    inputs:
+      point: {type: string}
+      processes: {type: array}
+    outputs:
+      collection: {type: object, schema: events.collection/1}
+      processes: {type: array}
+      events: {type: integer, minimum: 1}
+  signal:
+    description: Check the measured event count and derive a pre-fit signal efficiency.
+    inputs:
+      collection: {type: object, schema: events.collection/1}
+      metrics: {type: json}
+      benchmark: {type: object, open: true, required: false}
+      run_field: {type: string, required: false}
+      fields: {type: object, open: true, required: false}
+      analysis: {type: string}
+      region: {type: string}
+      luminosity_fb_inverse: {type: number}
+    outputs:
+      metrics: {type: object, open: true}

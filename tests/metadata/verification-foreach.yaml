@@ -315,3 +315,60 @@ definitions:
   - Local execution only. No physics generator or cluster is required.
   review:
     status: draft
+- id: forge.verification.foreach-reuse-checks-each-run-once
+  title: Check each earlier run once
+  purpose: The cost of reuse must not grow with the square of the number of steps.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_one_run_checks_each_earlier_run_once
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Reuse steps of two earlier runs in one later run with concurrent steps.
+  criteria:
+  - id: contract
+    expected: The runs are listed once and each earlier run is checked completely once.
+    verification: automated
+  failure_meaning: A repeated run with many steps takes longer than a new calculation.
+  limitations:
+  - Counts complete checks and does not measure time. Local execution only.
+  review:
+    status: draft
+- id: forge.verification.foreach-reuse-compares-each-step
+  title: Compare the files of each reused step
+  purpose: Steps share one complete check, but a step does not trust files that changed after it.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_step_changed_after_the_check_is_executed_again
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: After the check, change the request, response, outcome, producer proof or output of one step.
+  criteria:
+  - id: contract
+    expected: Only this step is executed again.
+    verification: automated
+  failure_meaning: A run accepts evidence that nobody verified.
+  limitations:
+  - Counts complete checks and does not measure time. Local execution only.
+  review:
+    status: draft
+- id: forge.verification.foreach-reuse-damaged-run
+  title: Use an older run when the latest is damaged
+  purpose: A damaged run is checked once and does not stop the use of an intact one.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_foreach.py::test_damaged_run_is_checked_once_and_an_older_run_serves
+  scenario:
+    inputs:
+      project: Temporary verification record
+    action: Damage the plan or an output of the latest run, then run again.
+  criteria:
+  - id: contract
+    expected: All steps come from the older run. The damaged run is checked at most once.
+    verification: automated
+  failure_meaning: One damaged run causes a repeated check for each step, or a new calculation.
+  limitations:
+  - Counts complete checks and does not measure time. Local execution only.
+  review:
+    status: draft

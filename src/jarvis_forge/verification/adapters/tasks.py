@@ -132,8 +132,7 @@ def bench_step(ctx, tree, card, plan, case, step, index, count, upstream, fetch,
     if bench_cards.step_repeat(task, bindings) != count:
         raise ValueError("The repeat count changed.")
     bench._stage(task, bindings, ctx.work, write=True)
-    env = {"BENCH_DIR": source["dir"], "CASE_DIR": item.get("dir") or "", "CASE_NAME": case,
-           "TASK_DIR": str(ctx.work), "SEED": str(bindings["seed"] or ""), "REPEAT_INDEX": str(index)}
+    env = bench_cards.task_environment(source, item, bindings, ctx.work)
     env.update({key: str(value) for key, value in bench_cards.expand(task["env"], bindings, where=step).items()})
     if comparison := task.get("compare"):
         target = bench_cards.expand(comparison["actual"], bindings, where=step)

@@ -5,6 +5,7 @@ import fcntl
 import os
 from pathlib import Path
 import re
+import time
 
 from .storage import ForgeError, now, read_json, write_json
 
@@ -33,8 +34,26 @@ def reject_legacy(parent):
         )
 
 
+LOCK_RETRY_MAX = 0.05
+
+
+def acquire_lock(stream, *, shared=False, blocking=True):
+    """Avoid lost or delayed blocking wakeups on shared filesystems."""
+    mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+    delay = 0.01
+    while True:
+        try:
+            fcntl.flock(stream, mode | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if not blocking:
+                raise
+            time.sleep(delay)
+            delay = min(LOCK_RETRY_MAX, delay * 2)
+
+
 @contextmanager
-def directory_lock(parent, name=".sequence.lock"):
+def directory_lock(parent, name=".sequence.lock", *, shared=False, blocking=True):
     parent = Path(parent)
     if parent.is_symlink():
         raise ForgeError(f"Managed directory must not be a symbolic link: {parent}")
@@ -42,7 +61,7 @@ def directory_lock(parent, name=".sequence.lock"):
     with os.fdopen(
         os.open(parent / name, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "a+"
     ) as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
+        acquire_lock(stream, shared=shared, blocking=blocking)
         try:
             yield
         finally:

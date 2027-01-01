@@ -62,25 +62,41 @@ name: trial
 cases: {matrix: {n: [1]}, name: 'n${n}'}
 steps:
 - name: generate
-  seed: 42
+  seed: 0
   reuse: true
   commands:
-    - 'echo "${seed}" > raw.json'
+    - 'test "$SEED" = "${seed}" && echo "$SEED" > raw.json'
   outputs: {raw: raw.json}
 - name: measure
   after: [generate]
   repeat: 2
   commands:
-    - 'echo $(($(cat ${generate.outputs.raw}) + ${repeat.index})) > result.json'
+    - 'test -z "$SEED" && echo $(($(cat ${generate.outputs.raw}) + ${repeat.index})) > result.json'
   verify: 'test -s result.json'
   outputs: {answer: result.json}
+- name: seeded
+  after: [measure]
+  seed: 0
+  repeat: 2
+  commands:
+    - 'test "$SEED" = "${seed}" && echo "$SEED" > seed.json'
+  outputs: {number: seed.json}
 """)
+    from jarvis_forge import bench
+    from jarvis_forge.storage import ForgeHome
+
+    home = ForgeHome(tmp_path / "original")
+    home.initialize()
+    original = bench.run(home, path)
+    assert original["status"] in ("passed", "reported")
+    assert sorted(int(p.read_text()) for p in (home.root / "bench/data").rglob("seed.json")) == [0, 1]
     cli("project", "create", "bench-project", "--from", path)
     target = "bench-project/bin/imported.yaml"
     data = cli("run", target)
     assert data["summary"]["status"] == "reported"
     run = tmp_path / "bench-project" / data["directory"]
-    assert sorted(int(p.read_text()) for p in run.glob("modules/**/work/result.json")) == [42, 43]
+    for filename in ("result.json", "seed.json"):
+        assert sorted(int(p.read_text()) for p in run.glob(f"modules/**/work/{filename}")) == [0, 1]
     second = cli("run", target)
     assert len(list((tmp_path / "bench-project" / second["directory"]).rglob("reuse.json"))) == 1
 

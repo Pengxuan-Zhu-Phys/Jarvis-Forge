@@ -132,17 +132,17 @@ definitions:
     status: draft
 - id: forge.verification.bench-repeats-and-artifacts
   title: Bench repeats and artifacts
-  purpose: Migrate deterministic seed generation and two repeats fed from verified upstream artifacts.
+  purpose: Preserve zero, repeated and absent seeds when migrating a Bench card.
   binding:
     adapter: pytest
     selector: tests/test_verification_compat.py::test_bench_repeats_and_artifacts
   scenario:
     inputs:
       project: compat fixtures in a private workspace
-    action: Migrate deterministic seed generation and two repeats fed from verified upstream artifacts.
+    action: Run the same card with both runners and compare the seed environment, upstream values and reuse receipt.
   criteria:
   - id: contract
-    expected: Migrate deterministic seed generation and two repeats fed from verified upstream artifacts.
+    expected: The seed sequence is 0 and 1. An unseeded step receives an empty value. The reusable producer is reused.
     verification: automated
   failure_meaning: Inspect the recorded evidence and rejection paths for Bench repeats and artifacts.
   limitations:

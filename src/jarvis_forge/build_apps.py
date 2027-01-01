@@ -30,18 +30,24 @@ _LOCKED = ContextVar("forge_app_operation", default=frozenset())
 
 
 @contextmanager
-def locked(scope):
+def locked(scope, *, unfinished="restore"):
+    from . import package_lifecycle, package_operations
     from .scope_locks import lease
 
     with lease(scope):
-        with _locked(scope):
+        with _locked(scope) as first:
+            if first and unfinished != "ignore" and package_lifecycle.interrupted(scope):
+                # App and environment changes read the package state, so it is settled first.
+                with package_operations.locked(scope):
+                    pass
             yield
 
 
 @contextmanager
 def _locked(scope):
+    """Yield whether this is the outermost use of the lock."""
     if str(scope.root) in _LOCKED.get():
-        yield
+        yield False
         return
     with builds.file_lock(
         scope.root / "locks/apps.lock",
@@ -49,7 +55,7 @@ def _locked(scope):
     ):
         token = _LOCKED.set(_LOCKED.get() | {str(scope.root)})
         try:
-            yield
+            yield True
         finally:
             _LOCKED.reset(token)
 

@@ -1118,3 +1118,19 @@ html { scrollbar-gutter: stable; }
 .demo-scenario-card p { color: var(--muted); font-size: .875rem; line-height: 1.5rem; }
 .demo-scenario-card .button { align-self: end; }
 @media(max-width:760px) { .demo-scenario-grid {grid-template-columns:repeat(4,minmax(0,1fr));} .demo-scenario-card {grid-column:span 4;} }
+
+/* Verification records keep the action next to its selection. */
+.record-item {display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;padding:16px 0;overflow-wrap:anywhere}
+.record-item + .record-item {border-top:1px solid var(--line)}
+.record-item p,.record-preview p {margin:4px 0}
+.record-preview {display:grid;gap:14px;overflow-wrap:anywhere;max-height:38vh;overflow:auto}
+.record-preview small {color:var(--muted)}
+@media(max-width:650px){.record-item {grid-template-columns:auto 1fr}.record-item > div {grid-column:1/-1}}
+
+/* Report typography is confined to the reading view. */
+.record-reading {max-inline-size:52rem;margin-inline:auto;overflow-wrap:anywhere}
+.record-reading > section,.record-reading > footer {border-block-start:1px solid var(--line);margin-block-start:1.75rem;padding-block-start:1.5rem}
+.record-reading .reading-meta {display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;font-size:.875rem;color:var(--muted);font-variant-numeric:tabular-nums;margin-block:.75rem}
+.record-reading h2 {font-size:1.25rem;line-height:1.4}
+.record-reading h3 {margin-block-start:1rem;color:var(--accent);font-size:.9375rem}
+.record-reading p {line-height:1.6;margin-block-start:.5rem;white-space:pre-line}

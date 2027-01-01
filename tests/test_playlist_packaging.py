@@ -111,6 +111,7 @@ def test_sdist_and_wheel_resources(tmp_path):
         expected = {static + item["path"] for item in manifest["files"]}
         assert {p for p in packaged if p.startswith(static)} == expected | {static + "asset-manifest.json"}
         assert {dashboard + "demo/v1.html", dashboard + "demo/v2.html"} <= packaged
+        assert "jarvis_forge/verification/plot_layout.yaml" in packaged
         for name, digest in manifest["contract"]["schemas"].items():
             assert hashlib.sha256(wheel.read("jarvis_forge/schemas/" + name)).hexdigest() == digest
         for item in manifest["files"]:

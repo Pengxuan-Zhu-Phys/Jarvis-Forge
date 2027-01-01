@@ -1,0 +1,212 @@
+# Group by ownership. The builder rejects unassigned or multiply assigned node IDs.
+revision: "1.2.0"
+checkout: Jarvis-HEP
+product_suites: [runtime]
+default_plan: acceptance
+description: >
+  This collection pairs the original pytest cases with independent checks of the installed
+  product and the numerical results saved by real scans. The release gate remains separate.
+root: tests
+skip_allow:
+  tests/test_operas_units_gmfit.py::test_gmfit_three_units_through_real_worker_and_database: external GMFit native acceptance is opt-in
+records:
+  installation:
+    title: Installation and versions
+    match:
+      - tests/test_distribution_version.py
+      - tests/test_package_layout.py
+      - tests/test_install_reuse.py
+      - tests/test_environment_requirements.py
+      - tests/test_env_setup.py
+      - tests/test_pytest_slow_filter.py
+      - tests/test_library.py
+  command-line:
+    title: CLI and project creation
+    match:
+      - tests/test_cli.py
+      - tests/test_cli_versions.py
+      - tests/test_cli_scans.py
+      - tests/test_command_parser.py
+      - tests/test_man.py
+      - tests/test_manual_download.py
+      - tests/test_project_tools.py
+      - tests/test_project_samplers.py
+  workflow:
+    title: Tasks and workflows
+    match:
+      - tests/test_task_schema.py
+      - tests/test_task_config_compat.py
+      - tests/test_task_schema_corpus.py
+      - tests/test_task_validation.py
+      - tests/test_variable_names.py
+      - tests/test_nested_yaml_kwargs.py
+      - tests/test_diagnostic_guidance.py
+      - tests/test_check_modules.py
+      - tests/test_workflow_execution_plan.py
+      - tests/test_layer_concurrency.py
+  agent:
+    title: Agent interfaces
+    match:
+      - tests/test_agent_artifacts.py
+      - tests/test_agent_cli.py
+      - tests/test_agent_experience.py
+      - tests/test_agent_inspect.py
+      - tests/test_agent_request.py
+      - tests/test_agent_results.py
+      - tests/test_agent_validation.py
+  physics:
+    title: Physics and Operas
+    match:
+      - tests/test_operas_bridge.py
+      - tests/test_operas_functions.py
+      - tests/test_operas_units.py
+      - tests/test_operas_units_gmfit.py
+      - tests/test_operas_units_resume.py
+      - tests/test_operas_units_runtime.py
+      - tests/test_expression.py
+      - tests/test_nuisance_optimize.py
+      - tests/test_sampling_mapper.py
+      - tests/test_variable_distributions.py
+  calculator:
+    title: Calculators and Portal
+    match:
+      - tests/test_calculator_execution_modes.py
+      - tests/test_calculator_modes.py
+      - tests/test_calculator_resources.py
+      - tests/test_calculator_runtime.py
+      - tests/test_calculator_spec.py
+      - tests/test_io_portal.py
+      - tests/test_file_operation_service.py
+      - tests/test_file_ops.py
+      - tests/test_clone_shadow.py
+      - tests/test_worker_calculator.py
+      - tests/test_worker_pool.py
+  basic:
+    title: Basic Sampling
+    match:
+      - tests/test_samplers_catalog.py
+  adaptive:
+    title: Adaptive Bridson
+    match:
+      - tests/test_adaptive_bridson.py
+  mcmc:
+    title: MCMC
+    match:
+      - tests/test_mcmc_sampler.py
+      - tests/test_ensemble_samplers.py
+  nested:
+    title: Nested sampling
+    match:
+      - tests/test_multinest_sampler.py
+      - tests/test_dynesty_sampler.py
+  sampler-sdk:
+    title: Sampler SDK
+    match:
+      - tests/test_generational_plugin.py
+      - tests/test_generational_plugin_runtime.py
+      - tests/test_plugin_check_layout.py
+      - tests/test_plugin_rejected_tail.py
+      - tests/test_plugin_resume.py
+      - tests/test_plugin_resume_fault_matrix.py
+      - tests/test_plugin_resume_runtime.py
+      - tests/test_plugin_startup_recovery.py
+      - tests/test_sampler_active_registry.py
+      - tests/test_sampler_catalog.py
+      - tests/test_sampler_cli_lifecycle.py
+      - tests/test_sampler_plugins.py
+      - tests/test_sampler_registry_cli.py
+      - tests/test_sampler_registry_report.py
+      - tests/test_sampler_run_preflight.py
+      - tests/test_sampler_sdk.py
+      - tests/test_sampling_public.py
+  diagnostics:
+    title: Scientific diagnostics
+    match:
+      - tests/test_d13_acceptance.py
+      - tests/test_scan_diagnostics.py
+      - tests/test_sampler_telemetry.py
+      - tests/test_flowchart_and_plot_scene.py
+      - tests/test_plot_bridge.py
+  workers:
+    title: Workers and queues
+    match:
+      - tests/test_redis_environment.py
+      - tests/test_redis_notice.py
+      - tests/test_redis_proc_board.py
+      - tests/test_redis_queue.py
+      - tests/test_redis_server.py
+      - tests/test_feedback_return.py
+      - tests/test_feedback_sampler.py
+      - tests/test_terminal_submission.py
+      - tests/test_worker_mvp.py
+      - tests/test_d0_integration.py
+      - tests/test_core_run_distributed.py
+      - tests/test_core_collaborators.py
+      - tests/test_sample_executor.py
+      - tests/test_sample_taskdict.py
+  management:
+    title: Process management
+    match:
+      - tests/test_watchdog_races.py
+      - tests/test_worker_failure.py
+      - tests/test_manager_factory.py
+      - tests/test_manager_packs.py
+      - tests/test_manager_team_cli.py
+      - tests/test_management.py
+      - tests/test_five.py
+      - tests/test_process_cleanup.py
+      - tests/test_invocation.py
+      - tests/test_subprocess_scheduler.py
+      - tests/test_graceful_stop.py
+  archive:
+    title: Archive and HDF5
+    match:
+      - tests/test_archive_access.py
+      - tests/test_archive_backpressure.py
+      - tests/test_archive_delivery.py
+      - tests/test_archive_manager.py
+      - tests/test_archive_memory.py
+      - tests/test_archiver_handoff.py
+      - tests/test_archiver_parity.py
+      - tests/test_convert_hdf5.py
+      - tests/test_sample_bucket.py
+      - tests/test_store_samples.py
+  resume:
+    title: Checkpoints and recovery
+    match:
+      - tests/test_checkpoint_atomic_write.py
+      - tests/test_checkpoint_process.py
+      - tests/test_distributed_resume.py
+      - tests/test_internal_checkpoint.py
+      - tests/test_resume_protocol.py
+      - tests/test_sample_checkpoint.py
+  monitoring:
+    title: Monitoring and logging
+    match:
+      - tests/test_monitor_inflight.py
+      - tests/test_monitor_pacman.py
+      - tests/test_monitor_release_lifecycle.py
+      - tests/test_monitor_resources.py
+      - tests/test_monitor_snapshot.py
+      - tests/test_monitor_source_isolation.py
+      - tests/test_monitor_tui.py
+      - tests/test_progress_heartbeat.py
+      - tests/test_logging_layers.py
+      - tests/test_logging_lifetime.py
+      - tests/test_sampler_logging_contract.py
+      - tests/test_run_outcome.py
+      - tests/test_runtime_finalization.py
+      - tests/test_runtime_metadata.py
+      - tests/test_runtime_read_model.py
+      - tests/test_dashboard_reader.py
+  performance:
+    title: Distributed performance
+    match:
+      - tests/test_distributed_acceptance.py
+  regressions:
+    title: Cross-feature regressions
+    match:
+      - tests/test_hep_review_regressions.py
+      - tests/test_release_2015_regressions.py
+      - tests/test_review_regressions.py
+      - tests/test_sampler_regressions.py

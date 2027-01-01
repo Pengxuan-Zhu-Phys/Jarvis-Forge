@@ -50,7 +50,13 @@ def run_command(target=None, *, cwd, plan=None, cases=None, dry_run=False, no_in
             return _message(2, "resume.conflict", "Resume keeps the frozen plan and selection.")
         from . import queue
         if folder := queue.locate(cwd, resume):
-            return _job_result(queue.inspect(folder, home=home, watch=not detach))
+            try:
+                job = queue.resume(folder, home=home)
+                if job["status"] not in {"uncertain", "rejected", "submitting"} and not detach:
+                    job = queue.inspect(folder, home=home, watch=True)
+                return _job_result(job)
+            except (ForgeError, OSError) as exc:
+                return _message(1, "resume.failed", str(exc))
         if detach:
             return _message(2, "resume.conflict", "Only a scheduled job can be detached.")
         return _resume(cwd=cwd, resume=resume, no_install=no_install, home=home)
@@ -283,23 +289,6 @@ def install_command(target=None, *, cwd, plan=None, cases=None, dry_run=False, n
                     home=home, profile=profile, env=env, prepare_only=True, inputs_only=inputs_only, executor=executor)
 
 
-def _run_local(draft, **kwargs):
-    # Keep workers alive long enough to stop each child process group and seal evidence.
-    import signal
-    import threading
-    if threading.current_thread() is not threading.main_thread():
-        return run_compiled(draft, **kwargs)
-    cancelled = threading.Event()
-    previous = signal.signal(signal.SIGINT, lambda *_: cancelled.set())
-    try:
-        result = run_compiled(draft, cancel=cancelled, **kwargs)
-        if cancelled.is_set() and result["summary"]["status"] not in {"cancelled", "interrupted"}:
-            raise KeyboardInterrupt
-        return result
-    finally:
-        signal.signal(signal.SIGINT, previous)
-
-
 def _execute(target, *, cwd, plan, dry_run, no_install, cases=None, progress=None, prepare_only=False, inputs_only=False,
              executor=None, detach=False, redo=False,
              home=None, profile=None, env=None, inventory=None) -> dict:
@@ -343,10 +332,10 @@ def _execute(target, *, cwd, plan, dry_run, no_install, cases=None, progress=Non
             if spec["kind"] == "slurm":
                 job = queue.submit(home, found.root, draft, spec, public, runtimes, redo=redo)
             else:
-                result = _run_local(draft, project=found.root, plan=plan, runtimes=runtimes, force=redo, home=home,
+                result = run_compiled(draft, project=found.root, plan=plan, runtimes=runtimes, force=redo, home=home,
                                       parent=found.root / ".jforge" / "runs")
         if spec["kind"] == "slurm":
-            if not detach:
+            if not detach and job["status"] in {"queued", "running"}:
                 job = queue.inspect(queue.locate(found.root, job["job_id"]), home=home, watch=True)
             return _job_result(job)
     except (ForgeError, OSError) as exc:
@@ -369,6 +358,7 @@ def _execute(target, *, cwd, plan, dry_run, no_install, cases=None, progress=Non
         "summary": result.get("summary"),
         "records": _result_records(result),
         "failures": failure_details(result, directory),
+        **_continuation(result),
     }
     if (directory / "comparison.json").is_file():
         from .references import _read
@@ -406,6 +396,7 @@ def _resume(*, cwd, resume, no_install, home=None) -> dict:
         result = resume_run(directory, project=root, home=home)
     except VerificationError as exc:
         return _error(exc, 1 if exc.diagnostics[0].code.startswith("identity.") else _usage_code(exc.diagnostics[0].code))
+    directory = Path(result["directory"])
     status = result.get("summary", {}).get("status", "failed")
     code = 130 if status in {"cancelled", "interrupted"} else 0 if status in {"passed", "reported"} else 1
     return {"exit": code, "payload": {
@@ -413,11 +404,22 @@ def _resume(*, cwd, resume, no_install, home=None) -> dict:
         "status": status,
         "accepted": False,
         "resumed": bool(result.get("resumed")),
+        **({"resumed_from": result["resumed_from"]} if "resumed_from" in result else {}),
+        **_continuation(result),
         "failures": failure_details(result, directory),
         "directory": directory.name,
         "install": False if no_install else None,
         "summary": result.get("summary"),
     }}
+
+
+def _continuation(result):
+    """Name the command that continues a cancelled record."""
+    environment = result.get("environment") or {}  # A playlist has none. Its members continue separately.
+    if result["summary"]["status"] != "cancelled" or environment.get("status") != "verified" or environment.get("executor"):
+        return {}
+    return {"error": {"type": "VerificationFailed", "message": "The run was cancelled.",
+                      "hint": f"Continue with jforge run --resume {result['run_id']}."}}
 
 
 def _target(target, cwd):

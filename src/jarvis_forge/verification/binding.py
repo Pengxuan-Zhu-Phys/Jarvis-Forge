@@ -23,6 +23,7 @@ from .identity import canonical, digest_text, file_digest, seal
 from .layout import attempt_name
 from .modules.registry import Registry
 from .paths import contained
+from .plan_links import module_timeouts
 
 
 def prepare(draft: dict, project: Path, *, cancelled=False, runtime=None, executor=None) -> dict:
@@ -106,9 +107,13 @@ def _unsupported(draft, *, managed=False, executor="local"):
 
 def freeze(draft: dict, prepared: dict, implementations: dict) -> dict:
     """Seal the execution plan. ``implementations`` records each leaf implementation."""
+    # Older v1 archives predate frozen budgets. Keep their original projection readable.
+    default = prepared.get("timeout_default_seconds")
+    budgets = module_timeouts(draft, default) if default is not None else {}
     modules = []
     for index, node in enumerate(draft["nodes"], 1):
         module = {
+            **budgets.get(node["path"], {}),
             "directory": attempt_name(index),
             "instance": node["path"],
             "call": node["path"].split("@", 1)[0],
@@ -154,6 +159,8 @@ def freeze(draft: dict, prepared: dict, implementations: dict) -> dict:
         "draft": draft,
         "environment": prepared["environment"],
     }
+    if default is not None:
+        body["timeout_default_seconds"] = default
     if prepared.get("references"):
         body["references"] = prepared["references"]
         if prepared.get("reference_values"):
@@ -430,13 +437,15 @@ def _bind_resource(resource: dict, project: Path) -> dict:
     return {**body, "status": "verified", "digest": digest, "artifact": artifact}
 
 
-def _content_identity(path: Path, kind: str) -> tuple[str, int]:
+def _content_identity(path: Path, kind: str, *, links=None) -> tuple[str, int]:
     if kind == "file":
         return file_digest(path), path.stat().st_size
     rows = []
     total = 0
     for item in sorted(path.rglob("*")):
         if item.is_symlink():
+            if links and item.relative_to(path).as_posix() in links:
+                continue  # Calculator already verified the private link map.
             raise OSError(f"symlink in resource tree: {item}")
         if not item.is_file():
             continue

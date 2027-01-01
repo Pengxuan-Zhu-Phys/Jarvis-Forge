@@ -1,0 +1,355 @@
+revision: "3"
+title: Jarvis-HEP
+labels:
+  count: Archived points
+  unmatched: Missing or extra points
+  max_distance: Largest displacement
+  duplicates: Duplicate points
+  outside: Outside unit square
+  max_error: Largest absolute error
+  checks: Values checked
+  shortfall: Missing points below minimum
+  radius_deficit: Radius violation
+  min_distance: Closest pair
+description: >
+  These checks exercise an installed distribution. Each record describes one independent
+  experiment. The original pytest suite and release checks run separately.
+records:
+  hep-basic:
+    title: Basic Sampling
+    description: >
+      Two workers scan the unit square with private Redis. The checks reopen HDF5, match
+      the points without relying on worker order and independently evaluate every saved value.
+    cases:
+      tests/test_samplers_catalog.py::BridsonAlgorithmTests::test_bridson_sampling_seeded_point_count:
+        method: "Generate two unit-square point sets with seed 7, radius 0.35 and 30 attempts."
+        criterion: "Both arrays must match exactly. Each must contain at least four rows and two columns."
+      tests/test_samplers_catalog.py::BridsonAlgorithmTests::test_neighborhood_axis_fix_does_not_raise_in_2d:
+        method: "Sample a two-dimensional square using seed 0, radius 0.2 and ten attempts."
+        criterion: "The neighbourhood lookup must finish without an axis error and return at least one point."
+      tests/test_samplers_catalog.py::SelectionExpressionCacheTests::test_selection_expression_compiles_once_for_repeated_points:
+        method: "Evaluate the same selection expression on 100 points."
+        criterion: "All decisions must be Boolean. Expect one cache miss and 99 hits."
+      tests/test_samplers_catalog.py::DistributorDispatchTests::test_distributor_resolves_stateless_samplers:
+        method: "Ask the distributor for Bridson, Grid, Random and CSV."
+        criterion: "Every dispatch must resolve to the requested sampler."
+      tests/test_samplers_catalog.py::DistributorDispatchTests::test_register_new_sampler_without_editing_set_method:
+        method: "Register UnitDummy, query resume support, then remove the registration."
+        criterion: "The temporary sampler must resolve, advertise resume support and become unavailable after removal."
+      tests/test_samplers_catalog.py::DistributorDispatchTests::test_unknown_method_lists_available:
+        method: "Request the misspelled method Dynestyy."
+        criterion: "The error must name the invalid input and list valid alternatives including Bridson and Dynesty."
+      tests/test_samplers_catalog.py::GridAlgorithmTests::test_coordinate_order_matches_clipped_linspace:
+        method: "Compare axes of length 3, 1, 7 and 50 with a clipped Cartesian product."
+        criterion: "Every coordinate and its order must match. A single-site axis must use 0.5."
+      tests/test_samplers_catalog.py::GridAlgorithmTests::test_grid_sampling_cartesian_product_size:
+        method: "Build a grid with no axes and another with two and three sites."
+        criterion: "The returned shapes must be (1, 0) and (6, 2)."
+      tests/test_samplers_catalog.py::GridAlgorithmTests::test_grid_sampling_clips_endpoints_for_transforms:
+        method: "Inspect the endpoints of a three-site grid."
+        criterion: "The first coordinate must exceed zero. The last must not exceed one minus machine epsilon."
+      tests/test_samplers_catalog.py::GridSamplerUnitTests::test_check_and_resume_seek_without_allocating_grid_or_axes:
+        method: "Seek through a trillion-site grid and restore the final position without materialising its axes."
+        criterion: "The budget and final UUID must agree. After the last point, no proposal may remain."
+      tests/test_samplers_catalog.py::GridSamplerUnitTests::test_checkpoint_roundtrip_restores_grid_cursor:
+        method: "Save a Grid cursor and restore it into another sampler."
+        criterion: "The next UUID and coordinate array must be identical to the uninterrupted sequence."
+      tests/test_samplers_catalog.py::GridSamplerUnitTests::test_grid_requires_num_per_variable:
+        method: "Configure a Grid variable without its required site count."
+        criterion: "Validation must raise ValueError and identify parameters.num."
+      tests/test_samplers_catalog.py::GridSamplerUnitTests::test_grid_submit_progress_logs_permille_heartbeats:
+        method: "Advance half of a 100-point scan while capturing progress messages."
+        criterion: "At least two informational updates must appear, starting at zero. Warnings must not carry progress."
+      tests/test_samplers_catalog.py::GridSamplerUnitTests::test_stateless_samples_have_contiguous_logical_indices:
+        method: "Request two consecutive samples and derive their identifiers independently."
+        criterion: "The logical indices must be 0 then 1, with matching UUIDs."
+      tests/test_samplers_catalog.py::BridsonSamplerUnitTests::test_batch_size_uses_normalized_runtime_default:
+        method: "Configure the sampler with its normalised runtime defaults."
+        criterion: "Batch size must be 256 and the maximum number of outstanding tasks must be two."
+      tests/test_samplers_catalog.py::BridsonSamplerUnitTests::test_bridson_seed_zero_resume_restores_coordinates:
+        method: "Restore a seeded Bridson sequence after its first proposal."
+        criterion: "The next UUID and index must match. Check coordinates with absolute tolerance 1e-12."
+      tests/test_samplers_catalog.py::BridsonSamplerUnitTests::test_checkpoint_roundtrip_restores_grid_cursor:
+        method: "Restore a saved Bridson point-set cursor in a fresh instance."
+        criterion: "Require exactly the same next UUID and coordinates."
+      tests/test_samplers_catalog.py::BridsonSamplerUnitTests::test_format_duration_matches_v1_shape:
+        method: "Format elapsed times of 0 and 0.192 seconds."
+        criterion: "Use two-digit hours, minutes and seconds with three fractional digits. Zero must start at 00:00:00."
+      tests/test_samplers_catalog.py::BridsonSamplerUnitTests::test_max_inflight_backpressure_limits_outstanding_tasks:
+        method: "Run four tasks through a queue with two outstanding slots."
+        criterion: "At most two tasks may be pending. All four must complete and the unfinished set must be empty."
+      tests/test_samplers_catalog.py::BridsonSamplerUnitTests::test_random_seed_zero_is_deterministic_across_fresh_inits:
+        method: "Initialise two five-point Random scans with seed 0 and compare the first three draws."
+        criterion: "Each coordinate pair must agree within the test tolerance, including seed zero."
+      tests/test_samplers_catalog.py::BridsonSamplerUnitTests::test_submit_progress_heartbeat_logs_permille:
+        method: "Advance half of a Bridson point set with at least 20 sites."
+        criterion: "Progress must start at zero and update at least twice at informational level."
+      tests/test_samplers_catalog.py::RandomSamplerProgressTests::test_logs_each_permille_as_info:
+        method: "Capture the first ten submissions of a 1,000-point Random scan."
+        criterion: "Informational messages must cover each step from 0 to 10 per thousand, without a progress warning."
+      tests/test_samplers_catalog.py::StatelessDistributedRunTests::test_bridson_yaml_end_to_end_via_core_run:
+        method: "Execute the Bridson YAML with the distributed core and plotting enabled."
+        criterion: "Require a nonempty archive, one record per completed sample, x, y and LogL_Z fields, and a rendered plot."
+      tests/test_samplers_catalog.py::StatelessDistributedRunTests::test_csv_yaml_end_to_end_via_core_run:
+        method: "Execute the CSV fixture with the distributed core and reopen HDF5."
+        criterion: "All ten rows must be archived and expose x, y and LogL_Z."
+      tests/test_samplers_catalog.py::StatelessDistributedRunTests::test_grid_yaml_end_to_end_via_core_run:
+        method: "Execute the Grid fixture with the distributed core and reopen HDF5."
+        criterion: "All nine points must be archived and expose x, y and LogL_Z."
+      tests/test_samplers_catalog.py::StatelessDistributedRunTests::test_random_seeded_proposals_are_reproducible:
+        method: "Initialise two Random samplers with seed 99 and request four proposals each."
+        criterion: "The two coordinate sequences must be identical in order and value."
+      tests/test_samplers_catalog.py::StatelessDistributedRunTests::test_random_yaml_end_to_end_via_core_run:
+        method: "Execute the Random fixture with the distributed core and reopen HDF5."
+        criterion: "All six points must be archived and expose x, y and LogL_Z."
+      tests/test_samplers_catalog.py::StatelessDistributedRunTests::test_v1_shaped_bridson_operas_yaml_end_to_end:
+        method: "Run the legacy Bridson and Operas configuration through the current core."
+        criterion: "Require Redis mode, a nonempty complete archive and the xx, yy, z, LogL_Z and LogL fields."
+      tests/test_samplers_catalog.py::CheckpointScalingTests::test_random_checkpoint_payload_is_constant_after_twenty_thousand_samples:
+        method: "Compare checkpoint payloads before and after 20,000 samples."
+        criterion: "Size must change by less than 1,024 bytes. No per-sample lookup tables may be retained."
+      tests/test_samplers_catalog.py::CheckpointScalingTests::test_random_export_import_restores_the_seeded_generator:
+        method: "Export and restore the generator for a ten-point scan with seed 123."
+        criterion: "The next sample index and coordinate array must match exactly."
+      grid:
+        title: Recover all nine lattice sites
+        section: Grid
+        method: Set three flat coordinates on each axis, seed 0 and batch size 3. Pair the sorted archive with the Cartesian product of 0, 0.5 and 1.
+        criterion: All nine sites must be unique and inside the square. Endpoint clipping may shift a site by at most 1e-8.
+      random:
+        title: Reproduce seeded proposals
+        section: Random
+        method: Draw six points with seed 11, two per batch. Regenerate a six-by-two array with NumPy default_rng and match the sorted pairs.
+        criterion: No missing, duplicated or out-of-bounds points. Each displacement must be at most 1e-12.
+        note: This checks deterministic replay for one seed. It does not test uniformity across seeds.
+      csv:
+        title: Preserve the supplied coordinate pairs
+        section: CSV
+        method: >
+          Read x and y in batches of three from five CSV rows with UUIDs. The inputs are
+          (0.125, 0.875), (0.75, 0.25), (0.375, 0.625), (0.5, 0.75) and (0.875, 0.125).
+        criterion: Every input pair must occur once within 1e-12. Swapping columns or dropping a row fails the test.
+      bridson:
+        title: Respect the exclusion radius
+        section: Bridson
+        method: Use radius 0.35, seed 42, 30 attempts and batches of four. Measure the distance between every pair of archived positions.
+        criterion: Require at least four unique points inside the square. The minimum distance may fall short of 0.35 by at most 1e-7.
+      grid-physics:
+        title: Verify Grid observables against Eggbox
+        section: Grid
+        method: Recalculate (sin(x) cos(y) + 2)^5 at each saved point. Test z, LogL_Z and total LogL against the same analytical value.
+        criterion: Every absolute residual must be at most 1e-10.
+        step: grid
+        metrics: {Jarvis-HEP: /value/version, Samples: /value/samples}
+        series: {rows: Samples, x: x, y: y, expected: theory, actual: z, error: max_error}
+      random-physics:
+        title: Verify Random observables against Eggbox
+        section: Random
+        method: Recalculate (sin(x) cos(y) + 2)^5 at each saved point. Test z, LogL_Z and total LogL against the same analytical value.
+        criterion: Every absolute residual must be at most 1e-10.
+        step: random
+        metrics: {Jarvis-HEP: /value/version, Samples: /value/samples}
+        series: {rows: Samples, x: x, y: y, expected: theory, actual: z, error: max_error}
+      csv-physics:
+        title: Verify CSV observables against Eggbox
+        section: CSV
+        method: Recalculate (sin(x) cos(y) + 2)^5 at each saved point. Test z, LogL_Z and total LogL against the same analytical value.
+        criterion: Every absolute residual must be at most 1e-10.
+        step: csv
+        metrics: {Jarvis-HEP: /value/version, Samples: /value/samples}
+        series: {rows: Samples, x: x, y: y, expected: theory, actual: z, error: max_error}
+      bridson-physics:
+        title: Verify Bridson observables against Eggbox
+        section: Bridson
+        method: Recalculate (sin(x) cos(y) + 2)^5 at each saved point. Test z, LogL_Z and total LogL against the same analytical value.
+        criterion: Every absolute residual must be at most 1e-10.
+        step: bridson
+        metrics: {Jarvis-HEP: /value/version, Samples: /value/samples}
+        series: {rows: Samples, x: x, y: y, expected: theory, actual: z, error: max_error}
+  hep-cli:
+    title: Command line
+    description: >
+      Do users and scripts reach the same installation? These tests compare the CLI with
+      Python package metadata, then check how the command responds to valid and invalid input.
+    cases:
+      version:
+        observed: The CLI reported {Package} {CLI version} with success = {Success flag}.
+        title: Identify the installed version
+        method: Run Jarvis --version --json and compare the version field with importlib.metadata for Jarvis-HEP.
+        criterion: The response must identify Jarvis-HEP, report success and match both version 2.1.6 and the installed distribution.
+        step: document
+        metrics: {Package: /value/name, CLI version: /value/version, Success flag: /value/ok}
+      help:
+        observed: The command exited with code {Exit code} and printed {Characters} characters. It opened with “{First line}”.
+        title: Request help
+        method: Run Jarvis --help without a project and inspect standard output.
+        criterion: Help must exit with code 0 and print at least 20 characters. The length check does not assess the wording.
+        step: help
+        metrics:
+          First line: {path: /stdout, reduce: first_line}
+          Characters: {path: /stdout, reduce: count}
+          Exit code: /exit
+      invalid:
+        observed: Jarvis exited with code {Exit code} and printed “{Diagnostic}”
+        title: Reject an unknown command
+        method: Pass the deliberately invalid command __unknown__ to Jarvis and capture its diagnostic.
+        criterion: Exit code 2 signals a command-line error. A successful exit would conceal the mistake from scripts.
+        step: reject
+        metrics:
+          Diagnostic: {path: /stderr, reduce: first_line}
+          Exit code: /exit
+  hep-sampling:
+    title: Sampling geometry
+    description: >
+      The adaptive Bridson sampler needs points strictly inside its domain and proposals
+      inside a prescribed neighbourhood. A single seeded run supplies both checks.
+    cases:
+      clip:
+        observed: The returned point was ({Returned x}, {Returned y}).
+        title: Clip a point outside the unit square
+        method: Send the point (-1, 2) to clip_unit_cube. The two coordinates test opposite boundaries.
+        criterion: Both returned coordinates must be strictly greater than 0 and strictly less than 1.
+        step: bounds
+        metrics: {Returned x: /value/0, Returned y: /value/1}
+        note: Full precision matters here. Rounding either coordinate to the nearest boundary would obscure the check.
+      ball:
+        observed: Across {Distances measured} proposals, the distance ranged from {Smallest distance} to {Largest distance}.
+        title: Check the radius of 20 proposals
+        method: With NumPy seed 1, draw 20 points around (0.5, 0.5) and measure their Euclidean distances from the centre.
+        criterion: Exactly 20 distances must lie between 0 and 0.100000001, inclusive. The requested radius is 0.1 with tolerance 1e-9.
+        step: radius
+        metrics:
+          Distances measured: {path: /value, reduce: count}
+          Smallest distance: {path: /value, reduce: min}
+          Largest distance: {path: /value, reduce: max}
+        note: This checks the distance bound. It does not test the uniformity of the sampling distribution.
+  hep-feedback:
+    title: Worker feedback
+    description: >
+      A worker can finish a calculation while its completion message is still in transit.
+      This experiment checks what the worker acknowledges if the feedback channel fails
+      after the result has been submitted.
+    cases:
+      feedback:
+        observed: The queue recorded “{First event}” followed by “{Second event}”. The caller received “{Error received by caller}”. The worker returned acknowledgement = {Acknowledged}.
+        title: Lose feedback after submitting a result
+        method: >
+          Enable completion feedback and give the worker sample A, index 7. A test queue records submission,
+          then raises a connection error when the worker tries to publish feedback. Capture the event order
+          and read the worker's acknowledgement flag after the exception.
+        criterion: >
+          Result submission must happen first. Publication must then be attempted and the connection
+          error must reach the caller. The worker must leave the sample unacknowledged.
+        step: read
+        metrics:
+          First event: /result/events/0
+          Second event: /result/events/1
+          Error received by caller: /result/events/2
+          Acknowledged: /result/ack
+        note: >
+          The distinction matters for recovery. An acknowledgement at this point would mark the work
+          complete before feedback arrived. This fault injection tests the worker decision in isolation.
+          It does not exercise a live Redis outage or a subsequent retry.
+  hep-runtime:
+    title: Scientific runtime
+    description: >
+      Can the installed software execute a scan and preserve its numerical results? The checks
+      cover the Python environment, input validation, worker scheduling, HDF5 output and recovery.
+    cases:
+      distribution:
+        observed: The environment contained Jarvis-HEP {Jarvis-HEP}, Sampler {Sampler}, Operas {Operas}, PLOT {PLOT} and Portal {Portal}. Editable installation = {Editable install}.
+        title: Identify the installed software
+        method: Compare package metadata, import paths and the Jarvis executable. Simulate a missing dependency in each version lookup.
+        criterion: Python and the CLI must share a prefix. Runtime and distribution versions must agree. Each unavailable package must be reported independently.
+        artifact: outputs/distribution.json
+        metrics:
+          Jarvis-HEP: /versions/Jarvis-HEP
+          Sampler: /versions/Jarvis-HEP-Sampler
+          Operas: /versions/Jarvis-Operas
+          PLOT: /versions/Jarvis-PLOT
+          Portal: /versions/Jarvis-HEP-Portal
+          Editable install: /editable
+      aliases:
+        observed: Sampling.bridson loaded {Sampling.bridson resolves to}, Module.calculator loaded {Module.calculator resolves to} and contracts.methods loaded {contracts.methods resolves to}.
+        title: Load historical import paths
+        method: Import three modules by both their old names and their current Python package names.
+        criterion: Each alias must return the same module object and preserve the canonical import specification.
+        artifact: outputs/aliases.json
+        metrics:
+          Sampling.bridson resolves to: /Sampling.bridson
+          Module.calculator resolves to: /Module.calculator
+          contracts.methods resolves to: /contracts.methods
+      sdk:
+        observed: The installed sampler was {Installed version}. The SDK required {Required version}.
+        section: Input and execution
+        title: Enforce the sampler interface
+        method: Read the installed sampler, simulate versions on both sides of the minimum and inject host contract 0.
+        criterion: Accept 1.2.2 and 1.3.0. Reject 1.2.1, the 1.2.2 release candidate and the incompatible host contract.
+        artifact: outputs/sdk.json
+        metrics: {Required version: /required, Installed version: /installed}
+      schema:
+        observed: The validator reported “{Validator response}”.
+        section: Input and execution
+        title: Diagnose an unexpected sampling option
+        method: Validate a working Grid card, then insert UnexpectedField into the Sampling section.
+        criterion: The original card must pass. The modified card must be rejected at Sampling and identify the unexpected key.
+        artifact: outputs/schema.json
+        metrics: {Validator response: /rejected/0}
+      scheduler:
+        observed: Timeout while queued = {Queued job timed out}. Timeout while running = {Running job timed out}. Queue recovery = {Queue recovered}.
+        section: Input and execution
+        title: Recover after two types of timeout
+        method: Occupy a single-worker queue, time out a waiting writer, then stop a running child and submit a final job.
+        criterion: The writer must never execute. The child must stop, the next job must finish and no child process may remain active.
+        artifact: outputs/scheduler.json
+        metrics: {Queued job timed out: /queued_timeout, Running job timed out: /running_timeout, Queue recovered: /queue_recovered}
+      bridson:
+        observed: Archived {Archived samples} samples and rendered {Rendered files} files. The largest absolute error was {Largest absolute error}.
+        section: Numerical scans
+        title: Keep Bridson points separated
+        method: Sample the unit square with seed 42 and exclusion radius 0.35. Check every pair of points and require a sample plot.
+        criterion: At least four distinct points must be present. Every pair must be at least 0.35 apart within 1e-7.
+        artifact: outputs/bridson.json
+        metrics: {Archived samples: /count, Largest absolute error: /max_absolute_error, Rendered files: {path: /plots, reduce: count}}
+        note: >
+          For each scan, reopen HDF5 and recompute (sin(x) cos(y) + 2)^5 for every point.
+          Compare z, LogL_Z and LogL with relative tolerance 1e-10 and absolute tolerance 1e-12.
+          Check that submitted, completed and archived counts agree and that coordinates are unique.
+      grid:
+        observed: The archive held {Archived samples} grid points. The largest absolute error was {Largest absolute error}.
+        section: Numerical scans
+        title: Recover a complete lattice
+        method: Scan both coordinates at 0, 0.5 and 1. Compare HDF5 with the nine reference points.
+        criterion: Each of the nine positions must have a neighbour within 1e-8. No duplicate coordinates are allowed.
+        artifact: outputs/grid.json
+        metrics: {Archived samples: /count, Largest absolute error: /max_absolute_error}
+      random:
+        observed: The archive held {Archived samples} proposals. The largest absolute error was {Largest absolute error}.
+        section: Numerical scans
+        title: Reproduce seeded proposals
+        method: Sort the archived points and the NumPy reference sequence generated with seed 11.
+        criterion: Match all six proposals at absolute tolerance 1e-12 and zero relative tolerance.
+        artifact: outputs/random.json
+        metrics: {Archived samples: /count, Largest absolute error: /max_absolute_error}
+      scaling:
+        observed: For {Samples per trial} samples per trial, throughput was {One worker (samples/s)} samples/s with one worker and {Two workers (samples/s)} with two. The measured speedup was {Observed speedup} against a minimum of {Required speedup}.
+        section: Throughput and recovery
+        title: Compare one and two workers
+        method: Run an I/O-bound task with one and then two workers. Warm up each worker and time the same 16-sample workload in both trials.
+        criterion: The ratio of two-worker to one-worker throughput must reach 1.25. All measured and warm-up results must be archived.
+        artifact: outputs/scaling.json
+        metrics:
+          Samples per trial: /gates/worker_scaling/workers_1/sample_count
+          One worker (samples/s): /gates/worker_scaling/workers_1/samples_per_sec
+          Two workers (samples/s): /gates/worker_scaling/workers_2/samples_per_sec
+          Required speedup: /gates/worker_scaling/min_required_ratio
+          Observed speedup: /gates/worker_scaling/speedup_ratio
+        note: Throughput depends on the host and its load. This experiment measures this workload on this machine.
+      resume:
+        observed: Before interruption, {Before restart} of {Budget} samples were present. After recovery there were {Recovered} samples, of which {Matched} matched the reference.
+        section: Throughput and recovery
+        title: Recover an interrupted scan
+        method: Run a reference scan, interrupt a second scan, then resume it from its SQLite checkpoint. Compare the recovered samples with the uninterrupted run.
+        criterion: The interrupted run must contain a partial result. All 256 samples must match the reference after recovery and preserve the original subset.
+        artifact: outputs/resume.json
+        metrics: {Budget: /budget, Before restart: /before_resume, Recovered: /recovered, Matched: /matched}

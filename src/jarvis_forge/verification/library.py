@@ -48,11 +48,13 @@ def step_results(directory, result, *, step=None, capability=None):
                                                 if k in outputs}}
 
 
-def history(cwd, *, record=None, plan=None, case=None, item=None, step=None):
+def history(cwd, *, record=None, plan=None, case=None, item=None, step=None, home=None):
+    from .case_history import measurements, publish
     root = project_root(cwd)
     if root is None:
         raise ForgeError("Run history from a verification project.")
     found = []
+    verified = []
     for entry in list_runs(cwd):
         if not entry.get("record_path") or (record is not None and record != entry["record"]):
             continue
@@ -67,6 +69,8 @@ def history(cwd, *, record=None, plan=None, case=None, item=None, step=None):
         except VerificationError as exc:
             found.append({**row, "valid": False, "status": "unverified", "reason": str(exc)})
             continue
+        if home is not None and record is None and plan is None:
+            verified.append(((folder / entry["directory"]).relative_to(root).as_posix(), body))
         cases = _cases(body, case, item)
         if not cases:
             continue
@@ -76,12 +80,17 @@ def history(cwd, *, record=None, plan=None, case=None, item=None, step=None):
             if not row["steps"]:
                 continue
         if case or item:
-            row["measurements"] = [
-                {"case": c["case"], "variant": c["variant"], "verdict": c["verdict"],
-                 "observations": {name: obs for name, obs in c["observations"].items()
-                                  if item is None or item == name}}
-                for c in cases]
+            row["measurements"] = measurements(cases, item)
         found.append(row)
+    if home is not None and record is None and plan is None and (root / "jarvis.forge.yaml").is_file():
+        from .playlists import state_root
+        import sqlite3
+        try:
+            directory = state_root(home, {"path": str(root.resolve() / "jarvis.forge.yaml")}, True)
+            publish(directory, root, verified)
+        except (OSError, sqlite3.Error):
+            # A read-only controller still supports verified archive queries.
+            pass
     return found
 
 
@@ -90,9 +99,28 @@ def report(cwd, identifier, *, case=None):
         path = find_run(cwd, identifier)
         if path is None:
             raise ForgeError(f"No verification run {identifier!r}.")
-        body = read_result(path)
+        children = {}
+        body = read_result(path, children=children)
     except VerificationError as exc:
         raise ForgeError(str(exc)) from exc
+    if "members" in body:
+        if case is not None:
+            raise ForgeError("Select a record run id from the playlist to filter by case.")
+        # Keep the frozen order, including members that never started. Never
+        # substitute the latest successful run of a similarly named record.
+        members = []
+        for entry in body["members"]:
+            member = dict(entry)
+            if "run_id" in entry:
+                member["report"] = _record_report(children[entry["result"]])
+            members.append(member)
+        return {"schema": "jforge.playlist-report/1", "run_id": body["run_id"],
+                "source_digest": body["digest"], "context": {**body["playlist"], "plan": body["plan"]},
+                "run_summary": body["summary"], "filter": None, "members": members}
+    return _record_report(body, case)
+
+
+def _record_report(body, case=None):
     selected = _cases(body, case)
     if not selected:
         raise ForgeError(f"This record has no case {case!r}.")
@@ -103,6 +131,18 @@ def report(cwd, identifier, *, case=None):
 
 
 def _rows(view):
+    if "members" in view:
+        yield ("Record", "Run", "Status", "Case", "Variant", "Execution", "Verdict", "Item", "Value", "Unit", "Error")
+        for member in view["members"]:
+            prefix = (member.get("name") or member["card"], member.get("run_id", ""), member["status"])
+            if "report" not in member:
+                yield (*prefix, *("",) * 7, json.dumps(member.get("diagnostics", [])))
+                continue
+            rows = _rows(member["report"])
+            next(rows)
+            for row in rows:
+                yield (*prefix, *row)
+        return
     yield ("Case", "Variant", "Execution", "Verdict", "Item", "Value", "Unit", "Error")
     for row in view["cases"]:
         for name, measurement in row["observations"].items() or [("", {})]:
@@ -123,7 +163,8 @@ def render(view, fmt):
         raise ForgeError("Choose --format json, md or csv.")
     def escape(value):
         return html.escape(str(value)).replace("|", "&#124;").replace("\r", "").replace("\n", "<br>")
-    lines = [f"# {escape(view['context']['record'])}", "", f"Run {escape(view['run_id'])}", ""]
+    context = view["context"]
+    lines = [f"# {escape(context.get('record') or context.get('name'))}", "", f"Run {escape(view['run_id'])}", ""]
     for index, row in enumerate(_rows(view)):
         lines.append("| " + " | ".join(map(escape, row)) + " |")
         if not index:

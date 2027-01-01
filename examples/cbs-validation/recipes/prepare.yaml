@@ -1,0 +1,22 @@
+kind: calculator
+name: prepare
+revision: "1"
+tools: {generator: {capability: command}}
+inputs:
+  model: {type: artifact, kind: tree}
+  card: {type: artifact, kind: file}
+
+steps:
+  - id: prepare
+    reuse: true
+    input:
+      - {name: model, kind: tree, source: "${inputs.model}", path: models, writable: true}
+      - {name: process_card, kind: file, source: "${inputs.card}", path: proc_card.dat}
+    command:
+      - {tool: generator, cwd: ., argv: [proc_card.dat]}
+    output:
+      - {name: process, kind: tree, path: PROC, links: internal, require: [Cards, bin/generate_events, SubProcesses]}
+
+outputs:
+  process: "${steps.prepare.output.process.file}"
+  process_card: "${steps.prepare.input.process_card.file}"

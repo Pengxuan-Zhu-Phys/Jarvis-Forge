@@ -4,10 +4,19 @@
 
 ### Added
 
+- Import read-only Calculator inputs with `command: []`. Large Portal reads run in isolated processes within the existing concurrency limit.
+- Reuse archived event samples, check weighted file and process totals against the analysis output, and compare signal regions, cut paths and binned distributions with declared references. Export a Jarvis-PLOT report from frozen receipts.
+- Pin the CBS build to a versioned snapshot of the upstream Colliderbit-solo-development-preset branch. Keep the existing GAMBIT build tree intact.
+
 - Import a Calculator recipe from a record. Run ordered commands with separate working directories, environments, streams and time limits. Each step records its own evidence and can reuse verified outputs across runs.
 - Calculator integrations can validate scientific file bindings against Portal V2, use private templates and require named results. Numeric inputs support arithmetic and approved Jarvis-Operas functions by their full names.
 - Pass nested lists and dictionaries as record parameters. Select typed values by key and index in parameters, static composite inputs and `foreach` items.
 - Run a module once per static input with `foreach` and gather its outputs in declaration order with `${call[*].port}`. Independent members can reuse verified results after a sibling fails.
+- `jforge playlist cancel JOB --abandon` and `jforge bench cancel RUN_ID --yes --abandon` close a submission or job that Slurm cannot confirm. The run keeps a record of it, and a worker that arrives later cannot write.
+- Track each selected pytest parameter instance as a case with its original assertions, outcome and timing. The Jarvis-HEP source shelf includes the complete pytest inventory alongside the installed-product checks.
+- Compare observations with versioned expectations and review earlier runs in case reports. Basic Sampling checks four samplers against saved HDF5 data and plots per-point residuals. Project history rebuilds a local SQLite index from verified evidence.
+- Play individual records from a project shelf. Each record has its own readable report and Jarvis-PLOT PDF with test methods, expectations, observations and timing. Playlist jobs link to the original record reports.
+- Export a checked playlist with `jforge show RUN_ID --report`. Project report templates can present criteria and measurements from archived JSON outputs while keeping the execution scope unchanged.
 - Use `jforge --config FILE` to load a command, arguments and options from YAML. Explicit command-line options override the file. Configured runs retain the effective parameters and file digest for review.
 - `profile list` and `profile current` expose the existing profile inventory and saved selection. Test and benchmark commands accept `--plan` alongside their existing plan selectors. Test and playlist runs accept `--redo`. Benchmark runs accept `--no-install`.
 - Full checker plans can travel with a verified source archive and their declared external fixtures. The HEP example checks both the project and the original checker receipts for acceptance and release.
@@ -16,6 +25,32 @@
 - The independent Jarvis-HEP project now checks packaging, sampler compatibility, task validation, subprocess timeouts, numerical scans, plot generation, interrupted runs and worker throughput. A manual GitHub Actions workflow replays the original smoke and release tests, compares source and wheel outputs and checks exclusive HDF5 access during writes and data integrity after close.
 
 ### Fixed
+
+- A killed `apt install`, `apt remove`, `apt upgrade` or `apt autoremove` no longer blocks the profile. The next command that changes the profile restores the earlier packages, Spack records and activation. It waits until the Spack process of the killed command has stopped. A preview asks for `jforge env repair` first.
+- A killed Homebrew change is undone in the same way. The next command that uses the Homebrew installation, from any profile, restores the earlier kegs, links and ownership. Packages that you selected with `brew` in the meantime stay selected.
+- A package change that fills the disk is undone by the same command. Forge keeps about 8 MB, plus the size of the Spack database, free for this before it changes the first package, and stops if that is not possible. When another program uses this space too, the backup stays and the next command finishes the rollback. Before, such a change could stay half undone.
+- An error message names the original failure when a full disk also prevents Forge from saving its records.
+- `apt autoremove` is recorded as passed only after the packages are removed.
+- A repeated run with `reuse: true` checks each earlier run once instead of once for every step. Records with hundreds of `foreach` members no longer take longer to reuse than to calculate. Each step still compares its own files with that check.
+- `jforge run --resume ID` continues a cancelled local run. A new run takes over the finished steps with their files and origin, and the cancelled archive stays unchanged. The message after Ctrl-C gives the command. Ordinary runs can also reuse a producer with `reuse: true` from a cancelled run in which no case failed.
+- `jforge build install` works again after an extraction that was killed or ran out of disk space. A source tree appears only when it is complete, and abandoned files are removed.
+- Calculator checks optional packages and the active Portal adapter before launching commands. Diagnostics identify missing packages, unsupported actions and incomplete read or write interfaces. File-only steps and arithmetic without function calls avoid unused integrations.
+- The `calculator` and `dev` extras require Jarvis-HEP-Portal 1.6.0, the first release with the typed replacement and event readers used by the example recipes.
+
+- Bench and Record reconnect to Slurm submissions by a unique job name or a matching worker receipt. Resume retries a refused batch without repeating confirmed work. Quota, time limit and resource refusals are recognized behind policy names and site banners. A finished job that Slurm no longer lists is settled from accounting or closed with a cancel command, and `playlist cancel` prints the cancelled Slurm job. Requeued workers retain completed results and reject stale restart counts.
+- Playlist playback detects a lost runner, drains its managed commands and releases the queue. Waiting, cancellation and repeated requests can recover without starting another album.
+
+- Foreground commands now handle SIGINT, SIGTERM and SIGHUP through the same cleanup path as cancellation and timeout. Forge waits for writers in each owned process group before releasing locks, including nested checker runs and parallel Bench tasks.
+- Shared directory and build locks retry contended acquisitions without relying on blocking wakeups. Nonblocking requests still report conflicts immediately.
+- Native and migrated Bench commands use the active card and case directories even when a caller supplies only repeat bindings.
+- Pytest groups fail on zero selected tests unless the group declares `allow_empty: true`. Empty file shards still skip pytest. For sharded runs `jforge test summarize` applies this rule to the whole group. Recheck earlier pytest evidence before using it for acceptance.
+- Record modules inherit the job timeout, subject to the remaining job budget. Frozen plans record the effective limit and its source for local and queued execution, including the 60-second fallback when no limit is declared.
+- Migrated Bench steps now export the same `SEED` as the original runner, including zero and subsequent repeat values.
+- Event collection checks independent cross-section estimates before publishing a process. It preserves the chosen normalization, reports per-shard pulls and requires an explicit retained count for filtered samples.
+- A required observation now fails its case and the CLI when a producer cannot confirm a pass. Event references accept `required: true` for the items that decide `/comparison/required_status`. Both CBS validation records require the published counts and report the complete physical comparison without claiming a pass.
+- Bench, Record and event comparisons share finite numeric checks and explicit `combine` policies (`all`, `any`, `sum`). Existing cards retain their combination defaults.
+
+- Bench and verification share Slurm allocation checks. Missing scheduler evidence no longer triggers duplicate bench submissions. Bench saves each confirmed job before submitting the next batch and isolates concurrent repeat writers.
 
 - Unsupported `--dry-run` requests now exit with code 2 before execution, including when the flag precedes the command. Invalid global software profile names are rejected before a test can start.
 - Scientific validation closes scan log files before removing temporary data on shared filesystems and checks installed code and data against the reviewed package.

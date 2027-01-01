@@ -8,6 +8,7 @@ import typer
 from . import playlist_library as library
 from .cli import _console, emit
 from .presentation import error, line
+from .storage import ForgeError
 
 
 _HELP = {"help_option_names": ["-h", "--help"]}
@@ -254,12 +255,16 @@ def job(ctx: typer.Context, job_id: str = typer.Argument(..., metavar="<job>"),
 
 
 @app.command()
-def cancel(ctx: typer.Context, job_id: str = typer.Argument(..., metavar="<job>")):
+def cancel(ctx: typer.Context, job_id: str = typer.Argument(..., metavar="<job>"),
+           abandon: bool = typer.Option(False, "--abandon", help="Also close work that Slurm cannot confirm. "
+                                                                 "Check squeue first.")):
     """Cancel a queued job or interrupt its active tasks."""
     from .verification import queue
     if folder := queue.locate(Path.cwd(), job_id):
-        emit(ctx, "playlist cancel", **queue.cancel(folder))
+        emit(ctx, "playlist cancel", **queue.cancel(folder, abandon=abandon))
         return
+    if abandon:
+        raise ForgeError(f"--abandon needs a Slurm job of this project: {job_id}")
     from . import playlist_jobs
     selected = _selected(ctx)
     _job_result(ctx, "playlist cancel", selected, playlist_jobs.cancel(ctx.obj.home, selected, job_id), False)

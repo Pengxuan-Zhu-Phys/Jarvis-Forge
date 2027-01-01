@@ -61,7 +61,7 @@ definitions:
     action: Fail the second command once, retry, then exceed the command deadline.
   criteria:
   - id: contract
-    expected: Each attempt has separate logs. The failed attempt stops immediately
+    expected: The calculator inherits its composite limit within the job budget. Each attempt has separate logs. The failed attempt stops immediately
       and a timeout cannot publish results.
     verification: automated
   failure_meaning: Record failed commands and enforce timeouts failed its execution
@@ -206,5 +206,100 @@ definitions:
   failure_meaning: The consumer ran with a stale workspace.
   limitations:
   - Covers local file permissions on POSIX hosts.
+  review:
+    status: draft
+- id: forge.verification.calculator-reference-readback
+  title: Compare an output with the original before execution
+  purpose: Read selected fields through Portal before and after a command.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_calculator.py::test_reference_readback
+  scenario:
+    inputs:
+      project: Temporary calculator record with a file or a directory
+    action: Change the original, omit a field and try invalid comparison rules.
+  criteria:
+  - id: contract
+    expected: Only matching fields pass. Missing originals stop execution before commands run.
+    verification: automated
+  failure_meaning: The output could diverge from the supplied reference.
+  limitations:
+  - Local JSON fixtures only.
+  review:
+    status: draft
+- id: forge.verification.calculator-internal-links
+  title: Restore internal file links in a private copy
+  purpose: Reuse a prepared tree without persisting live links in the archive.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_calculator.py::test_internal_links
+  scenario:
+    inputs:
+      project: Temporary tree with nested file references
+    action: Restore and change a copy, replay it and attempt invalid links.
+  criteria:
+  - id: contract
+    expected: The link resolves inside each copy. Broken, absolute, directory and escaping links are rejected.
+    verification: automated
+  failure_meaning: A prepared tree could be non-portable or unsafe to restore.
+  limitations:
+  - Local filesystem.
+  review:
+    status: draft
+- id: forge.verification.calculator-example-contracts
+  title: Example Calculator contracts
+  purpose: Each reference project validates without launching its scientific commands.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_calculator.py::test_calculator_example_contracts
+  scenario:
+    inputs:
+      project: A private Calculator workspace and the selected Python interpreter
+    action: Validate every example playlist with a recipes directory against the installed providers.
+  criteria:
+  - id: contract
+    expected: Each reference project validates without launching its scientific commands.
+    verification: automated
+  failure_meaning: Calculator may start a command with an incompatible provider or reject valid inputs.
+  limitations:
+  - Verify distribution versions and import paths separately with published wheels.
+  review:
+    status: draft
+- id: forge.verification.portal-base-roundtrip
+  title: Portal V2 base round trip
+  purpose: The input and output methods preserve the requested numeric value.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_calculator.py::test_portal_base_roundtrip
+  scenario:
+    inputs:
+      project: A private Calculator workspace and the selected Python interpreter
+    action: Use the active JSON adapter to write and read a numeric field.
+  criteria:
+  - id: contract
+    expected: The input and output methods preserve the requested numeric value.
+    verification: automated
+  failure_meaning: Calculator may start a command with an incompatible provider or reject valid inputs.
+  limitations:
+  - Verify distribution versions and import paths separately with published wheels.
+  review:
+    status: draft
+- id: forge.verification.calculator-cancelled-tree
+  title: Take over a saved tree after a cancellation
+  purpose: A finished calculator step keeps empty directories and executable files in the continued run.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_calculator.py::test_cancelled_steps_keep_their_saved_tree
+  scenario:
+    inputs:
+      project: A calculator with a prepared tree and a waiting command
+    action: Cancel during the second step, then continue the run.
+  criteria:
+  - id: contract
+    expected: The prepare step runs once, the second step finds the empty directory and the executable, and the new archive verifies.
+    verification: automated
+  failure_meaning: A continued calculation starts from an incomplete directory.
+  limitations:
+  - Uses a small synthetic tree, not a real process directory.
   review:
     status: draft

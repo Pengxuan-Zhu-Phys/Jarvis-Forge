@@ -109,9 +109,19 @@ def compile_album(root, *, card=None, plan=None, cases=None):
         raise ForgeError(str(exc)) from exc
 
 
-def describe(draft):
+def describe(root, draft):
     source = draft["source"]
+    path = root / source["path"]
+    try:
+        if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+            raise ForgeError("Use a regular record inside the playlist.")
+        definition = load_yaml(path)
+    except VerificationError as exc:
+        raise ForgeError(str(exc)) from exc
+    if definition.digest != source["digest"]:
+        raise ForgeError("Record changed while loading the playlist. Refresh it.", code=409)
     return {"record_id": source["name"], "revision": source["revision"], "card": source["path"],
+            "title": definition.data.get("title") or source["name"], "plans": list(definition.data.get("plans", {})),
             "digest": source["digest"], "plan_digest": draft["digest"], "available": True,
             "plan": draft["selection"]["plan"], "tools": list(draft["tools"]),
             "environment": draft["environment"],
@@ -120,18 +130,24 @@ def describe(draft):
 
 
 def inventory(project, source):
+    from .sessions import list_runs
     root = root_for(project, source)
     doc = _document(root / MANIFEST)
     draft = compile_album(root)
     key = album_id(project, source)
     records, rows, errors = [], [], []
+    latest = {(r["record_path"], r["record"]): r for r in list_runs(root)
+              if r.get("record_path") and not r["diagnostic"] and r["status"] != "incomplete"}
     for entry in draft["members"]:
         if entry["status"] != "planned":
             message = entry["diagnostics"][0]["message"]
             errors.append(f"{entry['card']}: {message}")
             records.append({"card": entry["card"], "available": False, "problem": message})
             continue
-        record = describe(entry["plan"])
+        record = describe(root, entry["plan"])
+        archived = latest.get((record["card"], record["record_id"]))
+        if archived:
+            record["latest"] = {k: archived[k] for k in ("plan", "run_id", "status", "revision")}
         records.append(record)
         for case in record["cases"]:
             rows.append({"id": f"{key}/{record['record_id']}/{case['id']}", "project": project["id"],

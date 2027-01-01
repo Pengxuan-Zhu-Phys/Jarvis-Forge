@@ -136,10 +136,12 @@ def watch(ctx: typer.Context, run_id: str = typer.Argument(..., help="Bench run 
 @app.command()
 def cancel(ctx: typer.Context,
            run_id: str = typer.Argument(..., help="Bench run ID.", metavar="<run_id>"),
-           yes: bool = typer.Option(False, "--yes", help="Cancel the run's jobs.")):
+           yes: bool = typer.Option(False, "--yes", help="Cancel the run's jobs."),
+           abandon: bool = typer.Option(False, "--abandon", help="Also close work that Slurm cannot confirm. "
+                                                                 "Check squeue first.")):
     """Cancel a running bench's Slurm jobs and mark the run cancelled."""
     from . import bench_exec
-    result = bench_exec.cancel(ctx.obj.home, run_id, yes=yes)
+    result = bench_exec.cancel(ctx.obj.home, run_id, yes=yes, abandon=abandon)
     _echo(ctx, "bench cancel", result)
 
 

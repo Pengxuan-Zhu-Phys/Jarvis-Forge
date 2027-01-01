@@ -255,6 +255,84 @@ def test_damaged_batch_archive(tmp_path):
     assert len((tmp_path / "executed").read_text()) == 10
 
 
+@pytest.fixture
+def checks(monkeypatch):
+    """Count what reuse reads from earlier runs, and run a hook after the first complete check."""
+    from jarvis_forge.verification import evidence, sessions
+
+    seen = {"lists": 0, "tried": [], "checked": [], "after": lambda root: None}
+    read, listed = evidence.read_result, sessions.list_runs
+
+    def check(root, **options):
+        seen["tried"].append(Path(root).name)
+        result = read(root, **options)
+        seen["checked"].append(Path(root).name)
+        if len(seen["checked"]) == 1:
+            seen["after"](Path(root))
+        return result
+
+    def listing(cwd):
+        seen["lists"] += 1
+        return listed(cwd)
+
+    monkeypatch.setattr(evidence, "read_result", check)
+    monkeypatch.setattr(sessions, "list_runs", listing)
+    return seen
+
+
+def test_one_run_checks_each_earlier_run_once(tmp_path, checks):
+    """A check reads the complete earlier run, so its count must not grow with the number of steps."""
+    data = producers(tmp_path)
+    data["parameters"]["values"] = [str(n) for n in range(1, 10)]
+    _, first = execute(tmp_path, data)
+    data["parameters"]["values"].append("11")
+    _, second = execute(tmp_path, data)
+    data["parameters"]["values"].append("12")
+    checks.update(lists=0, checked=[])
+    result, _ = execute(tmp_path, data)
+    assert result["summary"]["status"] == "passed"
+    assert len(result["cases"][0]["origin"]["reused"]) == 10
+    # Nine steps come from the first run and one from the second.
+    assert checks["lists"] == 1 and sorted(checks["checked"]) == [first.name, second.name]
+
+
+@pytest.mark.parametrize("name", ["request.json", "response.json", "outcome.json", "producer.json", "work/sample.txt"])
+def test_step_changed_after_the_check_is_executed_again(tmp_path, checks, name):
+    """Steps share one check, so each one still compares its own files with it."""
+    data = producers(tmp_path)
+    data["execution"]["max_concurrency"] = 1
+    data["parameters"]["values"] = ["4", "2", "7"]
+    execute(tmp_path, data)
+
+    def change(root):
+        folder = next(path.parent.parent for path in root.rglob("sample.txt") if path.read_text() == "7")
+        (folder / name).write_text((folder / name).read_text().replace("7", "8") + " ")
+
+    checks["after"] = change
+    checks.update(checked=[])
+    result, _ = execute(tmp_path, data)
+    assert result["summary"]["status"] == "passed"
+    assert (tmp_path / "executed").read_text() == "4277"
+    assert len(result["cases"][0]["origin"]["reused"]) == 2
+
+
+@pytest.mark.parametrize("name", ["plan.json", "work/sample.txt"])
+def test_damaged_run_is_checked_once_and_an_older_run_serves(tmp_path, checks, name):
+    from jarvis_forge.verification.run import run_compiled
+
+    data = producers(tmp_path)
+    _, older = execute(tmp_path, data)
+    draft = compile_target(tmp_path / "bin/batch.yaml")
+    latest = Path(run_compiled(draft, project=tmp_path, parent=tmp_path / ".jforge/runs", force=True)["directory"])
+    damaged = next(latest.rglob("sample.txt")) if name != "plan.json" else latest / name
+    damaged.write_text("damaged")
+    checks.update(tried=[])
+    result = run_compiled(draft, project=tmp_path, parent=tmp_path / ".jforge/runs")
+    assert result["summary"]["status"] == "passed" and len((tmp_path / "executed").read_text()) == 10
+    assert len(result["cases"][0]["origin"]["reused"]) == 5
+    assert sorted(checks["tried"]) == ([older.name] if name == "plan.json" else [older.name, latest.name])
+
+
 def test_matrix_batch_sharing(tmp_path):
     data = batch()
     data["cases"]["batch"]["matrix"] = {"offset": [1, 2]}

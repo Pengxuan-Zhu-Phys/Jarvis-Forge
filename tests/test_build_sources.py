@@ -3,13 +3,15 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import io
 import json
+import os
 from pathlib import Path
 import tarfile
 
 import pytest
 
-from jarvis_forge import build_sources, downloads, build_apps, builds
+from jarvis_forge import build_sources, build_workspace, downloads, build_apps, builds
 from jarvis_forge.package_operations import verified_archive, archive_path
+from jarvis_forge.paths import metadata
 from jarvis_forge.storage import ForgeError, ForgeHome, digest
 
 
@@ -123,6 +125,82 @@ def test_failed_extraction_can_retry_without_publishing_partial_source(tmp_path,
         build_sources.acquire(scope, source, lambda _: invalid)
     assert not target.exists()
     assert build_sources.acquire(scope, source, lambda _: archive) == target
+
+
+def _stopped(action):
+    """Run in a child that dies the way SIGKILL ends it: no handler and no cleanup."""
+    child = os.fork()
+    if not child:
+        try:
+            action()
+        finally:
+            os._exit(1)
+    assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 9
+
+
+@pytest.mark.parametrize('claimed', [True, False])
+@pytest.mark.parametrize('point', ['write', 'record', 'rename', 'replace'])
+def test_stopped_extraction_never_blocks_the_next_one(tmp_path, archive, monkeypatch, claimed, point):
+    home, work = ForgeHome(tmp_path / 'forge'), tmp_path / 'work'
+    work.mkdir()
+    target, claimant = work / 'src/demo', work if claimed else None
+    if point == 'replace':
+        build_sources.publish(home, archive, target, 'older', claimant=claimant)
+    with monkeypatch.context() as patch:
+        def die(*_):
+            os._exit(9)
+
+        if point == 'write':
+            patch.setattr(downloads.shutil, 'copyfileobj', die)
+        elif point == 'record':
+            patch.setattr(build_sources.Path, 'write_text', die)
+        else:
+            rename = Path.rename
+
+            def stop(path, destination):
+                if path.name == 'source':
+                    die()
+                return rename(path, destination)
+            patch.setattr(build_sources.Path, 'rename', stop)
+        _stopped(lambda: build_sources.publish(home, archive, target, 'pinned', claimant=claimant))
+    assert not target.exists()
+    build_sources.publish(home, archive, target, 'pinned', claimant=claimant)
+    assert (target / build_sources.EXTRACTED).read_text() == 'pinned'
+    assert (target / 'upstream/revision.txt').read_bytes() == b'fixed source'
+    assert not list((work / 'src/.unpack').glob('*-extract-demo'))  # Abandoned work is removed.
+    assert not claimed or build_workspace.owned(home, work, target)
+
+
+@pytest.mark.parametrize('claimed', [True, False])
+def test_private_source_never_replaces_unknown_files(tmp_path, archive, claimed):
+    home, work = ForgeHome(tmp_path / 'forge'), tmp_path / 'work'
+    target = work / 'src/demo'
+    target.mkdir(parents=True)
+    (target / 'user.txt').write_text('keep')
+    with pytest.raises(ForgeError, match='preserved'):
+        build_sources.publish(home, archive, target, 'pinned', claimant=work if claimed else None)
+    assert [item.name for item in target.iterdir()] == ['user.txt']
+
+
+def test_stopped_shared_extraction_is_removed(tmp_path, archive, monkeypatch):
+    scope, source = ForgeHome(tmp_path / 'profile'), spec(archive)
+    other = tmp_path / 'profile/sources/work/0009-extract-other-1.0'
+    metadata(other, 'temporary', 'extract-other-1.0')  # Another source may be unpacking now.
+    with monkeypatch.context() as patch:
+        patch.setattr(downloads.shutil, 'copyfileobj', lambda *_: os._exit(9))
+        _stopped(lambda: build_sources.acquire(scope, source, lambda _: archive))
+    target = build_sources.acquire(scope, source, lambda _: archive)
+    assert (target / 'revision.txt').is_file()
+    assert [path.name for path in other.parent.glob('*-extract-*')] == [other.name]
+
+
+def test_unrecorded_output_directory_is_not_left_behind(tmp_path, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(build_workspace, 'write_json', lambda *_: (_ for _ in ()).throw(OSError(28, 'No space left')))
+        with pytest.raises(OSError):
+            build_workspace.claim_directory(None, tmp_path, tmp_path / 'build')
+    build_workspace.claim_directory(None, tmp_path, tmp_path / 'build')
+    assert build_workspace.owns(tmp_path, tmp_path / 'build')
 
 
 def test_profiles_have_independent_shared_sources(tmp_path, archive):

@@ -1,0 +1,7 @@
+schema_version: 1
+kind: playlist
+name: cbs-validation
+title: Collider analysis validation
+revision: "1"
+records:
+  - card: bin/atlas.yaml

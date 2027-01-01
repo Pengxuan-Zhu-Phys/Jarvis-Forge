@@ -201,7 +201,11 @@ def _validate_tree(root, entry=None):
     draft = compile_target(root, cwd=root)
     if not draft["ok"]:
         _reject("invalid", "The playlist contains missing or invalid records.", "jarvis.forge.yaml")
+    # Presentation travels with the catalog, outside the executable input tree.
     allowed = {"jarvis.forge.yaml"}
+    if (root / "report.yaml").is_file():
+        _contained_file(root, "report.yaml")
+        allowed.add("report.yaml")
     covers = [playlist.get("cover")]
     for path in (root / "bin").glob("*.yaml"):
         card = _document(root, f"bin/{path.name}", "record")

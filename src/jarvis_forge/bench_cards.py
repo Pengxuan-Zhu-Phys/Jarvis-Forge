@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from . import bench_project
+from . import bench_project, numeric
 from .storage import ForgeError, digest, identifier, package_name
 from .recipe_values import UniqueLoader
 
@@ -27,7 +27,7 @@ STEP_FIELDS = {"name", "after", "software", "repeat", "seed", "reuse", "files", 
 SOFTWARE_FIELDS = {"build", "source", "set", "rebuild", "version", "features", "artifact", "package", "entrypoint"}
 PROFILE_FIELDS = {"cases", "tags", "settings", "data", "require"}
 COMPARE_FIELDS = {"actual", "select", "value", "error", "expected", "tolerance"}
-TOLERANCE_FIELDS = {"abs", "rel", "sigma", "max_ratio", "min_ratio"}
+TOLERANCE_FIELDS = {"combine", "abs", "rel", "sigma", "max_ratio", "min_ratio"}
 RESOURCE_FIELDS = {"cores", "memory", "time", "gpus"}
 _SEGMENT = r"[A-Za-z_][A-Za-z0-9_-]*"
 _VAR = re.compile(rf"\$\{{({_SEGMENT}(?:\.{_SEGMENT})*)\}}")
@@ -282,6 +282,19 @@ def referenced_fetch(step, bindings=None):
             if ident and "." not in ident and ident not in ids:
                 ids.append(ident)
     return ids
+
+
+def task_environment(card, case, bindings, task):
+    """Use the active work directory, which can differ from the published path."""
+    seed = bindings.get("seed")
+    return {
+        "BENCH_DIR": card["dir"],
+        "CASE_DIR": case.get("dir") or "",
+        "CASE_NAME": case["name"],
+        "TASK_DIR": str(task),
+        "SEED": "" if seed is None else str(seed),
+        "REPEAT_INDEX": str(bindings["repeat"]["index"]),
+    }
 
 
 def bindings_for(card, case, step, *, index, count, task, upstream, software, fetch=None):
@@ -626,9 +639,13 @@ def _tolerance(value, where):
     unknown = set(value) - TOLERANCE_FIELDS
     if unknown:
         raise ForgeError(f"Unknown {where} fields: " + ", ".join(sorted(unknown)))
+    try:
+        numeric.validate(value)
+    except ValueError as exc:
+        raise ForgeError(f"{where}: {exc}") from exc
     for key, item in value.items():
-        if isinstance(item, bool) or not isinstance(item, (int, float)):
-            raise ForgeError(f"{where} {key} must be a number.")
+        if key != "combine" and (not numeric.finite(item) or item < 0):
+            raise ForgeError(f"{where} {key} must be a finite nonnegative number.")
 
 
 def _reference(path):

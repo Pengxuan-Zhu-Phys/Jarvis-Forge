@@ -2,12 +2,13 @@
 
 The controller submits one array job per case and step. Each array task runs
 ``python -m jarvis_forge bench exec-task``. Job state is read back from
-``state.json``; Slurm is only asked who is still in the queue.
+``state.json`` and published output receipts. Slurm can confirm a failed
+allocation but cannot establish successful execution.
 """
 
 from __future__ import annotations
 
-import os
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import shlex
 import shutil
@@ -17,16 +18,14 @@ import time
 import yaml
 
 from .package_operations import verified_archive
-from .paths import record_path, metadata
+from . import slurm
+from .paths import directory_lock, record_path, metadata
 from .storage import ForgeError, identifier, now, read_json, write_json, write_text
 from .recipe_values import UniqueLoader
 
 
 EXECUTOR_FIELDS = {"kind", "partition", "account", "max_queued", "array_limit", "data_root",
                    "preamble", "machine_class"}
-LOST = {"NODE_FAIL", "PREEMPTED", "BOOT_FAIL", "CANCELLED", "FAILED", "COMPLETED", "MISSING", "DEADLINE"}
-FAILED_INFRA = {"OUT_OF_MEMORY", "TIMEOUT"}
-ACTIVE = {"RUNNING", "PENDING", "CONFIGURING", "COMPLETING", "SUSPENDED"}
 
 
 def load_executor(home, name):
@@ -155,13 +154,13 @@ def coverage_report(card, *, required):
     return {"status": "checked", "names": names, "excluded": sorted(exclude)}
 
 
-def run_slurm(home, directory, prepared, *, detach, progress=None):
+def run_slurm(home, directory, prepared, *, detach, progress=None, retry_failed=False, resume=False):
     """Submit ready tasks. Detach returns after the first wave; otherwise wait."""
-    spec = prepared["executor_spec"]
-    _save_jobs(directory, {"jobs": [], "tasks": {}})
+    deadline = None
     while True:
         try:
-            outcome = reconcile(home, directory, prepared, progress=progress)
+            outcome = reconcile(home, directory, prepared, progress=progress, retry_failed=retry_failed, resume=resume)
+            retry_failed = resume = False
         except KeyboardInterrupt:
             outcome = _public_running(directory, prepared)
             outcome["interrupted"] = True
@@ -170,48 +169,156 @@ def run_slurm(home, directory, prepared, *, detach, progress=None):
             if detach and outcome["status"] == "running":
                 outcome["detached"] = True
             return outcome
-        time.sleep(_poll())
+        if outcome.get("waiting_for"):
+            now = time.monotonic()
+            if deadline is None:
+                deadline = now + slurm.VISIBILITY_GRACE
+            if now >= deadline:
+                return {**outcome, "status": "uncertain",
+                        "text": outcome["text"] + f"Reconnect with jforge bench watch {directory.name}. If the job "
+                                f"has ended, run jforge bench cancel {directory.name} --yes.\n"}
+        else:
+            deadline = None
+        time.sleep(slurm.poll_interval())
 
 
-def reconcile(home, directory, prepared, progress=None):
-    """One pass: collect finished tasks, retry lost ones, submit what is now ready."""
+def _advice(directory, record):
+    token = record["submitting"].get("token")
+    check = f"squeue --me --name={token}" if token else "squeue --me"
+    return f"If {check} shows no job, run jforge bench cancel {directory.name} --yes --abandon."
+
+
+def _controller(directory):
+    return directory_lock(directory, "run.lock")
+
+
+def initialize(directory):
+    _save_jobs(directory, {"jobs": [], "tasks": {}})
+
+
+def reconcile(home, directory, prepared, progress=None, *, retry_failed=False, resume=False):
+    """Serialize controller decisions and never carry a retry authorization across polls."""
     from . import bench
-    with bench.builds.file_lock(directory / "run.lock", blocking=True, message=f"Bench run is busy: {directory.name}"):
+    with _controller(directory):
+        current = read_json(directory / "result.json")
+        if current["status"] != "running" and not retry_failed:
+            return bench._public_result(directory, current["status"])
         record = _load_jobs(directory)
-        _collect(prepared, directory, record)
+        if not slurm.recover(record, lambda: _save_jobs(directory, record), _accept):
+            raise ForgeError(f"Unconfirmed Slurm submission in {directory}. Check Slurm before retrying.", code=1,
+                             hint=_advice(directory, record))
+        if record.get("rejected") and not resume:
+            raise ForgeError(record["rejected"]["reason"], code=1, hint=f"jforge bench resume {directory.name}")
+        if retry_failed:
+            _forget_failed(directory, record)
+            write_json(directory / "result.json", {**current, "status": "running"})
+        snapshot = slurm.Snapshot()
+        active, retries = _collect(prepared, directory, record, snapshot)
         _skip_after_failure(prepared)
         _run_ready_compares(home, directory, prepared)
-        _collect(prepared, directory, record)
+        _skip_after_failure(prepared)
         if _finished(prepared):
             status = bench._finish(home, directory, prepared, None)
             return bench._public_result(directory, status)
-        _submit_ready(home, directory, prepared, record, progress)
-        _save_jobs(directory, record)
-        bench.write_json(directory / "result.json", {**read_json(directory / "result.json"), "status": "running"})
-        return _public_running(directory, prepared)
+        _submit_ready(directory, prepared, record, progress, active, retries)
+        result = _public_running(directory, prepared)
+        if snapshot.waiting:
+            result["waiting_for"] = sorted(snapshot.waiting)
+            result["text"] += "Waiting for Slurm evidence: " + ", ".join(result["waiting_for"]) + "\n"
+        return result
+
+
+def _allocations(record):
+    """Index the latest confirmed allocation of each task once per poll."""
+    result = {}
+    for job in record["jobs"]:
+        for index in job["indexes"]:
+            key = _task_key(job["case"], job["step"], index)
+            if record["tasks"].get(key, {}).get("job") == job["id"]:
+                # _sbatch uses a scalar allocation only for the sole first repeat.
+                result[key] = (job["id"], None if job["indexes"] == [0] else index)
+    if result.keys() != record["tasks"].keys():
+        raise ForgeError("Incomplete Slurm allocation records. Check slurm.json.", code=1)
+    return result
+
+
+def _admit(directory, key):
+    """Called under the controller lock both before planning and at the write boundary."""
+    record = _load_jobs(directory)
+    intent = record.get("submitting")
+    if intent:
+        for index in intent["indexes"]:
+            if key == _task_key(intent["case"], intent["step"], index):
+                slot = None if intent["indexes"] == [0] else index
+                if not slurm.recover(record, lambda: _save_jobs(directory, record), _accept, worker=True, slot=slot):
+                    raise ForgeError("Unconfirmed Slurm allocation.", code=1)
+                break
+    assignment = _allocations(record).get(key)
+    if assignment is None:
+        raise ForgeError(f"No confirmed Slurm allocation for {key}.", code=1)
+    slurm.require_allocation(*assignment)
+    if read_json(directory / "result.json")["status"] != "running":
+        raise ForgeError("This bench run has already ended.", code=1)
+    case, step, raw = key.split("/")
+    if _task_state(directory, case, step, int(raw)):
+        return None
+    return assignment
+
+
+@contextmanager
+def _writer(root, index):
+    """Local bench and whole-step publication take the same step lock exclusively."""
+    with directory_lock(root.parent, root.name + ".lock", shared=True, blocking=False):
+        with directory_lock(root.parent, f".{root.name}.{index}.writer.lock", blocking=False):
+            yield
 
 
 def exec_task(run_dir, task_id):
-    """Run one array task on a compute node. The directory layout is the state."""
-    from . import bench
+    """Claim a registered repeat once, releasing the controller lock before computing."""
+    from . import bench, env_runtime
     from .storage import ForgeHome
     run_dir = Path(run_dir).resolve()
     home = ForgeHome(run_dir.parent.parent)
     request = read_json(run_dir / "bench.json")
+    if request.get("executor_kind") != "slurm":
+        raise ForgeError("Expected a Slurm bench run.")
+    with _controller(run_dir):
+        if not _admit(run_dir, task_id):
+            return
     case_name, step_name, index_text = task_id.split("/")
     index = int(index_text)
+    # Planning can be expensive. It must not serialize independent workers.
     prepared = bench._prepare_saved(home, request)
     prepared["run_id"] = run_dir.name
     case = next(item for item in prepared["cases"] if item["name"] == case_name)
-    step = next(item for item in prepared["card"]["steps"] if item["name"] == step_name)
+    step = _step(prepared, step_name)
     unit = next(item for item in prepared["units"] if item["case"] == case_name and item["step"] == step_name)
     repeat = next(item for item in unit["repeats"] if item["index"] == index)
     root = bench._step_dir(prepared, case_name, step_name)
-    work_root = root.with_name(root.name + ".new") if unit["replace"] else root
-    from . import env_runtime
-    with env_runtime.Run(home, f"bench {run_dir.name} / {task_id}") as run:
-        env = bench._base_environment(prepared, run)
-        status = bench._run_repeat(home, run_dir, prepared, case, step, unit, repeat, work_root, env, None)
+    with ExitStack() as stack:
+        with _controller(run_dir):
+            assignment = _admit(run_dir, task_id)
+            if not assignment:
+                return
+            job, slot = assignment
+            try:
+                stack.enter_context(_writer(root, index))
+            except BlockingIOError as exc:
+                raise ForgeError(f"Bench repeat already has a writer: {task_id}", code=1) from exc
+            if _recover_published(run_dir, root, unit, repeat, assignment):
+                return
+            record = _load_jobs(run_dir)
+            info = record["tasks"][task_id]
+            generation = slurm.generation()
+            if generation <= info.get("generation", -1):
+                raise ForgeError("Stale Slurm worker generation.", code=1)
+            info["generation"] = generation
+            _save_jobs(run_dir, record)
+            work_root = bench._variant(root, ".new", create=True) if unit["replace"] else root
+        with env_runtime.Run(home, f"bench {run_dir.name} / {task_id}") as run:
+            env = bench._base_environment(prepared, run)
+            status = bench._run_repeat(home, run_dir, prepared, case, step, unit, repeat, work_root, env, None,
+                                       allocation={"job": job, "slot": slot})
     if status != "passed":
         raise SystemExit(1)
 
@@ -220,43 +327,50 @@ def watch(home, run_id, progress=None):
     from . import bench
     directory = bench._run_dir(home, run_id)
     request = read_json(directory / "bench.json")
-    while True:
-        result = read_json(directory / "result.json")
-        if result.get("status") != "running":
-            return bench.status(home, run_id)
-        prepared = bench._prepare_saved(home, request)
-        prepared["run_id"] = run_id
-        try:
-            outcome = reconcile(home, directory, prepared, progress=progress)
-        except KeyboardInterrupt:
-            result = read_json(directory / "result.json") if (directory / "result.json").is_file() else {}
-            return {"run_id": run_id, "status": result.get("status", "running"), "interrupted": True,
-                    "text": f"{request['name']} {request.get('profile', '')} {result.get('status', 'running')}\n"}
-        if outcome["status"] != "running":
-            return outcome
-        time.sleep(_poll())
+    if read_json(directory / "result.json").get("status") != "running":
+        return bench.status(home, run_id)
+    prepared = bench._prepare_saved(home, request)
+    prepared["run_id"] = run_id
+    return run_slurm(home, directory, prepared, detach=False, progress=progress)
 
 
-def cancel(home, run_id, *, yes=False):
+def cancel(home, run_id, *, yes=False, abandon=False):
     from . import bench
     if not yes:
         raise ForgeError("Refusing to cancel a bench run without --yes.")
     directory = bench._run_dir(home, run_id)
+    with _controller(directory):
+        return _cancel(home, directory, run_id, abandon)
+
+
+def _cancel(home, directory, run_id, abandon):
+    from . import bench
     request = read_json(directory / "bench.json")
-    result = read_json(directory / "result.json") if (directory / "result.json").is_file() else {}
+    result = read_json(directory / "result.json")
     if result.get("status") != "running":
         raise ForgeError(f"Run is not running: {run_id}")
     record = _load_jobs(directory)
-    for job in record.get("jobs") or []:
-        subprocess.run(["scancel", str(job["id"])], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if not slurm.recover(record, lambda: _save_jobs(directory, record), _accept) and not abandon:
+        raise ForgeError("Unconfirmed scheduler allocation. Check Slurm before cancellation.",
+                         hint=_advice(directory, record))
+    jobs = set()
+    for key, task in record["tasks"].items():
+        case, step, index = key.split("/")
+        if not _task_state(directory, case, step, int(index)):
+            jobs.add(task["job"])
+    failed = slurm.cancel(jobs)
+    if failed and not abandon:
+        raise ForgeError("Cannot cancel Slurm job " + "; ".join(f"{k}: {v}" for k, v in failed.items()), code=1,
+                         hint=f"If the job has ended, run jforge bench cancel {run_id} --yes --abandon.")
+    slurm.abandon(record, failed)
+    _save_jobs(directory, record)
     prepared = bench._prepare_saved(home, request)
     status = bench._finish(home, directory, prepared, "cancelled")
     return bench._public_result(directory, status)
 
 
-def forget_failed(directory):
+def _forget_failed(directory, record):
     """Drop failed task state so resume --retry-failed can submit those tasks again."""
-    record = _load_jobs(directory)
     tasks = directory / "tasks"
     if tasks.is_dir():
         for case_dir in tasks.iterdir():
@@ -266,10 +380,7 @@ def forget_failed(directory):
                 state_path = task / "state.json"
                 if not state_path.is_file():
                     continue
-                try:
-                    state = read_json(state_path)
-                except ForgeError:
-                    continue
+                state = read_json(state_path)
                 if state.get("status") != "failed":
                     continue
                 state_path.unlink()
@@ -323,121 +434,144 @@ def _fetch_path(home, item):
     return archive if archive and archive.is_file() else None
 
 
-def _collect(prepared, directory, record):
-    """Copy task state from disk into the in-memory units and apply Slurm outcomes."""
+def _completed_repeat(directory, unit, repeat, slot, root, assignment):
     from . import bench
-    tasks = record.setdefault("tasks", {})
+    done = bench._read_done(slot)
+    if unit["replace"] and done is None:
+        # A previous poll may already have promoted the whole step.
+        slot = root / slot.name
+        done = bench._read_done(slot)
+    if not done or (done.get("run"), done.get("case"), done.get("step"), done.get("repeat")) != (
+            directory.name, unit["case"], unit["step"], repeat["index"]):
+        return False
+    job, index = assignment
+    if "allocation" in done and done["allocation"] != {"job": job, "slot": index}:
+        raise ForgeError(f"Wrong Slurm allocation in {slot}.", code=1)
+    repeat.update(directory=str(slot), done=done)
+    return True
+
+
+def _publish_step(root, unit):
+    from . import bench
+    with directory_lock(root.parent, root.name + ".lock"):
+        staging = bench._variant(root, ".new")
+        source = staging if staging.is_dir() else root
+        for repeat in unit["repeats"]:
+            slot = source / f"{repeat['index']+1:04d}-repeat"
+            if bench._read_done(slot) != repeat["done"]:
+                raise ForgeError(f"Bench output changed before publication: {slot}", code=1)
+        bench._commit_new(root)
+        for repeat in unit["repeats"]:
+            repeat["directory"] = str(root / f"{repeat['index']+1:04d}-repeat")
+
+
+def _recover_published(directory, root, unit, repeat, assignment):
+    """The worker can die between publishing the repeat and saving state.json."""
+    from . import bench
+    index = repeat["index"]
+    parent = bench._variant(root, ".new") if unit["replace"] else root
+    slot = parent / f"{index+1:04d}-repeat"
+    done = bench._read_done(slot)
+    if not done or done.get("run") != directory.name:
+        return False
+    job, position = assignment
+    if done.get("allocation") != {"job": job, "slot": position}:
+        return False
+    if (done.get("case"), done.get("step"), done.get("repeat")) != (unit["case"], unit["step"], index):
+        raise ForgeError(f"Invalid task identity in {slot}.", code=1)
+    if not bench._outputs_present(done, slot, True, update=False):
+        raise ForgeError(f"Published Slurm output does not match its receipt: {slot}.", code=1)
+    bench._record_task(directory, unit["case"], unit["step"], index, "passed", slot)
+    return True
+
+
+def _failure(directory, root, unit, repeat, assignment, outcome, can_retry):
+    """A live writer or a receipt arriving during the query vetoes reassignment."""
+    try:
+        with _writer(root, repeat["index"]):
+            if _task_state(directory, unit["case"], unit["step"], repeat["index"]):
+                return "pending"
+            if _recover_published(directory, root, unit, repeat, assignment):
+                return "pending"
+            if outcome in slurm.RESOURCE_FAILURE:
+                _fail_task(directory, unit, repeat, f"{outcome}: adjust resources")
+            elif can_retry:
+                return "retry"
+            else:
+                _fail_task(directory, unit, repeat, "lost after retries")
+            return "failed"
+    except BlockingIOError:
+        return "pending"
+
+
+def _collect(prepared, directory, record, snapshot):
+    """Read receipts before consulting Slurm. All retry decisions expire after this poll."""
+    from . import bench
+    active, retries = set(), set()
+    allocations = _allocations(record)
     for unit in prepared["units"]:
-        if unit.get("compare"):
+        if unit.get("compare") or unit.get("status") == "passed":
             continue
-        step = _step(prepared, unit["step"])
+        case, step = unit["case"], unit["step"]
+        root = bench._step_dir(prepared, case, step)
         statuses = []
         for repeat in unit["repeats"]:
-            key = _task_key(unit["case"], unit["step"], repeat["index"])
-            slot = _slot(prepared, unit, repeat["index"])
-            state = _task_state(directory, unit["case"], unit["step"], repeat["index"])
-            done = bench._read_done(slot)
-            if repeat["action"] in {"reuse", "keep"} and done:
-                statuses.append("reused")
-                repeat["directory"] = str(slot)
-                repeat["done"] = done
-                bench._record_task(directory, unit["case"], unit["step"], repeat["index"], "reused", slot)
-                continue
-            if state and state.get("status") in {"passed", "failed"}:
-                statuses.append("reused" if state["status"] == "passed" and repeat["action"] == "reuse" else state["status"])
-                if state["status"] == "passed":
-                    statuses[-1] = "passed"
-                    repeat["directory"] = str(slot)
-                    repeat["done"] = done or bench._read_done(slot)
-                else:
-                    statuses[-1] = "failed"
-                continue
-            outcome = _slurm_outcome(record, key)
-            info = tasks.get(key) or {}
-            if outcome in ACTIVE or outcome is None and info.get("job"):
-                if outcome in ACTIVE:
-                    statuses.append("pending")
-                    continue
-            if outcome in FAILED_INFRA:
-                _fail_task(directory, unit, repeat, f"{outcome}: adjust resources")
+            index = repeat["index"]
+            key = _task_key(case, step, index)
+            slot = _slot(prepared, unit, index)
+            state = _task_state(directory, case, step, index)
+            assignment = allocations.get(key)
+            if state and state["status"] == "failed":
                 statuses.append("failed")
                 continue
-            if outcome in LOST or (info.get("job") and outcome is None):
-                attempts = info.get("attempts") or 0
-                if info.get("resubmit"):
-                    statuses.append("pending")
+            if assignment is None:
+                done = bench._read_done(slot) if repeat["action"] in {"reuse", "keep"} else None
+                if done:
+                    repeat.update(directory=str(slot), done=done)
+                    bench._record_task(directory, case, step, index, "reused", slot)
+                statuses.append("reused" if done else "pending")
+                continue
+            job, position = assignment
+            # A published result can outlive both the worker and Slurm accounting.
+            if not state and (slot / ".jforge/done.json").is_file():
+                try:
+                    with _writer(root, index):
+                        state = _task_state(directory, case, step, index)
+                        if not state and _recover_published(directory, root, unit, repeat, assignment):
+                            state = _task_state(directory, case, step, index)
+                except BlockingIOError:
+                    pass  # An active worker still owns publication.
+            if state and state["status"] == "passed":
+                if _completed_repeat(directory, unit, repeat, slot, root, assignment):
+                    statuses.append("passed")
                     continue
-                if attempts <= step.get("retries", 1):
-                    info["resubmit"] = True
-                    tasks[key] = info
-                    statuses.append("pending")
-                    continue
-                if info.get("job"):
-                    _fail_task(directory, unit, repeat, "lost after retries")
-                    statuses.append("failed")
-                    continue
-            statuses.append("pending" if repeat["action"] == "run" else "pending")
+                snapshot.waiting.add(job)
+            else:
+                outcome = snapshot.state(job, position)
+                if outcome in slurm.FAILED | slurm.RESOURCE_FAILURE:
+                    attempts = record["tasks"][key]["attempts"]
+                    status = _failure(directory, root, unit, repeat, assignment, outcome,
+                                      attempts <= _step(prepared, step).get("retries", 1))
+                    if status == "retry":
+                        retries.add(key)
+                    if status != "pending":
+                        statuses.append(status)
+                        continue
+            active.add(job)
+            statuses.append("pending")
         if statuses and all(item in {"passed", "reused"} for item in statuses):
             if unit["replace"]:
-                bench._commit_new(bench._step_dir(prepared, unit["case"], unit["step"]))
-                for repeat in unit["repeats"]:
-                    slot = bench._step_dir(prepared, unit["case"], unit["step"]) / f"{repeat['index']+1:04d}-repeat"
-                    repeat["directory"] = str(slot)
-                    repeat["done"] = bench._read_done(slot)
+                _publish_step(root, unit)
             unit["status"] = "passed"
-        elif "failed" in statuses:
+        elif "failed" in statuses and not {"pending", "retry"}.intersection(statuses):
             unit["status"] = "failed"
         else:
             unit["status"] = None
+    return active, retries
 
 
-def _slurm_outcome(record, key):
-    """Scheduler state for one task, or None when it has not been submitted."""
-    info = (record.get("tasks") or {}).get(key)
-    if not info or not info.get("job"):
-        return None
-    job = next((item for item in record.get("jobs") or [] if item["id"] == info["job"]), None)
-    if job is None:
-        return None
-    if _queued(job["id"]):
-        return "RUNNING"
-    states = _accounted(job["id"], job.get("indexes") or [])
-    index = int(key.rsplit("/", 1)[-1])
-    return states.get(index) or states.get(None) or "MISSING"
-
-
-def _queued(job_id):
-    result = subprocess.run(["squeue", "-h", "-j", str(job_id), "-o", "%i"],
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-    return bool(result.stdout.strip())
-
-
-def _accounted(job_id, indexes):
-    result = subprocess.run(["sacct", "-n", "-P", "-j", str(job_id), "--format=JobID,State"],
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-    found = {}
-    parent = None
-    for line in result.stdout.splitlines():
-        if "|" not in line:
-            continue
-        ident, state = line.split("|", 1)
-        state = state.split()[0]
-        if "_" in ident:
-            suffix = ident.split("_", 1)[1].split(".", 1)[0]
-            if suffix.isdigit():
-                found[int(suffix)] = state
-        elif ident.split(".")[0] == str(job_id):
-            parent = state
-    if not found and parent:
-        for index in indexes:
-            found[index] = parent
-        found[None] = parent
-    return found
-
-
-def _submit_ready(home, directory, prepared, record, progress):
+def _submit_ready(directory, prepared, record, progress, active, retries):
     spec = prepared["executor_spec"]
-    active = _active_jobs(record)
     tasks = record.setdefault("tasks", {})
     for unit in prepared["units"]:
         if unit.get("compare") or unit.get("status") in {"passed", "failed", "skipped"}:
@@ -447,16 +581,11 @@ def _submit_ready(home, directory, prepared, record, progress):
         pending = []
         for repeat in unit["repeats"]:
             key = _task_key(unit["case"], unit["step"], repeat["index"])
-            info = tasks.get(key) or {}
-            if repeat["action"] not in {"run", "mismatch"} and not info.get("resubmit"):
+            if key in tasks and key not in retries:
                 continue
-            state = _task_state(directory, unit["case"], unit["step"], repeat["index"])
-            if state and state.get("status") in {"passed", "failed"}:
+            if key not in retries and repeat["action"] not in {"run", "mismatch"}:
                 continue
-            if info.get("job") and not info.get("resubmit") and _slurm_outcome(record, key) in ACTIVE.union({None}):
-                if _slurm_outcome(record, key) == "RUNNING":
-                    continue
-            if info.get("resubmit") or not info.get("job"):
+            if not _task_state(directory, unit["case"], unit["step"], repeat["index"]):
                 pending.append(repeat["index"])
         if not pending:
             continue
@@ -464,17 +593,21 @@ def _submit_ready(home, directory, prepared, record, progress):
         for indexes in chunks:
             if len(active) >= spec["max_queued"]:
                 return
-            job_id = _sbatch(directory, prepared, unit, indexes)
+            scope = {"case": unit["case"], "step": unit["step"], "indexes": indexes,
+                     "slots": [None] if indexes == [0] else indexes}
+            argv = _sbatch(directory, prepared, unit, indexes)
+            job_id = slurm.dispatch(record, scope, argv, lambda: _save_jobs(directory, record), _accept)
             active.add(job_id)
-            record.setdefault("jobs", []).append({"id": job_id, "case": unit["case"], "step": unit["step"],
-                                                  "indexes": indexes, "submitted_at": now()})
-            for index in indexes:
-                key = _task_key(unit["case"], unit["step"], index)
-                info = tasks.get(key) or {}
-                info.update(job=job_id, attempts=(info.get("attempts") or 0) + 1, resubmit=False)
-                tasks[key] = info
             if progress:
                 progress(f"submitted {unit['case']} {unit['step']} job {job_id} ({len(indexes)} tasks)")
+
+
+def _accept(record, intent, job):
+    record["jobs"].append({**intent, "id": job, "submitted_at": now()})
+    for index in intent["indexes"]:
+        key = _task_key(intent["case"], intent["step"], index)
+        attempts = record["tasks"].get(key, {}).get("attempts", 0)
+        record["tasks"][key] = {"job": job, "attempts": attempts + 1, "resubmit": False}
 
 
 def _sbatch(directory, prepared, unit, indexes):
@@ -515,10 +648,7 @@ def _sbatch(directory, prepared, unit, indexes):
     lines.append(f"exec {shlex.quote(sys.executable)} -m jarvis_forge bench exec-task {shlex.quote(str(directory))} {task}")
     write_text(script, "\n".join(lines) + "\n")
     script.chmod(0o700)
-    result = subprocess.run(["sbatch", "--parsable", str(script)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    if result.returncode != 0:
-        raise ForgeError(f"sbatch failed for {unit['case']} {unit['step']}.\n{result.stdout}")
-    return result.stdout.strip().split(";")[0]
+    return ["sbatch", "--parsable", str(script)]
 
 
 def _run_ready_compares(home, directory, prepared):
@@ -572,17 +702,14 @@ def _task_state(directory, case, step, index):
     path = directory / "tasks" / case / f"{step}.{index}" / "state.json"
     if not path.is_file():
         return None
-    try:
-        return read_json(path)
-    except ForgeError:
-        return None
+    return read_json(path)
 
 
 def _slot(prepared, unit, index):
     from . import bench
     root = bench._step_dir(prepared, unit["case"], unit["step"])
     if unit["replace"] and unit.get("status") != "passed":
-        root = root.with_name(root.name + ".new")
+        root = bench._variant(root, ".new")
     return root / f"{index+1:04d}-repeat"
 
 
@@ -594,19 +721,8 @@ def _task_key(case, step, index):
     return f"{case}/{step}/{index}"
 
 
-def _active_jobs(record):
-    active = set()
-    for job in record.get("jobs") or []:
-        if _queued(job["id"]):
-            active.add(job["id"])
-    return active
-
-
 def _load_jobs(directory):
-    path = directory / "slurm.json"
-    if not path.is_file():
-        return {"jobs": [], "tasks": {}}
-    return read_json(path)
+    return read_json(directory / "slurm.json")
 
 
 def _save_jobs(directory, record):
@@ -614,13 +730,5 @@ def _save_jobs(directory, record):
 
 
 def _public_running(directory, prepared):
-    from . import bench
     text = f"{prepared['card']['name']} {prepared['profile']['name']} running\n"
     return {"run_id": directory.name, "status": "running", "path": str(directory), "cases": [], "text": text}
-
-
-def _poll():
-    try:
-        return max(0.0, float(os.environ.get("JFORGE_BENCH_POLL", "2")))
-    except ValueError:
-        return 2.0

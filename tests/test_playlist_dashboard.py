@@ -330,3 +330,51 @@ def test_dashboard_cli_help(operation, capsys):
     output = capsys.readouterr().out
     assert f"Usage: jforge dashboard {operation}" in output
     assert "Show this message and exit." in output and "\x1b[" not in output
+
+
+def test_runner_kill_stops_writer_and_unblocks_album(sample, monkeypatch):
+    """Killing the queue controller closes its pipe and releases the album after cleanup."""
+    import subprocess
+    home, directory, selected = sample
+    item = collections.create(home, selected, "kill", title="Interrupted",
+                              entries=[{"case": "demo/calc/math::1,2"}])
+    script = directory.parent / "sample/run_demo.py"
+    original = script.read_text()
+    script.write_text(original.replace('    print("example output", flush=True)', '''
+    import time
+    with pathlib.Path("writes").open("ab", buffering=0) as out:
+        for _ in range(2000):
+            out.write(b"x")
+            time.sleep(0.01)
+'''))
+    launched = []
+    spawn = subprocess.Popen
+
+    def capture(*args, **kwargs):
+        child = spawn(*args, **kwargs)
+        if kwargs.get("pass_fds"):
+            launched.append(child)
+        return child
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "Popen", capture)
+        job = jobs.submit(home, selected, name=item["id"])
+    runner, = launched
+    writes = script.with_name("writes")
+    try:
+        deadline = time.monotonic() + 20
+        while not writes.exists() and time.monotonic() < deadline:
+            time.sleep(.05)
+        assert writes.exists() and jobs.get(home, selected, job["id"])["status"] == "running"
+    finally:
+        runner.kill()
+        runner.wait(timeout=5)
+    state = jobs.wait_job(home, selected, job["id"])
+    assert state["status"] == "interrupted"
+    assert jobs.cancel(home, selected, job["id"])["status"] == "interrupted"
+    before = writes.stat().st_size
+    time.sleep(.15)
+    assert writes.stat().st_size == before
+    script.write_text(original)
+    new = jobs.submit(home, selected, name=item["id"])
+    assert jobs.wait_job(home, selected, new["id"])["status"] == "passed"

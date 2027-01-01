@@ -64,3 +64,81 @@ definitions:
   - Uses test adapters. Real formats require Portal integration tests.
   review:
     status: draft
+- id: forge.verification.missing-integrations-are-lazy
+  title: Optional dependencies
+  purpose: Only steps that use an optional integration require its distribution.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_portal_io.py::test_missing_integrations_are_lazy
+  scenario:
+    inputs:
+      project: A private Calculator workspace and the selected Python interpreter
+    action: Hide package metadata and validate plain artifacts, numeric operations and provider requests.
+  criteria:
+  - id: contract
+    expected: Only steps that use an optional integration require its distribution.
+    verification: automated
+  failure_meaning: Calculator may start a command with an incompatible provider or reject valid inputs.
+  limitations:
+  - Verify distribution versions and import paths separately with published wheels.
+  review:
+    status: draft
+- id: forge.verification.provider-api-floor-and-import-errors
+  title: Provider version and imports
+  purpose: Incompatible versions and broken installations identify the affected package.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_portal_io.py::test_provider_api_floor_and_import_errors
+  scenario:
+    inputs:
+      project: A private Calculator workspace and the selected Python interpreter
+    action: Check prerelease versions, missing transitive imports and invalid factories.
+  criteria:
+  - id: contract
+    expected: Incompatible versions and broken installations identify the affected package.
+    verification: automated
+  failure_meaning: Calculator may start a command with an incompatible provider or reject valid inputs.
+  limitations:
+  - Verify distribution versions and import paths separately with published wheels.
+  review:
+    status: draft
+- id: forge.verification.effective-adapter-contract
+  title: Effective IO adapter
+  purpose: Check the requested direction and action while keeping invalid field data distinct from missing adapter
+    features.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_portal_io.py::test_effective_adapter_contract
+  scenario:
+    inputs:
+      project: A private Calculator workspace and the selected Python interpreter
+    action: Select custom input actions and test missing methods, schema and invalid fields.
+  criteria:
+  - id: contract
+    expected: Check the requested direction and action while keeping invalid field data distinct from missing adapter
+      features.
+    verification: automated
+  failure_meaning: Calculator may start a command with an incompatible provider or reject valid inputs.
+  limitations:
+  - Verify distribution versions and import paths separately with published wheels.
+  review:
+    status: draft
+- id: forge.verification.preflight-dependency-diagnostic
+  title: Preflight dependency diagnostics
+  purpose: A dependency error names the step, slot and install extra without creating a working file.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_portal_io.py::test_preflight_dependency_diagnostic
+  scenario:
+    inputs:
+      project: A private Calculator workspace and the selected Python interpreter
+    action: Compile a step without the requested provider.
+  criteria:
+  - id: contract
+    expected: A dependency error names the step, slot and install extra without creating a working file.
+    verification: automated
+  failure_meaning: Calculator may start a command with an incompatible provider or reject valid inputs.
+  limitations:
+  - Verify distribution versions and import paths separately with published wheels.
+  review:
+    status: draft

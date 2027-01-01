@@ -477,8 +477,8 @@ definitions:
   review:
     status: draft
 - id: forge.verification.terminal-failure-cancel-and-timeout-stay
-  title: Keep a failed, cancelled, or interrupted run as it was
-  purpose: Resume of a finished unsuccessful run returns the same status and does not start a new attempt.
+  title: Keep the evidence of a failed, cancelled, or interrupted run
+  purpose: Resume returns a failed or timed-out run as it was. A cancelled run continues in a new run and its own files do not change.
   binding:
     adapter: pytest
     selector: tests/test_verification_deliver.py::test_terminal_failure_cancel_and_timeout_stay_put
@@ -488,8 +488,9 @@ definitions:
     action: Resume each finished run.
   criteria:
   - id: contract
-    expected: The failed run stays failed, the timeout stays interrupted, and the
-      cancel stays cancelled. resumed is false and the event count does not grow.
+    expected: The failed run stays failed and the timeout stays interrupted, with
+      resumed false and no added event. Resume of the cancelled run gives another run
+      identity and every byte of the cancelled run is unchanged.
     verification: automated
   failure_meaning: Resume could turn a failure into a new success or count the case again.
   limitations:
@@ -516,5 +517,100 @@ definitions:
   failure_meaning: The documented user path could not show a stale reason, a comparison, or a recovered run.
   limitations:
   - Uses a temporary home and a local project. It does not fetch an official catalog.
+  review:
+    status: draft
+- id: forge.verification.cancelled-run-continues
+  title: Continue a cancelled run without repeating finished steps
+  purpose: A long finished step is taken over with its files and origin, also after a second cancellation.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_cancelled_run_continues_without_repeating_finished_steps
+  scenario:
+    inputs:
+      suite: a temporary project whose last command waits for a file
+    action: Cancel during the last command, continue, cancel again, then continue to the end.
+  criteria:
+  - id: contract
+    expected: The sample command runs only for its first run. Each continuation has its own identity, the final run passes and verifies, and its origin names the run and attempt that produced the sample. The first archive keeps every byte.
+    verification: automated
+  failure_meaning: A cancelled run repeats hours of work, loses the source of its evidence, or changes a sealed archive.
+  limitations:
+  - Uses short local commands. It does not simulate a machine failure during a command.
+  review:
+    status: draft
+- id: forge.verification.cancelled-run-changed
+  title: Refuse to continue a cancelled run that no longer matches
+  purpose: Finished steps are taken over only for the same frozen plan.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_cancelled_run_is_not_continued_after_a_change
+  scenario:
+    inputs:
+      suite: a temporary project whose last command waits for a file
+    action: Change the record after the cancellation. Also continue a run that was cancelled before its software was checked.
+  criteria:
+  - id: contract
+    expected: The first case reports identity.record and the second resume.unprepared. No new run directory is created.
+    verification: automated
+  failure_meaning: Evidence from another record version enters a run.
+  limitations:
+  - Uses short local commands. It does not simulate a machine failure during a command.
+  review:
+    status: draft
+- id: forge.verification.cancelled-run-copy-failure
+  title: Report a failed takeover instead of repeating the work
+  purpose: A copy error must not silently start the finished command again.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_failed_takeover_does_not_repeat_finished_work
+  scenario:
+    inputs:
+      suite: a temporary project whose last command waits for a file
+    action: Make the copy fail as on a full disk, then run the same resume command again.
+  criteria:
+  - id: contract
+    expected: The first continuation fails with resume.copy and the sample command does not run. The second continuation passes.
+    verification: automated
+  failure_meaning: A full disk makes Forge repeat an expensive step.
+  limitations:
+  - The full disk is an injected error of the copy function.
+  review:
+    status: draft
+- id: forge.verification.cancelled-run-producer
+  title: Reuse a declared producer of a cancelled run
+  purpose: An ordinary rerun can use a reusable producer from a run that the user stopped.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_new_run_reuses_a_producer_of_a_cancelled_run
+  scenario:
+    inputs:
+      suite: a temporary project whose last command waits for a file
+    action: Cancel a run with reuse true, then start an ordinary run. Repeat with an acceptance check that already failed.
+  criteria:
+  - id: contract
+    expected: The producer is reused after a plain cancellation and runs again when a check of the cancelled run had failed.
+    verification: automated
+  failure_meaning: Cancelled work is lost, or a rejected sample is used again.
+  limitations:
+  - Uses short local commands. It does not simulate a machine failure during a command.
+  review:
+    status: draft
+- id: forge.verification.interrupted-command-hint
+  title: Name the command that continues an interrupted run
+  purpose: Control-C on a card or a playlist leaves the user with a working next step.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_deliver.py::test_interrupted_command_names_the_way_to_continue
+  scenario:
+    inputs:
+      suite: a temporary project whose last command waits for a file
+    action: Send SIGINT to the command line for a card and a playlist, then use the run identities with --resume.
+  criteria:
+  - id: contract
+    expected: The interrupted command exits 130 and its hint names the resume command. Both continuations pass and name the run they continue. The playlist archive does not change.
+    verification: automated
+  failure_meaning: The user has to start a long run from the beginning.
+  limitations:
+  - A continued playlist member becomes its own run. The playlist is not completed.
   review:
     status: draft

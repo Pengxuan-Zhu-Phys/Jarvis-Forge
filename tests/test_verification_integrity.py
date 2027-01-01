@@ -299,6 +299,48 @@ def test_playlist_readback_verifies_child_runs(project, card):
         read_result(root)
 
 
+def test_frozen_timeouts(project, card):
+    from jarvis_forge.verification.archive import check_plan
+
+    def budget(seconds, source, **kwargs):
+        result = _run(project, card, **kwargs)
+        assert result["summary"]["status"] == "reported"
+        plan = _read(Path(result["directory"]) / "plan.json")
+        module, = plan["modules"]
+        assert (module["timeout_seconds"], module["timeout_source"]) == (seconds, source)
+        return plan
+
+    _measure(card)
+    plan = budget(60, "default")
+    plan["modules"][0]["timeout_seconds"] = 900
+    altered = seal(plan)
+    with pytest.raises(ValueError, match="disagrees"):
+        check_plan(altered, {"plan_digest": altered["digest"]})
+    del plan["timeout_default_seconds"], plan["modules"][0]["timeout_seconds"], plan["modules"][0]["timeout_source"]
+    legacy = seal(plan)
+    check_plan(legacy, {"plan_digest": legacy["digest"]})
+
+    from unittest.mock import patch
+    from jarvis_forge.verification.resume import resume_run
+
+    # An interrupted controller must not replace the recorded fallback on restart.
+    with patch("jarvis_forge.verification.run.dispatch", side_effect=RuntimeError("disconnect")):
+        with pytest.raises(RuntimeError, match="disconnect"):
+            _run(project, card, timeout=90)
+    folder = sorted((project.parent / "runs").glob("*-run"))[-1]
+    assert _read(folder / "plan.json")["modules"][0]["timeout_seconds"] == 90
+    assert resume_run(folder, project=project, timeout=0.001)["summary"]["status"] == "reported"
+    card["execution"]["timeout_seconds"] = 7200
+    budget(7200, "execution", timeout=0.001)
+    card["modules"]["sum"]["timeout_seconds"] = 120
+    budget(120, "module")
+    card["execution"]["timeout_seconds"] = 30
+    budget(30, "execution")
+    _box(project, card)
+    card["modules"]["wrap"]["timeout_seconds"] = 15
+    budget(15, "composite")
+
+
 def test_timeout_and_cancellation_reach_the_summary(project, card, monkeypatch):
     _measure(card, "time.sleep", [0.45])
     card["execution"]["timeout_seconds"] = 0.05

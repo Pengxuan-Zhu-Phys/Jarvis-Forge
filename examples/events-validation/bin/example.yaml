@@ -1,0 +1,87 @@
+schema_version: 1
+kind: record
+name: event-contracts
+revision: "1"
+title: Synthetic shard and signal-region checks
+subject: {id: copy, kind: command, name: cp}
+imports:
+  sample: {path: recipes/sample.yaml, revision: "1"}
+  analyze: {path: recipes/analyze.yaml, revision: "1"}
+inputs:
+  template: {path: cards/events.txt}
+  metadata: {path: cards/metadata.json}
+  card: {path: cards/analysis.yaml}
+  result: {path: cards/result.json}
+parameters:
+  point: point-A
+  process: inclusive
+  jobs:
+    - {id: left, seed: 71, shower: 81, pb: 0.11}
+    - {id: right, seed: 72, shower: 82, pb: 0.10}
+  expected:
+    - {id: left, seed: 71, shower: 81, events: 1}
+    - {id: right, seed: 72, shower: 82, events: 1}
+  readout:
+    - {name: count, entry: run.n_events}
+    - {name: luminosity, entry: analyses.Example.luminosity}
+    - {name: yield, entry: analyses.Example.signal_regions.Tight.n_sig_scaled}
+    - {name: yield_error, entry: analyses.Example.signal_regions.Tight.n_sig_scaled_err}
+modules:
+  generate:
+    type: sample
+    foreach: {job: "${parameters.jobs}"}
+    uses: {copy: subject}
+    inputs:
+      sample: "${item.job}"
+      point: "${parameters.point}"
+      process: "${parameters.process}"
+      template: "${inputs.template}"
+      metadata: "${inputs.metadata}"
+  collect:
+    type: events.collect
+    inputs:
+      point: "${parameters.point}"
+      processes:
+        - name: "${parameters.process}"
+          mode: shards
+          expected: "${parameters.expected}"
+          samples: "${generate[*].sample}"
+          streams: {seed: [summary.seed], shower: [summary.shower]}
+          counts: [summary.events]
+          checks: [{slot: summary, name: energy, equal: 13}]
+          shared_inputs: [template, metadata]
+          weights: {name: Weight, require: constant_positive_per_file}
+          cross_section: {sample: right, source: summary, unit: pb}
+          normalization: {branching: included, filter: not_applicable}
+  run:
+    type: analyze
+    uses: {copy: subject}
+    inputs:
+      card: "${inputs.card}"
+      result: "${inputs.result}"
+      processes: "${collect.processes}"
+      readout: "${parameters.readout}"
+  count:
+    type: assert.equal
+    inputs: {actual: "${run.count}", expected: "${collect.events}"}
+  signal:
+    type: events.signal
+    inputs:
+      collection: "${collect.collection}"
+      metrics: "${run.metrics}"
+      analysis: Example
+      region: Tight
+      luminosity_fb_inverse: 10
+cases:
+  completeness:
+    title: Every input event was counted
+    target: count
+  sr:
+    title: Record pre-fit signal metrics
+    target: signal
+    observe:
+      yield: {from: "${signal.metrics}", pointer: /yield, uncertainty_pointer: /yield_error, unit: events, compare: record}
+      efficiency: {from: "${signal.metrics}", pointer: /efficiency, unit: "1", compare: record}
+default: daily
+plans: {daily: [completeness, sr]}
+execution: {require: complete, max_concurrency: 2}

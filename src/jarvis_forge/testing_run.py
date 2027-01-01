@@ -15,19 +15,16 @@ from pathlib import Path, PurePosixPath
 import platform
 import re
 import shutil
-import signal
 import subprocess
-import threading
 import time
 import xml.etree.ElementTree as ET
 
-from . import __version__, builds, checker, cmake, testing, testing_evidence
+from . import __version__, builds, checker, cmake, process_groups, testing, testing_evidence
 from .package_operations import run_command
 from .paths import record_path, named_path
 from .storage import ForgeError, digest, identifier, new_id, now, read_json, write_request, write_json
 
 
-EXECUTOR = 2  # Bump when argv assembly or evidence parsing changes what a passed slot means.
 MESSAGE_LIMIT = 500
 TREE_LIMIT = 20
 PASSING = frozenset({"passed", "reused"})
@@ -278,6 +275,8 @@ def parse_junit(path, project, rootdir, *, step=None, rewrite=False):
     if root.tag not in {"testsuite", "testsuites"}:
         return None, [], ["junit has no testsuite"]
     suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+    if not suites or any("tests" not in suite.attrib for suite in suites):
+        return None, [], ["junit has no test count"]
     raw = {}
     try:
         for key in ("tests", "failures", "errors", "skipped"):
@@ -319,7 +318,8 @@ def parse_junit(path, project, rootdir, *, step=None, rewrite=False):
         tree.write(path, encoding="utf-8", xml_declaration=True)
     xfailed = sum(case["outcome"] == "xfailed" for case in cases)
     passed = raw["tests"] - raw["failures"] - raw["errors"] - raw["skipped"]
-    consistent = passed >= 0 and xfailed <= raw["skipped"]
+    consistent = (all(value >= 0 for value in raw.values()) and passed >= 0 and xfailed <= raw["skipped"]
+                  and bool(raw["tests"]) == bool(cases or outside))
     counts = {"tests": raw["tests"], "passed": passed, "failed": raw["failures"], "errors": raw["errors"],
               "skipped": raw["skipped"] - xfailed, "xfailed": xfailed, "consistent": consistent}
     if not consistent:
@@ -340,16 +340,19 @@ def unexpected_skips(cases, allow):
             and not any(re.search(pattern, case["message"] or "") for pattern in allow)]
 
 
-def pytest_status(code, counts, problems):
+def pytest_status(code, counts, problems, *, allow_empty=False):
     """Map the pytest exit code and evidence to (status, reason)."""
     if code is None:
         return "failed", "pytest did not exit normally"
     if code < 0:
         return "failed", f"pytest ended by signal {-code}"
-    if code == 0:
-        return ("failed", problems[0]) if problems else ("passed", None)
-    if code == 5 and counts is not None and counts["tests"] == 0 and not problems:
-        return "passed", "no tests selected"
+    if code in (0, 5):
+        if problems or counts is None:
+            return "failed", problems[0] if problems else "missing pytest counts"
+        if counts["tests"] == 0:
+            return ("passed" if allow_empty else "failed"), "no tests selected"
+        if code == 0:
+            return "passed", None
     return "failed", {1: "test failures", 2: "collection error or pytest interruption",
                       3: "pytest internal error", 4: "pytest usage error"}.get(code, f"pytest exit {code}")
 
@@ -569,10 +572,7 @@ class _Interrupted(Exception):
     pass
 
 
-def _sigterm(signum, frame):
-    raise KeyboardInterrupt
-
-
+@process_groups.signals()
 def run(home, path, *, profile=None, groups=(), batch=None, acceptance_id=None, full=False,
         environment_name=None, root=None, project=None, jobs=1, progress=None, rerun_failed=None, strict=False,
         features=(), feature_set=None, promote_baseline=False):
@@ -585,9 +585,6 @@ def run(home, path, *, profile=None, groups=(), batch=None, acceptance_id=None, 
     if generated and target["kind"] == "catalog":
         acceptance_id = new_id("acceptance", root=home.root / "checker/reports")
     locks = Locks()
-    previous = None
-    if threading.current_thread() is threading.main_thread():
-        previous = signal.signal(signal.SIGTERM, _sigterm)
     runs, interrupted = [], False
     try:
         for plan in prepared["plans"]:
@@ -600,6 +597,7 @@ def run(home, path, *, profile=None, groups=(), batch=None, acceptance_id=None, 
                 locks.acquire(_step_lock(home, plan["key"], step),
                               message=f"Test step is busy: {step}")
         for plan in prepared["plans"]:
+            process_groups.check()
             run_record = _CardRun(home, prepared, plan, acceptance_id, full, jobs, progress, locks, strict=strict,
                                   promote_baseline=prepared.get("promote_baseline", False))
             try:
@@ -613,8 +611,6 @@ def run(home, path, *, profile=None, groups=(), batch=None, acceptance_id=None, 
         interrupted = True
     finally:
         locks.release_all()
-        if previous is not None:
-            signal.signal(signal.SIGTERM, previous)
     summary = None
     if generated and runs and not interrupted:
         if target["kind"] == "card":
@@ -816,6 +812,7 @@ class _CardRun:
         check_slot = None
         carried = self._carried(group, step)
         try:
+            process_groups.check()
             if carried is not None:
                 record, token = carried
             elif group is not None:
@@ -841,8 +838,11 @@ class _CardRun:
         before = self.previous["steps"].get(step) if self.previous else None
         if before is None or before.get("status") not in PASSING:
             return None
-        if group is not None and (before.get("batch") or {}).get("shard_set_digest") != self._shard_digest(group):
-            return None
+        if group is not None:
+            if (before.get("batch") or {}).get("shard_set_digest") != self._shard_digest(group):
+                return None
+            if before.get("allow_empty") != group["allow_empty"]:
+                return None
         origin = before.get("reused_from") or self.previous["run_id"]
         if not (named_path(self.home.run_path(origin) / "steps", step) / "test-report-v1/inventory.json").exists():
             return None
@@ -924,6 +924,10 @@ class _CardRun:
             stack.enter_context(builds.file_lock(_locks_dir(self.home) / f"resource.{name}.lock", blocking=True))
         return stack
 
+    def _may_be_empty(self, group):
+        """One shard cannot tell a sparse marker from a mistyped one. The summary checks the whole group."""
+        return group["allow_empty"] or self.count > 1
+
     def _group(self, group, step, step_dir, prerequisites):
         card, project = self.card, self.project
         files = testing.group_files(card, group)
@@ -933,7 +937,8 @@ class _CardRun:
                   "started_at": now(), "reason": None,
                   "batch": {"index": self.index, "count": self.count, "paths": paths,
                             "shard_set_digest": testing.shard_set_digest(files, self.count, group["markers"])},
-                  "isolate": group["isolate"], "import_mode": group["import_mode"], "markers": group["markers"]}
+                  "isolate": group["isolate"], "import_mode": group["import_mode"], "markers": group["markers"],
+                  "allow_empty": group["allow_empty"]}
         if any(status not in PASSING for status, _ in prerequisites.values()):
             record.update(status="blocked", reason="A prerequisite did not pass.")
             return record, builds.fingerprint({"blocked": step, "run": self.run_id})
@@ -959,9 +964,9 @@ class _CardRun:
         inputs = checker.input_manifest(project, group["inputs"])
         hashes = [(path, digest(project / path)) for path in paths]
         fingerprint = builds.fingerprint({
-            "executor": EXECUTOR, "metadata_digest": self.test_metadata["digest"],
+            "executor": testing.PYTEST_EXECUTOR, "metadata_digest": self.test_metadata["digest"],
             "group": {key: group[key] for key in ("markers", "isolate", "import_mode", "pythonpath", "env",
-                                                  "pytest_args", "workers", "skip_allow", "timeout_seconds",
+                                                  "pytest_args", "workers", "skip_allow", "allow_empty", "timeout_seconds",
                                                   "distributions", "needs")},
             "batch": slot_key, "paths": hashes, "inputs": inputs,
             "python": {"path": self.python.get("path"), "version": self.python.get("version")},
@@ -1030,7 +1035,10 @@ class _CardRun:
             unexpected = unexpected_skips(cases, group["skip_allow"])
             if unexpected:
                 record["unexpected_skips"] = [{"node": case["node"], "message": case["message"]} for case in unexpected[:50]]
-            status, reason = pytest_status(code, counts, problems + identity_problems + (["unexpected skip"] if unexpected else []))
+            status, reason = pytest_status(
+                code, counts, problems + identity_problems + (["unexpected skip"] if unexpected else []),
+                allow_empty=self._may_be_empty(group),
+            )
             if command.get("error"):
                 reason = command["error"]
         record.update(status=status, reason=reason, counts=counts, skips=skip_summary(cases),
@@ -1103,7 +1111,8 @@ class _CardRun:
             if not Path(filename).is_file() or digest(Path(filename)) != sha:
                 return None
         counts, cases, problems = parse_junit(Path(slot["junit"]), self.project, Path(slot["rootdir"]), step=step)
-        if counts is None or problems or unexpected_skips(cases, group["skip_allow"]):
+        status, _ = pytest_status(0, counts, problems, allow_empty=self._may_be_empty(group))
+        if status != "passed" or unexpected_skips(cases, group["skip_allow"]):
             return None
         return counts, cases
 
@@ -1161,7 +1170,8 @@ def run_report(result):
     steps = []
     for step in result["steps"]:
         steps.append({key: step.get(key) for key in ("id", "kind", "group_id", "status", "reason", "counts", "skips",
-                                                     "reused_from", "duration_seconds", "junit", "pytest_exit_code", "rerun")}
+                                                     "reused_from", "duration_seconds", "junit", "pytest_exit_code",
+                                                     "allow_empty", "rerun")}
                      | {"batch": {k: v for k, v in (step.get("batch") or {}).items() if k != "paths"} or None,
                         "fingerprint": (step.get("fingerprint") or "")[:12] or None})
     source = result.get("source") or {}
@@ -1549,7 +1559,8 @@ def _section_for_feature(home, card, feature, runs, entry, environment_name, *, 
         if not steps:
             reasons.append(f"{group_id} has no result")
         for reason in entry.get("reasons") or []:
-            if reason.startswith(f"group {group_id} misses shard") and reason not in reasons:
+            if (reason.startswith(f"group {group_id} misses shard") or reason == f"group {group_id} selected no tests") \
+                    and reason not in reasons:
                 reasons.append(reason)
         for _, step in steps:
             if step.get("status") == "failed":
@@ -1982,6 +1993,8 @@ def _entry(name, runs):
                         totals[key] += value
                 for skip in step.get("skips") or []:
                     skips[skip["message"]] += skip["count"]
+            if not missing and not bad and not totals["tests"] and not all(step.get("allow_empty") for step in steps):
+                reasons.append(f"group {item_id} selected no tests")
             group_rows[item_id] = {"count": slot["count"], "shards": len(steps), "counts": dict(totals),
                                    "skips": [{"message": m, "count": c} for m, c in skips.most_common()],
                                    "duration_seconds": round(sum(step.get("duration_seconds") or 0 for step in steps), 3),

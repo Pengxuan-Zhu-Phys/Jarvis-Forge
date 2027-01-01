@@ -8,7 +8,9 @@ Run `jforge -h` for the command list and `jforge COMMAND -h` for one command. Re
 
 A record imports a YAML file with `kind: calculator` and binds each tool slot to a verified executable. Each step prepares its inputs, runs an ordered list of commands and publishes named outputs. Commands take an argument array and an explicit working directory. No shell expansion is performed.
 
-The example uses `cp`, `cat`, Jarvis-Operas and a Jarvis-HEP-Portal V2 installation supporting typed JSON replacement. These Python integrations are available through the `calculator` extra. Use the existing Python environment selected for Forge.
+The example uses `cp`, `cat`, Jarvis-Operas and Jarvis-HEP-Portal 1.6.0 or later. The `calculator` extra installs Portal and Operas. The `dev` extra includes both. Forge checks each requested input and output against the active adapter before running commands. Use the existing Python environment selected for Forge.
+
+Check the installation with `jforge validate examples/calculator-validation` before running the recipe.
 
 ```bash
 jforge run examples/calculator-validation/bin/roundtrip.yaml
@@ -250,7 +252,8 @@ Every run has a new ID and saves configuration, environment observations, actual
 A project uses `jarvis.forge.yaml` for the playlist and `bin/*.yaml` for individual records. From the Forge source tree, build a local catalog outside the checkout. Add `--eggbox PATH` to the catalog command to include a verified copy of the official archive.
 
 ```bash
-work=$(mktemp -d)
+work="$HOME/forge-validation"
+mkdir -p "$work"
 python3 tools/build_validation_catalog.py --output "$work/catalog"
 cd "$work"
 jforge project fetch hep-validation --catalog ./catalog
@@ -265,6 +268,46 @@ jforge status ./hep-validation --plan acceptance --digest "$APPROVED_DIGEST"
 ```
 
 ### Jarvis-HEP example
+
+#### Play records and export a report
+
+Keep the fetched project in a stable directory. Build the catalog once per revision in an empty destination. Use an initialized Forge home and put the product environment's `bin` first on `PATH`. For the independent checks use the installed HEP stack without pytest, a local Redis executable and a headless plotting backend. Keep `jforge` and `jplot` available on the same path.
+
+```bash
+cd "$work/hep-validation"
+jforge playlist list
+jforge playlist run sampling --plan acceptance --wait
+jforge playlist run --plan acceptance --wait
+jforge status . --plan acceptance --digest "$APPROVED_DIGEST"
+jforge dashboard start
+```
+
+The installed-product shelf includes CLI, sampling, feedback, Basic Sampling and runtime records. Select a cover to preview that record. To play the full selection, open the project and choose **Run playlist**. Choose **acceptance**, review the cases and choose **Queue run**. Dependency installation is opt-in. Use `jforge playlist use "$work/hep-validation"` to select this library outside the project directory.
+
+Choose **Report** under a cover to read that record's latest completed run. Each case explains the procedure, expected behaviour and observed result, with UTC times and active duration. Shared steps count once toward the record's elapsed time. **Download PDF** exports that record through Jarvis-PLOT. A playlist job links to the original report for each member, even after a later run.
+
+From the project directory, use `jforge show RUN_ID --report --format pdf` with the run ID from the job. A playlist report follows the original member order and checks every child archive. Use a record run ID to filter by case or add a comparison. The report describes that execution. Verify current acceptance separately with `status` and match the returned record run IDs.
+
+Forge reads the project's optional `report.yaml` for export. A template can name sections and criteria, rename observations and select measurements by JSON pointer from an archived output of the case's target attempt. Use `--template FILE` to override it. Use `--format jplot` to create a portable report card without rendering. The card, layout, input digests and rendered PDFs are saved under `.jforge/reports/` without modifying the run.
+
+#### Include the original pytest cases
+
+From the Forge checkout, build a separate local shelf in a new directory. Use the reviewed Jarvis-HEP checkout beside its example inputs. Select a Python with Forge, the matching HEP version and its test dependencies, including pytest. Put this Python first on `PATH`. The runtime record also needs an existing installed-product prefix without pytest. Set `JFORGE_PRODUCT_PREFIX` to that prefix for playback. Keep Redis available and use matplotlib and Jarvis-PLOT for the illustrated reports.
+
+```bash
+work=$(mktemp -d)
+python3 tools/validation/pytest_records.py ../Jarvis-HEP "$work/hep-source"
+cd "$work/hep-source"
+jforge playlist list
+jforge run bin/basic.yaml --plan acceptance --redo
+jforge history --record hep-basic --case grid-physics
+jforge history --project .
+jforge show RUN_ID --report --format pdf
+```
+
+The builder checks each collected pytest node ID against the ownership rules in `tools/validation/hep/pytest.yaml`. Every parameter instance belongs to one record. Select **acceptance** to include slow cases. Each record batches its selected tests and retains the outcome, duration and node ID of each case. An approved skip stays visible with its reason. The original CI and release checks remain available.
+
+Basic Sampling runs Grid, Random, CSV and Bridson. Each scan supplies both a sampling check and a separate check of the saved observables. Versioned expectations are frozen with the plan. The report shows earlier measurements for context. Use `--case grid-physics` on the run command to repeat one check without replacing the latest full run. Project history rebuilds a local SQLite index from verified archives.
 
 #### Run the same CI checks on each host
 

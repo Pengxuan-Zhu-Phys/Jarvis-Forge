@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 from threading import Lock
 
-from .archive import _load, archive_files, load_archive
+from .archive import COPIED, _load, archive_files, load_archive
 from .checkpoint import files_for_attempt
 from .layout import attempt_path
 from .errors import Diagnostic, Location, VerificationError
@@ -127,9 +127,9 @@ def commit_result(run_dir: Path, result: dict, plan_digest: str | None = None) -
     write_json(run_dir / "completion.json", mark)
 
 
-def read_result(directory) -> dict:
+def read_result(directory, *, children=None) -> dict:
     """Check the sealed record or playlist and rederive its conclusions offline."""
-    return load_archive(Path(directory), build_result)
+    return load_archive(Path(directory), build_result, children=children)
 
 
 def _case(case: dict, variant: dict, graph: dict, require: str, frozen: dict) -> dict:
@@ -148,8 +148,24 @@ def _case(case: dict, variant: dict, graph: dict, require: str, frozen: dict) ->
     assertions = []
     for path, member in graph["nodes"].items():
         if path in selected:
+            if path == target and case.get("native"):
+                name = case["native"]
+                rows = member.get("outputs", {}).get("results", {})
+                member = {**member, "outputs": {"results": {name: rows[name]} if name in rows else {}}}
             assertions.extend(observer_for(member["capability"]).assertions(member))
     observations = _observations(variant["observe"], graph["published"])
+    if case.get("native") and execution == "succeeded":
+        name = case["native"]
+        native = state["outputs"]["results"].get(name)
+        if native is None:
+            observations["native_status"] = {"source": target, "value": None, "missing": True}
+        else:
+            observations["native_status"] = {"source": target, "value": native["status"]}
+            phases = native["phases"]
+            observations["duration"] = {"source": target, "unit": "s",
+                                        "value": sum(p["duration"] for p in phases if not p.get("subtest"))}
+            assertions[-1].update(start=phases[0]["start"], stop=phases[-1]["stop"],
+                                  reason=next((p["reason"] for p in phases if p["reason"]), ""))
     missing = any(not is_published(graph["published"], item["ref"]) for item in variant["evidence"])
     refs = {name: row["observations"] for name, rows in frozen.get("reference_values", {}).items()
             for row in rows if row["case"] == case["id"] and row["variant"] == variant["key"]}
@@ -171,7 +187,7 @@ def _case(case: dict, variant: dict, graph: dict, require: str, frozen: dict) ->
         "native": state.get("status", "failed"),
     }
     reused = {name: item["origin"] for name, item in graph["nodes"].items()
-              if name in selected and item.get("origin", "").startswith("jforge-reuse:")}
+              if name in selected and item.get("origin", "").startswith(COPIED)}
     if reused:
         body["origin"]["reused"] = reused
     if verdict == "failed":

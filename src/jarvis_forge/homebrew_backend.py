@@ -1,6 +1,7 @@
 """Use the user's Homebrew installation for audited native formulae."""
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 import fnmatch
 import json
 import os
@@ -13,7 +14,9 @@ import time
 
 from packaging.version import InvalidVersion, Version
 
+from . import process_groups
 from . import cmake, install_log
+from .package_lifecycle import _discard, _remove, release_space, reserve_space
 from .package_operations import _inside, locked, operation, stream_output
 from .shell_activation import activation
 from .paths import object_path
@@ -47,6 +50,8 @@ BREW_ENV = {
     "NONINTERACTIVE": "1",
     "HOMEBREW_NO_ASK": "1",
 }
+# A Homebrew that outlives a killed Forge keeps the prefix lock until it stops writing.
+_LOCK_FILES = ContextVar("forge_homebrew_lock_files", default=())
 
 
 class UnusableKeg(ForgeError):
@@ -98,8 +103,9 @@ def _darwin():
         raise ForgeError("Forge Homebrew profiles require macOS.")
 
 
+@process_groups.signals()
 def _invoke(brew, args, *, timeout=60, logs=None, jobs=None, forbidden=(), clean_loader=False, label="Homebrew"):
-    from .runner import _stop
+    process_groups.check()
 
     argv = [str(brew), *args]
     command = args[0] if args else Path(brew).name
@@ -121,6 +127,7 @@ def _invoke(brew, args, *, timeout=60, logs=None, jobs=None, forbidden=(), clean
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=env,
+            pass_fds=_LOCK_FILES.get(),
             start_new_session=True,
         )
     except OSError as exc:
@@ -130,15 +137,14 @@ def _invoke(brew, args, *, timeout=60, logs=None, jobs=None, forbidden=(), clean
     with process:
         chunks = {"stdout": bytearray(), "stderr": bytearray()}
         try:
-            if logs and install_log.path():
+            live = bool(logs and install_log.path())
+            if live:
                 install_log.note(f"{label} {command}")
-                for stream, data in stream_output(process, time.monotonic(), timeout):
-                    chunks[stream].extend(data)
-                out, err = chunks["stdout"], chunks["stderr"]
-            else:
-                out, err = process.communicate(timeout=timeout)
+            for stream, data in stream_output(process, time.monotonic(), timeout, log_output=live):
+                chunks[stream].extend(data)
+            out, err = chunks["stdout"], chunks["stderr"]
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
-            _stop(process)
+            process_groups.stop(process)
             out, err = process.communicate()
             if logs:
                 (logs / "brew.stdout.log").write_bytes(chunks["stdout"] + out)
@@ -149,7 +155,7 @@ def _invoke(brew, args, *, timeout=60, logs=None, jobs=None, forbidden=(), clean
                 f"{label} {command} timed out after {timeout:g} seconds.", code=1
             ) from exc
         except BaseException:
-            _stop(process)
+            process_groups.stop(process)
             raise
     if logs:
         (logs / "brew.stdout.log").write_bytes(out)
@@ -639,6 +645,7 @@ def _healthy_packages(home, config, roots, directory, native, *, timeout, jobs, 
             native.keep(Path(config["cellar"]) / name / available[name]["version"])
         if progress:
             progress("Repair Homebrew runtime · " + ", ".join(targets))
+        native.begin(resolved)
         attempt = directory / "native-repairs" / f"{len(history) + 1:04d}-repair"
         attempt.mkdir(parents=True, exist_ok=True)
         absent = [name for name in targets if not installed.get(name, {}).get("installed")]
@@ -650,15 +657,13 @@ def _healthy_packages(home, config, roots, directory, native, *, timeout, jobs, 
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise ForgeError("Homebrew runtime repair exceeded the operation timeout.", code=1)
-        try:
+        with native.recording(installed, trusted):
             for verb, batch in (("install", absent), ("reinstall", present)):
                 if batch:
                     logs = attempt / verb
                     logs.mkdir()
                     _brew_transaction(config, verb, batch, audited, bottle_only=True,
                                       timeout=max(0.1, deadline - time.monotonic()), jobs=jobs, logs=logs)
-        finally:
-            _remember_owned(config, installed, _core_installations(config), trusted)
         attempted.update(targets)
 
 
@@ -678,19 +683,88 @@ def _tree(root):
     return sorted(rows)
 
 
+ROLLBACK = "var/jarvis-forge/rollback"
+JOURNAL, FILES = "metadata.json", "files.json"
+# "profile" means that the kegs are back and only the files of the profile are not.
+UNFINISHED = {"installing", "publishing", "profile"}
+
+
 class _Native:
     """Native state that one transaction may change: opt links and kegs a reinstall can overwrite.
 
-    Backups stay next to the Cellar until the profile commit finishes, so a failed
-    commit can still put back the kegs and links that the profile recorded.
+    A journal next to the Cellar names each change before it happens and keeps the saved kegs
+    until the profile commit finishes. A failed command undoes its own changes. After a killed
+    command, the next one that takes the prefix lock does it.
     """
 
-    def __init__(self, config):
-        self.config = config
+    def __init__(self, config, profile):
+        self.config, self.profile = config, profile
         self.links = {}
+        self.linked = []
         self.backups = {}
         self.previous_ownership = {}
-        self.parent = Path(config["prefix"]) / "var/jarvis-forge/rollback"
+        self.planned = {}
+        self.references = None
+        self.backup = None
+        self.status = "prepared"
+        self.restored = True  # Whether the profile has its earlier files.
+
+    @classmethod
+    def load(cls, config, backup, record):
+        native = cls(config, record["profile"])
+        native.backup, native.status = backup, record["status"]
+        native.links = {Path(link): target for link, target in record["links"].items()}
+        native.backups = {Path(prefix): Path(saved) for prefix, saved in record["kegs"].items()}
+        native.previous_ownership = {Path(prefix): row for prefix, row in record["owners"].items()}
+        native.linked, native.planned = record["linked"], record["planned"]
+        native.references = record["references"]
+        cellar, opt = Path(config["cellar"]), Path(config["prefix"]) / "opt"
+        kegs = [*native.backups, *map(Path, native.planned)]
+        if (any(keg.parent.parent != cellar or ".." in keg.parts for keg in kegs)
+                or any(saved != backup / keg.parent.name / keg.name for keg, saved in native.backups.items())
+                or any(link.parent != opt or link.name == ".." for link in native.links)):
+            raise ForgeError(f"The rollback journal names files outside this Homebrew installation: {backup}",
+                             code=1, hint="Forge keeps the files as they are.")
+        return native
+
+    def _note(self, status):
+        """Write the journal before the step it names. The first one also keeps space for the rollback."""
+        first = self.backup is None
+        if first:
+            parent = Path(self.config["prefix"]) / ROLLBACK
+            parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            # The prefix lock makes the next number unique.
+            used = [int(path.name[:4]) for path in parent.glob("[0-9][0-9][0-9][0-9]-packages")]
+            backup = parent / f"{max(used, default=0) + 1:04d}-packages"
+            backup.mkdir(mode=0o700)
+            self.backup = backup
+        try:
+            write_json(self.backup / JOURNAL, {
+                "schema_version": 1,
+                "kind": "homebrew-rollback",
+                "status": status,
+                "profile": self.profile,
+                "kegs": {str(prefix): str(saved) for prefix, saved in self.backups.items()},
+                "owners": {str(prefix): row for prefix, row in self.previous_ownership.items()},
+                # Without a native command every later change of a link is somebody else's.
+                "links": {str(link): target for link, target in self.links.items()} if self.planned else {},
+                "linked": self.linked,
+                "planned": self.planned,
+                "references": self.references,
+            })
+            if first:
+                reserve_space(self.backup)
+        except BaseException:
+            if first:
+                shutil.rmtree(self.backup, ignore_errors=True)
+                self.backup = None
+            raise
+        self.status = status
+
+    def release(self):
+        """Give the kept space to the rollback."""
+        if self.backup is not None:
+            release_space(self.backup)
 
     def link(self, name):
         link = Path(self.config["prefix"]) / "opt" / name
@@ -699,93 +773,289 @@ class _Native:
         if link.exists() and not link.is_symlink():
             raise ForgeError(f"Homebrew opt entry is not a symlink; preserving it: {link}")
         self.links[link] = os.readlink(link) if link.is_symlink() else None
+        if self._linked(name):
+            self.linked.append(name)
+
+    def _linked(self, name):
+        return (Path(self.config["prefix"]) / "var/homebrew/linked" / name).exists()
 
     def keep(self, prefix):
-        import tempfile
-
         prefix = Path(prefix)
         if prefix in self.backups or not prefix.is_dir():
             return
-        self.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if os.stat(self.parent).st_dev != os.stat(prefix).st_dev:
-            raise ForgeError(f"Cannot back up {prefix}: {self.parent} is on another volume.", code=1)
-        holder = Path(tempfile.mkdtemp(prefix=f"{prefix.parent.name}-{prefix.name}-", dir=self.parent))
-        backup = holder / "keg"
+        if self.backup is None:
+            self._note("prepared")
+        if os.stat(self.backup).st_dev != os.stat(prefix).st_dev:
+            raise ForgeError(f"Cannot back up {prefix}: {self.backup.parent} is on another volume.", code=1)
+        saved = self.backup / prefix.parent.name / prefix.name
         try:
-            shutil.copytree(prefix, backup, symlinks=True)
-            if _tree(backup) != _tree(prefix):
+            shutil.copytree(prefix, saved, symlinks=True)
+            if _tree(saved) != _tree(prefix):
                 raise OSError("the copy differs from the original")
         except OSError as exc:
-            shutil.rmtree(holder, ignore_errors=True)
+            shutil.rmtree(saved, ignore_errors=True)
             raise ForgeError(f"Cannot back up {prefix} before Homebrew changes it: {exc}", code=1) from exc
-        self.backups[prefix] = backup
+        self.backups[prefix] = saved
         _, shared = _ownership(self.config)
         if owner := _owned_kegs(shared).get(str(prefix)):
             self.previous_ownership[prefix] = owner
 
-    def restore(self):
-        """Put back saved kegs and links; return what could not be restored."""
-        failed = []
-        for prefix, backup in self.backups.items():
+    def begin(self, packages):
+        """Name the kegs that the next Homebrew command may add, before it starts."""
+        for row in packages:
+            keg = Path(self.config["cellar"]) / row["name"] / row["version"]
+            self.planned.setdefault(str(keg), keg.exists())
+        self._note("installing")
+
+    @contextmanager
+    def recording(self, before, trusted=()):
+        """Record the kegs that Homebrew adds, also when it fails or fills the disk.
+
+        New dependencies stay installed after a failure. Without a record Forge could not remove them.
+        """
+        def record():
+            _remember_owned(self.config, before, _core_installations(self.config), trusted)
+
+        try:
+            yield
+        except BaseException:
+            self.release()
+            record()
+            raise
+        try:
+            record()
+        except OSError:
+            self.release()
+            record()
+            raise
+
+    def publish(self, files, references):
+        """Save the profile files and references before the first of them changes."""
+        from .build_apps import _pack
+
+        if self.backup is None:
+            self._note("prepared")
+        root = Path(self.profile)
+        write_json(self.backup / FILES, {path.relative_to(root).as_posix(): _pack(data)
+                                         for path, data in files.items()})
+        self.references = references
+        self._note("publishing")
+
+    def commit(self):
+        """From here on an interruption keeps the new state and drops the backup."""
+        self._note("committed")
+
+    def _restore_keg(self, prefix, saved):
+        # The original lives in the verified backup. Without one, an earlier attempt put it back.
+        waiting = saved.exists()
+        if waiting and (_keg_identity(prefix) != _keg_identity(saved) or _tree(prefix) != _tree(saved)):
+            _remove(prefix)
             try:
-                # The original lives in the verified backup; only failed new content is removed.
-                if prefix.is_symlink() or prefix.is_file():
-                    prefix.unlink()
-                elif prefix.exists():
-                    shutil.rmtree(prefix)
-                try:
-                    os.rename(backup, prefix)
-                except OSError:
-                    shutil.copytree(backup, prefix, symlinks=True)
-                if prefix in self.previous_ownership:
-                    previous = self.previous_ownership[prefix]
-                    if _keg_identity(prefix) != previous["identity"]:
-                        raise ForgeError(f"The restored receipt does not match {prefix}.")
-                    table, shared = _ownership(self.config)
-                    shared["owned"][str(prefix)] = previous
-                    write_json(table, shared)
-                shutil.rmtree(backup.parent, ignore_errors=True)
+                os.rename(saved, prefix)
+            except OSError:
+                shutil.copytree(saved, prefix, symlinks=True)
+        if previous := self.previous_ownership.get(prefix):
+            if _keg_identity(prefix) == previous["identity"]:
+                table, shared = _ownership(self.config)
+                shared["owned"][str(prefix)] = previous
+                write_json(table, shared)
+            elif waiting:
+                raise ForgeError(f"The restored receipt does not match {prefix}.")
+        # brew reinstall moves the old keg here first and leaves it when it is killed.
+        _remove(prefix.with_name(prefix.name + ".reinstall"))
+
+    def _restore_link(self, link, target, *, later):
+        """Return whether somebody else changed the link after the command stopped."""
+        present = os.readlink(link) if link.is_symlink() else None
+        if present == target:
+            return False
+        if target is None:
+            # A new keg stays installed; only a dangling new link is removed.
+            if link.is_symlink() and not link.exists():
+                link.unlink()
+            return False
+        if later:
+            if link.exists() and link.resolve() not in {Path(keg).resolve() for keg in self.planned}:
+                return True
+            if not (link.parent / target).exists():
+                return False
+        if link.is_symlink():
+            link.unlink()
+        if not link.exists():
+            link.symlink_to(target)
+        return False
+
+    def restore(self, *, later=False):
+        """Put back saved kegs and links. Every step can run again.
+
+        `later` marks the recovery after a killed command. The user may have used brew since then.
+        Returns what could not be restored, and the links that belong to somebody else now.
+        """
+        failed, kept = [], []
+        for prefix, saved in self.backups.items():
+            try:
+                self._restore_keg(prefix, saved)
             except (OSError, ForgeError) as exc:
-                failed.append(f"{prefix}: {exc}; the backup stays at {backup}")
+                failed.append(f"{prefix}: {exc}; the backup stays at {saved}")
+        if later:
+            for keg, existed in self.planned.items():
+                # Homebrew writes a receipt into every keg, so this one is incomplete.
+                if not existed and Path(keg).is_dir() and _keg_identity(keg) is None:
+                    try:
+                        _remove(Path(keg))
+                    except OSError as exc:
+                        failed.append(f"{keg}: {exc}")
         for link, target in self.links.items():
             try:
-                present = os.readlink(link) if link.is_symlink() else None
-                if present == target:
-                    continue
-                if target is None:
-                    # A new keg stays installed; only a dangling new link is removed.
-                    if link.is_symlink() and not link.exists():
-                        link.unlink()
-                    continue
-                if link.is_symlink():
-                    link.unlink()
-                if not link.exists():
-                    link.symlink_to(target)
+                if self._restore_link(link, target, later=later):
+                    kept.append(link)
             except OSError as exc:
                 failed.append(f"{link}: {exc}")
-        return failed
+        return failed, kept
+
+    def close(self):
+        """Drop the journal after everything it names is back."""
+        if self.backup is None:
+            return
+        try:
+            self._note("restored")
+            _discard(self.backup)
+        except OSError:
+            pass  # The next command does it again or removes the rest.
 
     def undo(self, error):
-        failed = self.restore()
-        if failed and isinstance(error, Exception):
+        self.release()
+        failed, _ = self.restore()
+        if not failed:
+            if self.restored:
+                self.close()  # Otherwise the journal holds the only copy of the profile files.
+        elif isinstance(error, Exception):
             raise ForgeError(f"{error}\nForge could not restore every native change:\n" +
-                             "\n".join("- " + row for row in failed), code=1) from error
+                             "\n".join("- " + row for row in failed), code=1,
+                             hint="The next command that changes Homebrew packages tries again.") from error
+
+    def settle(self):
+        """Undo a killed command. The caller holds the prefix lock, but perhaps not that of its profile."""
+        self.release()
+        failed, kept = self.restore(later=True)
+        if failed:
+            raise ForgeError("Forge could not undo an interrupted Homebrew change:\n" +
+                             "\n".join("- " + row for row in failed), code=1,
+                             hint="The next command that changes Homebrew packages tries again.\n"
+                             f"Rollback journal: {self.backup}")
+        file, shared = _ownership(self.config)
+        owned = _owned_kegs(shared)
+        added = [keg for keg, existed in self.planned.items() if not existed and Path(keg).is_dir() and keg not in owned]
+        notes = ["Undid an interrupted Homebrew change."]
+        if self.backups:
+            notes.append("Restored " + _names(self.backups) + ".")
+        if added:
+            notes.append(f"{_names(added)} stays installed, and Forge does not remove it.")
+        if kept:
+            notes.append("Kept the later selection of " + ", ".join(link.name for link in kept) + ".")
+        if unlinked := [name for name in self.linked if self.planned and not self._linked(name)]:
+            notes.append("To use the commands of these packages outside Forge, run brew link " + " ".join(unlinked) + ".")
+        if self.status == "publishing" and self.profile:
+            if self.references is None:
+                shared["references"].pop(self.profile, None)
+            else:
+                shared["references"][self.profile] = self.references
+            write_json(file, shared)
+            self._note("profile")
+            for item in self.backup.iterdir():
+                if item.name not in {JOURNAL, FILES}:
+                    _remove(item)
+        else:
+            # An open journal would undo the changes of this command later, so a failure stops here.
+            self._note("restored")
+            self.discard()
+        message = " ".join(notes)
+        install_log.note(message)
+        print(message, file=sys.stderr, flush=True)
 
     def discard(self):
-        errors = []
-        for backup in self.backups.values():
+        """Remove the backup of a committed change; a leftover is only reported."""
+        if self.backup is None:
+            return []
+        try:
+            _discard(self.backup)
+        except OSError as exc:
+            return [f"Cannot remove the backup {self.backup}: {exc}"]
+        return []
+
+
+def _names(kegs):
+    return ", ".join(sorted(f"{Path(keg).parent.name} {Path(keg).name}" for keg in kegs))
+
+
+def _journals(prefix):
+    rows = []
+    for file in sorted((Path(prefix) / ROLLBACK).glob("*-packages/" + JOURNAL), reverse=True):
+        if file.is_symlink() or file.parent.is_symlink():
+            continue
+        record = read_json(file)
+        if record.get("kind") == "homebrew-rollback" and record.get("schema_version") == 1:
+            rows.append((file.parent, record))
+    return rows
+
+
+def _settle(config):
+    """Undo what killed commands of any profile left in the shared installation."""
+    for backup, record in _journals(config["prefix"]):
+        if record["status"] not in UNFINISHED:
             try:
-                shutil.rmtree(backup.parent)
-            except OSError as exc:
-                errors.append(f"Cannot remove the backup {backup.parent}: {exc}")
-        self.backups = {}
-        return errors
+                _discard(backup)
+            except OSError:
+                pass  # The change itself is complete.
+        elif record["status"] != "profile":
+            _Native.load(config, backup, record).settle()
 
 
-def _commit(home, config, roots, packages, revision, finish=None, owned=None):
+def unfinished(home):
+    """Journals of killed commands that belong to this profile."""
+    file = home.root / "homebrew.json"
+    if file.is_symlink() or not file.is_file():
+        return []
+    return [(backup, record) for backup, record in _journals(read_json(file)["prefix"])
+            if record["profile"] == str(home.root) and record["status"] in UNFINISHED]
+
+
+def recover(home, *, preview=False):
+    """Settle an interrupted change of this profile. The caller holds its package lock."""
+    if not unfinished(home):
+        return
+    if preview:
+        raise ForgeError(
+            "An earlier package change was interrupted, so a preview would start from incomplete packages.",
+            code=1,
+            hint="Run jforge env repair to restore the earlier packages, then repeat the preview.",
+        )
+    from .build_apps import _unpack
+
+    with _prefix_lock(read_json(home.root / "homebrew.json")):  # Taking it restores the kegs.
+        for backup, record in unfinished(home):
+            _restore_files(home, {_inside(home, home.root / name): _unpack(data)
+                                  for name, data in read_json(backup / FILES).items()})
+            write_json(backup / JOURNAL, {**record, "status": "restored"})
+            _discard(backup)
+
+
+def _forget(prefix, key):
+    """A removed profile needs its files no more; its native changes are still undone."""
+    for backup, record in _journals(prefix):
+        if record["profile"] != key:
+            continue
+        if record["status"] in {"installing", "publishing"}:
+            write_json(backup / JOURNAL, {**record, "profile": None})
+        else:
+            _discard(backup)
+
+
+def _commit(home, config, roots, packages, revision, finish=None, owned=None, native=None):
     """Publish one profile state: package record, runtime scripts, shared references, entry and definition.
 
     `owned` names the roots that only environments ask for; by default they stay as they are.
+    `native` is the journal of the package change that this commit completes.
     Any failure restores the earlier files and this profile's references.
     """
     from .unified_profiles import refresh_activation, sync_definition
@@ -796,7 +1066,9 @@ def _commit(home, config, roots, packages, revision, finish=None, owned=None):
     files = _profile_files(home)
     table, before = _ownership(config)
     key = str(home.root)
+    journal = native or _Native(config, key)
     try:
+        journal.publish(files, before["references"].get(key))
         state = _publish(home, roots, packages, revision, owned)
         _remember_reference(home, config, packages)
         if finish is None:
@@ -804,16 +1076,31 @@ def _commit(home, config, roots, packages, revision, finish=None, owned=None):
             sync_definition(home)
         else:
             finish(state)
-        return state
-    except BaseException:
-        _restore_files(home, files)
-        _, latest = _ownership(config)
-        if key in before["references"]:
-            latest["references"][key] = before["references"][key]
-        else:
-            latest["references"].pop(key, None)
-        write_json(table, latest)
+        journal.commit()
+    except BaseException as error:
+        journal.release()
+        journal.restored = False
+        try:
+            _restore_files(home, files)
+            _, latest = _ownership(config)
+            if key in before["references"]:
+                latest["references"][key] = before["references"][key]
+            else:
+                latest["references"].pop(key, None)
+            write_json(table, latest)
+        except OSError as exc:
+            raise ForgeError(
+                (f"{error}\n" if str(error) else "") + f"The profile files are not back yet: {exc}", code=1,
+                hint="If the disk is full, free some space. The next command that changes this profile restores them.\n"
+                f"Rollback journal: {journal.backup}",
+            ) from error
+        journal.restored = True
+        if native is None:
+            journal.close()
         raise
+    if native is None:
+        journal.discard()
+    return state
 
 
 def _referenced(home, config, packages):
@@ -826,7 +1113,8 @@ def release(config, key):
     file = Path(config["prefix"]) / "var/jarvis-forge/metadata.json"
     if not file.is_file():
         return
-    with _prefix_lock(config):
+    with _prefix_lock(config, settle=False):
+        _forget(config["prefix"], key)
         file, value = _ownership(config)
         if value["references"].pop(key, None) is not None:
             write_json(file, value)
@@ -906,6 +1194,8 @@ def initialize(home, base, config):
         raise ForgeError(
             f"Homebrew profile is already bound to a different installation: {home.root}"
         )
+    if not file.exists() and any(record["profile"] == str(home.root) for _, record in _journals(config["prefix"])):
+        release(config, str(home.root))  # An earlier profile at this path was removed without its journal.
     settings_file = _inside(home, home.root / "config.json")
     write_json(
         settings_file, {**read_json(settings_file), "apt_base_home": str(base.root)}
@@ -989,7 +1279,8 @@ def _writable(config):
 
 
 @contextmanager
-def _prefix_lock(config):
+def _prefix_lock(config, *, settle=True):
+    """Hold the shared installation. A change that a stopped command left behind is undone first."""
     import fcntl
 
     directory = Path(config["prefix"]) / "var/jarvis-forge"
@@ -1008,8 +1299,16 @@ def _prefix_lock(config):
             raise ForgeError(
                 f"Another Forge operation is using Homebrew at {config['prefix']}.",
                 code=1,
+                hint="If no jforge command is running, the Homebrew process of an interrupted command is still "
+                "stopping. Wait for it, then try again.",
             ) from exc
-        yield
+        token = _LOCK_FILES.set((lock.fileno(),))
+        try:
+            if settle:
+                _settle(config)
+            yield
+        finally:
+            _LOCK_FILES.reset(token)
 
 
 from .package_operations import profile_write_lock
@@ -1155,6 +1454,7 @@ def transact(
         }
 
     if preview:
+        recover(home, preview=True)
         return prepare()
     with (
         locked(home),
@@ -1169,7 +1469,7 @@ def transact(
             if progress:
                 progress("[2/4] Prepare shared Homebrew installation")
             before_install = _core_installations(config)
-            native = _Native(config)
+            native = _Native(config, str(home.root))
             if (
                 plan["changes"]["install"]
                 and confirm
@@ -1193,17 +1493,14 @@ def transact(
                     _writable(config)
                     if progress:
                         progress("[3/4] Install " + ", ".join(plan["would_install"]))
-                    try:
+                    native.begin(plan["resolved_packages"])
+                    with native.recording(before_install):
                         _brew_transaction(
                             config, "install", plan["would_install"], plan["audited_dependencies"],
                             timeout=timeout,
                             logs=directory,
                             jobs=jobs,
                         )
-                    finally:
-                        # Native Brew may install dependencies before reporting failure.
-                        # Those kegs still belong to Forge and can later be reclaimed.
-                        _remember_owned(config, before_install, _core_installations(config))
                 packages = plan["packages"]
                 if action != "remove":
                     packages, native_repairs = _healthy_packages(
@@ -1214,13 +1511,13 @@ def transact(
                 if progress:
                     progress("[4/4] Publish Homebrew activation")
                 state = _commit(home, config, plan["roots"], packages, directory.name,
-                                owned=plan.get("environment_roots", []))
+                                owned=plan.get("environment_roots", []), native=native)
             except BaseException as exc:
                 native.undo(exc)
                 raise
             if errors := native.discard():
                 result["cleanup_error"] = "\n".join(errors)
-                result["note"] = "The profile is updated; remove the listed backups by hand."
+                result["note"] = "The profile is updated. The next Homebrew command removes the listed backup."
             if plan["changes"]["remove"]:
                 # The commit above is final; cleanup failures are reported, never undone.
                 try:
@@ -1587,6 +1884,7 @@ def autoremove(home, *, dry_run=False, progress=None, confirm=None):
         return candidates, kept, {"install": [], "rebuild": [], "remove": approved}
 
     if dry_run:
+        recover(home, preview=True)
         released, packages = release()
         _, kept, changes = inspect(packages)
         return {"backend": "homebrew", "dry_run": True, "changes": changes, "kept": kept, "released_roots": released}
@@ -1703,15 +2001,13 @@ def _profile_files(home):
 
 
 def _restore_files(home, files):
+    from .build_apps import _put
+
     for file in (home.root / "runtime").rglob("*"):
         if file.is_file() and file not in files:
             file.unlink()
     for file, data in files.items():
-        if data is None:
-            file.unlink(missing_ok=True)
-        else:
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_bytes(data)
+        _put(file, data)
 
 
 def _upgrade_or_rebuild(
@@ -1815,6 +2111,7 @@ def _upgrade_or_rebuild(
         }
 
     if dry_run:
+        recover(home, preview=True)
         return prepare()
     with (
         locked(home),
@@ -1833,7 +2130,7 @@ def _upgrade_or_rebuild(
                     hint="Repeat with --yes after reviewing the plan.",
                 )
             confirm(plan["changes"])
-        native = _Native(config)
+        native = _Native(config, str(home.root))
         before = _core_installations(config)
         _, ownership = _ownership(config)
         trusted = _verified_targets(ownership, {row["name"] for row in plan["resolved_packages"]})
@@ -1851,7 +2148,8 @@ def _upgrade_or_rebuild(
                         if action == "upgrade"
                         else "Rebuild native Homebrew packages"
                     )
-                try:
+                native.begin(plan["resolved_packages"])
+                with native.recording(before, trusted):
                     _brew_transaction(
                         config, "upgrade" if action == "upgrade" else "reinstall",
                         plan["targets"], plan["audited_dependencies"],
@@ -1859,13 +2157,11 @@ def _upgrade_or_rebuild(
                         jobs=jobs,
                         logs=op,
                     )
-                finally:
-                    _remember_owned(config, before, _core_installations(config), trusted)
             packages, native_repairs = _healthy_packages(
                 home, config, plan["roots"], op, native, timeout=timeout, jobs=jobs, progress=progress,
             )
             result["native_repairs"] = native_repairs
-            state = _commit(home, config, plan["roots"], packages, op.name)
+            state = _commit(home, config, plan["roots"], packages, op.name, native=native)
             result.update({**plan, **state}, state_committed=True)
         except BaseException as exc:
             native.undo(exc)
@@ -1873,5 +2169,5 @@ def _upgrade_or_rebuild(
         if errors := native.discard():
             # The new state is committed; a leftover backup is only reported.
             result["cleanup_error"] = "\n".join(errors)
-            result["note"] = "The profile is updated; remove the listed backups by hand."
+            result["note"] = "The profile is updated. The next Homebrew command removes the listed backup."
         return result

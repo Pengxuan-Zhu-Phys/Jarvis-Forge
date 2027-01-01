@@ -1,0 +1,70 @@
+kind: calculator
+name: sample
+revision: "1"
+tools: {copy: {capability: command}}
+inputs:
+  template: {type: artifact, kind: file}
+  metadata: {type: artifact, kind: file}
+  sample: {type: object}
+  point: {type: string}
+  process: {type: string}
+steps:
+  - id: stage
+    reuse: true
+    data:
+      id: "${inputs.sample.id}"
+      point: "${inputs.point}"
+      process: "${inputs.process}"
+      seed: "${inputs.sample.seed}"
+      shower: "${inputs.sample.shower}"
+      pb: "${inputs.sample.pb}"
+    input:
+      - name: template
+        source: "${inputs.template}"
+        type: Text
+        path: event.txt
+        actions:
+          - type: Replace
+            mode: typed
+            variables: [{name: seed, placeholder: ">>>SEED<<<"}]
+      - name: metadata
+        source: "${inputs.metadata}"
+        type: JSON
+        path: metadata.json
+        actions:
+          - type: Replace
+            mode: typed
+            variables:
+              - {name: seed, placeholder: ">>>SEED<<<"}
+              - {name: shower, placeholder: ">>>SHOWER<<<"}
+              - {name: pb, placeholder: ">>>PB<<<"}
+    command:
+      - {tool: copy, cwd: ., argv: [event.txt, events.hepmc]}
+      - {tool: copy, cwd: ., argv: [metadata.json, summary.json]}
+    output:
+      - name: summary
+        type: JSON
+        strict: true
+        path: summary.json
+        save: true
+        variables:
+          - {name: seed, entry: seed}
+          - {name: shower, entry: shower}
+          - {name: events, entry: events}
+          - {name: energy, entry: energy}
+          - {name: cross_section_pb, entry: sigma_pb}
+          - {name: cross_section_uncert_pb, entry: error_pb}
+      - name: events
+        type: HepMC
+        weight_name: Weight
+        path: events.hepmc
+        save: true
+        variables:
+          - {name: events, entry: events}
+          - {name: weight_name, entry: nominal.name}
+          - {name: sum_weights, entry: nominal.sum}
+          - {name: sum_weights_squared, entry: nominal.sum_squared}
+          - {name: min_weight, entry: nominal.min}
+          - {name: max_weight, entry: nominal.max}
+outputs:
+  sample: "${steps.stage.output}"

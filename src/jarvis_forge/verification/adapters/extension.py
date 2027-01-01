@@ -79,7 +79,7 @@ class Extension:
     def implementation(self, node, bindings):
         sources = [Path(__file__), Path(self.handler.__code__.co_filename)]
         modules = {"suite.step": ("suite.py", "recipe_values.py", "environment.py"),
-                   "bench.step": ("bench.py", "bench_cards.py", "bench_project.py", "recipe_values.py"),
+                   "bench.step": ("bench.py", "bench_cards.py", "numeric.py", "bench_project.py", "recipe_values.py"),
                    "checker.run": ("testing.py", "testing_run.py", "testing_evidence.py", "test_metadata.py")}
         sources.extend(Path(__file__).parents[2] / name for name in modules.get(node["capability"], ()))
         if node["provider"] == "forge" and node["capability"] == "performance.run":

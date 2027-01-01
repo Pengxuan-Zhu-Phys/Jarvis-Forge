@@ -13,7 +13,7 @@ import tempfile
 from xml.etree import ElementTree
 
 from ..identity import file_digest, strict_loads
-from ..paths import contained
+from ..paths import contained, relative_parts
 from .process import wait_for
 from .protocol import request_document, result_document, write_json
 
@@ -167,6 +167,20 @@ class CTest:
         if path.exists() or path.is_symlink():
             raise ValueError("A native report already exists before dispatch.")
         argv = [call["program"], *self.command(path, discover)]
+        if self.capability == "pytest.run":
+            inputs = call["inputs"]
+            if "project" in inputs:
+                work, error = contained(work, inputs["project"])
+                if error or not work.is_dir():
+                    raise ValueError("Expected a project directory within the native tree.")
+            if inputs.get("select"):
+                tests = _unique(inputs["tests"])
+                for test in tests:
+                    filename = test.partition("::")[0]
+                    if (not relative_parts(filename) or not filename.endswith(".py")
+                            or filename.startswith(("@", "-")) or not contained(work, filename)[0]):
+                        raise ValueError("Invalid native test path.")
+                argv.append(json.dumps(tests, ensure_ascii=False))
         if time.monotonic() >= deadline:
             raise ValueError("Time limit reached before native execution.")
         with stdout.open("ab") as out, stderr.open("ab") as err:
@@ -252,9 +266,14 @@ import pytest
 sys.path.insert(0, str(pathlib.Path.cwd()))
 path = pathlib.Path(sys.argv[1])
 discover = sys.argv[2] == "collect"
+selected = set(json.loads(sys.argv[3])) if len(sys.argv) > 3 else set()
 items, phases = [], {}
 class Capture:
     completed = 0
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(self, items):
+        if selected:
+            items[:] = [item for item in items if item.nodeid in selected]
     def pytest_collection_finish(self, session):
         items.extend(item.nodeid for item in session.items)
     def pytest_runtest_logreport(self, report):
@@ -265,12 +284,18 @@ class Capture:
                                   "total": len(items), "id": report.nodeid}), file=progress)
         phases.setdefault(report.nodeid, []).append({
             "when": report.when, "outcome": report.outcome,
+            "subtest": type(report).__name__ == "SubtestReport",
+            "start": report.start, "stop": report.stop, "duration": report.duration,
             "reason": (str(report.longrepr[2]).removeprefix("Skipped: ")
                        if report.skipped and isinstance(report.longrepr, tuple)
                        else str(report.longrepr) if report.longrepr else ""),
             "stdout": report.capstdout, "stderr": report.capstderr})
 args = ["-p", "no:cacheprovider", "-q"]
-rc = pytest.main(args + (["--collect-only"] if discover else []), plugins=[Capture()])
+if discover:
+    args += ["--collect-only"]
+if selected:
+    args += ["-o", "addopts=", "--", *sorted({name.split("::")[0] for name in selected})]
+rc = pytest.main(args, plugins=[Capture()])
 with path.open("x", encoding="utf-8") as fp:
     json.dump({"tests": items, "phases": phases, "version": pytest.__version__}, fp)
 sys.exit(rc)
@@ -300,9 +325,12 @@ class Pytest(CTest):
         _scope(list(document["phases"]), expected)
         rows = {}
         for name, stages in document["phases"].items():
-            order = [item["when"] for item in stages]
+            order = [item["when"] for item in stages if not item.get("subtest")]
             outcomes = [item["outcome"] for item in stages]
             if (order not in (["setup", "call", "teardown"], ["setup", "teardown"])
+                    or any(s.get("subtest") and (s["when"] != "call" or len(order) != 3
+                                                 or not 0 < i < len(stages) - 2)
+                           for i, s in enumerate(stages))
                     or (len(order) == 3) != (outcomes[0] == "passed")
                     or set(outcomes) - {"passed", "failed", "skipped"}):
                 raise ValueError(f"Incomplete pytest phases for {name}.")

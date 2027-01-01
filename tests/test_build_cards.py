@@ -99,16 +99,20 @@ def test_mg5_acceptance_rejects_an_update_enabled_configuration(tmp_path):
 
 
 @pytest.mark.parametrize("app,program", [("gambit", "gambit"), ("cbs", "CBS")])
-def test_gambit_and_cbs_automatically_share_profile_sources(home, tmp_path, app, program):
+def test_gambit_and_cbs_use_versioned_profile_sources(home, tmp_path, app, program):
     scope = ForgeHome(home.root / "profiles/ubuntu24")
     graph = builds.graph(home, ROOT / "builds" / (app + ".yaml"))
     node = graph["nodes"][graph["root"]]
     spec = next(iter(node["config"]["sources"].values()))
     source = build_sources.location(scope, spec)
-    assert source == scope.root / "sources/gambit-2.7.0"
+    version = spec["shared"]["version"]
+    assert source == scope.root / f"sources/gambit-{version}"
+    assert spec["url"].endswith("/" + spec["subdir"].removeprefix("gambit-"))
     assert not source.exists()
     other = builds.load(ROOT / "builds" / ("cbs.yaml" if app == "gambit" else "gambit.yaml"))
-    assert spec == next(iter(other["config"]["sources"].values()))
+    other_spec = next(iter(other["config"]["sources"].values()))
+    # Different snapshots must never collide, identical pins may share a build tree.
+    assert (source == build_sources.location(scope, other_spec)) == (spec["sha256"] == other_spec["sha256"])
     assert "source" not in node["parameters"]
     step = next(s for s in node["ordered"] if s["uses"] == "cmake.project")
     options = step["with"]

@@ -4,6 +4,14 @@ include CHANGELOG.md
 include examples/plot-library/library.yaml examples/plot-library/playlists/plot-*.json
 include examples/calculator-validation/jarvis.forge.yaml examples/calculator-validation/bin/*.yaml
 include examples/calculator-validation/recipes/*.yaml examples/calculator-validation/cards/*.json
+include examples/cbs-validation/jarvis.forge.yaml examples/cbs-validation/bin/*.yaml
+include examples/cbs-validation/report.yaml examples/cbs-validation/templates/*.yaml
+include examples/cbs-validation/recipes/*.yaml examples/cbs-validation/cards/*.yaml
+include examples/cbs-validation/cards/*.dat examples/cbs-validation/cards/*.mg5
+include examples/cbs-validation/cards/*.index examples/cbs-validation/cards/native/*.dat
+include examples/events-validation/jarvis.forge.yaml examples/events-validation/bin/*.yaml
+include examples/events-validation/recipes/*.yaml examples/events-validation/cards/*.json
+include examples/events-validation/cards/*.yaml examples/events-validation/cards/*.txt
 include examples/forge-validation/jarvis.forge.yaml examples/forge-validation/bin/[a-z]*.yaml
 
 include examples/cbs-test-atlas/jarvis.forge.yaml examples/cbs-test-atlas/bin/atlas.yaml
@@ -14,7 +22,7 @@ include examples/cbs-test-atlas/data/physics-cases/atlas-bh/generate-[wz]/proc_c
 
 include tests/checker.yaml tests/conftest.py tests/test_*.py
 include tests/verification_examples.py
-include tests/env_fixtures.py tests/profile_fixtures.py tests/spack_reuse_probe.py
+include tests/disk_fixtures.py tests/env_fixtures.py tests/profile_fixtures.py tests/spack_reuse_probe.py
 include tests/metadata/[a-z]*.yaml
 include tests/acceptance/eggbox/eggbox_smoke.py tests/acceptance/eggbox/jforge-tests.yaml
 include tests/fixtures/spack_repo/forge_test/repo.yaml

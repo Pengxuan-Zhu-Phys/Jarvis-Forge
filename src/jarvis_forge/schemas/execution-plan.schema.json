@@ -19,6 +19,7 @@
     "environment"
   ],
   "properties": {
+    "timeout_default_seconds": {"type": "number", "exclusiveMinimum": 0},
     "reference_values": {"type": "object", "additionalProperties": {"type": "array"}},
     "references": {"type": "object", "required": ["golden", "daily"], "additionalProperties": false,
       "properties": {"golden": {"type": "object"}, "daily": {"type": "object"}}},
@@ -117,6 +118,8 @@
             "type": "string",
             "pattern": "^modules/[0-9]{4,}-module/0001-attempt$"
           },
+          "timeout_seconds": {"type": "number", "exclusiveMinimum": 0},
+          "timeout_source": {"enum": ["default", "execution", "composite", "module"]},
           "implementation": {
             "type": "object",
             "required": ["id"],

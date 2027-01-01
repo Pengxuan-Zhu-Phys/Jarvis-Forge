@@ -41,10 +41,13 @@ def _save_outputs(workspace, paths):
     write_json(Path(workspace) / OUTPUTS, {"schema_version": 1, "kind": "app-outputs", "paths": paths})
 
 
-def record_output(workspace, path):
-    """Note that Forge has just created this path for the workspace."""
+def record_output(workspace, path, staged=None):
+    """Note that Forge has just created this path for the workspace.
+
+    `staged` is the directory about to be renamed to `path`. It keeps its identity.
+    """
     paths = _outputs(workspace)
-    paths[str(path)] = identity(Path(path))
+    paths[str(path)] = identity(Path(staged or path))
     _save_outputs(workspace, paths)
 
 
@@ -107,7 +110,11 @@ def claim_directory(home, workspace, path, *, prefix=False):
             raise unowned_error(path)
         return
     path.mkdir(parents=True)
-    record_output(workspace, path)
+    try:
+        record_output(workspace, path)
+    except BaseException:
+        path.rmdir()  # An unrecorded directory would stop every later attempt.
+        raise
 
 
 def workspace_candidates(home):

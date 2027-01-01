@@ -271,3 +271,61 @@ definitions:
   - Uses isolated local fixtures. External product releases and HPC services require separate checks.
   review:
     status: draft
+- id: forge.verification.controller-signal
+  title: Verify foreground cancellation under lock
+  purpose: Verify foreground cancellation under lock.
+  binding:
+    adapter: pytest
+    selector: tests/test_process_groups.py::test_controller_signal
+  scenario:
+    inputs:
+      project: Isolated POSIX processes and temporary output files
+    action: Send SIGINT, SIGTERM or SIGHUP to the controller after its writers start. Probe the real locks independently.
+  criteria:
+  - id: contract
+    expected: The controller returns 130. No writer survives lock release or changes the file after shutdown.
+    verification: automated
+  failure_meaning: Later work could overlap an earlier writer or inherit the wrong signal policy.
+  limitations:
+  - Does not simulate SIGKILL of the controller or a detached external service.
+  review:
+    status: draft
+- id: forge.verification.signal-scope-restores-handlers
+  title: Restore caller signal handlers
+  purpose: Restore caller signal handlers.
+  binding:
+    adapter: pytest
+    selector: tests/test_process_groups.py::test_signal_scope_restores_handlers
+  scenario:
+    inputs:
+      project: Isolated POSIX processes and temporary output files
+    action: Interrupt nested foreground work and inspect the original signal handlers.
+  criteria:
+  - id: contract
+    expected: Both scopes observe cancellation and the outer handlers are restored.
+    verification: automated
+  failure_meaning: Later work could overlap an earlier writer or inherit the wrong signal policy.
+  limitations:
+  - Does not simulate SIGKILL of the controller or a detached external service.
+  review:
+    status: draft
+- id: forge.verification.writer-cleanup
+  title: Drain writers after process termination
+  purpose: Drain writers after process termination.
+  binding:
+    adapter: pytest
+    selector: tests/test_process_groups.py::test_writer_cleanup
+  scenario:
+    inputs:
+      project: Isolated POSIX processes and temporary output files
+    action: Stop a process by timeout, cancellation, leader exit or observer failure while its child ignores graceful
+      shutdown.
+  criteria:
+  - id: contract
+    expected: The leader is reaped and the child cannot write after control returns.
+    verification: automated
+  failure_meaning: Later work could overlap an earlier writer or inherit the wrong signal policy.
+  limitations:
+  - Does not simulate SIGKILL of the controller or a detached external service.
+  review:
+    status: draft

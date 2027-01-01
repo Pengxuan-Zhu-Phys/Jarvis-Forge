@@ -147,6 +147,47 @@ def test_explicit_steps(tmp_path):
     assert len(list(reused.rglob("reuse.json"))) == 5
 
 
+def test_cancelled_steps_keep_their_saved_tree(tmp_path):
+    """Continue after a finished step that saved an empty directory and an executable."""
+    import threading
+    import time
+    from jarvis_forge.verification import resume_run
+    definition = recipe()
+    step = definition["steps"][0]
+    step["reuse"] = False
+    step["input"].insert(0, {"name": "work", "path": "PROC", "kind": "tree", "writable": True,
+                             "source": "${steps.prepare.output.folder.file}"})
+    log, gate = tmp_path / "log", tmp_path / "gate"
+    log.touch()
+    note = f"import os,pathlib,time; open({str(log)!r},'a').write('%s ');"
+    step["command"][0]["argv"][1] = (
+        note % "run" + f"\nwhile not os.path.exists({str(gate)!r}): time.sleep(.05)\n"
+        "assert os.path.isdir('PROC/empty') and os.access('PROC/run', os.X_OK)\n"
+        "os.rename('PROC', 'nested'); print(open('seed').read())")
+    definition["steps"].insert(0, {
+        "id": "prepare", "input": [],
+        "command": [{"tool": "program", "cwd": ".", "argv": ["-c", note % "prepare" + (
+            "p=pathlib.Path('PROC/empty'); p.mkdir(parents=True); p=p.parent/'run'; p.write_text('data'); p.chmod(0o700)")]}],
+        "output": [{"name": "folder", "kind": "tree", "path": "PROC", "require": ["empty", "run"]}],
+    })
+    path = write(tmp_path, record(tmp_path, definition))
+    cancel = threading.Event()
+
+    def trip():
+        while "run" not in log.read_text():
+            time.sleep(0.02)
+        cancel.set()
+
+    threading.Thread(target=trip, daemon=True).start()
+    stopped = run_target(path, root=tmp_path / ".jforge/runs", cancel=cancel)
+    assert stopped["summary"]["status"] == "cancelled", stopped["cases"]
+    gate.touch()
+    result = resume_run(stopped["directory"], project=tmp_path)
+    assert result["summary"]["status"] == "passed", result["cases"]
+    assert log.read_text().split() == ["prepare", "run", "run"]
+    assert read_result(result["directory"])["digest"] == result["digest"]
+
+
 def test_tree_and_foreach(tmp_path):
     definition = recipe()
     loop = definition["steps"][0]
@@ -219,8 +260,12 @@ def test_failure_retry_and_timeout(tmp_path):
         },
     )
     data = record(tmp_path, definition)
-    data["modules"]["sample0"]["retries"] = 1
+    data["modules"]["sample0"].update(retries=1, timeout_seconds=120)
+    data["execution"]["timeout_seconds"] = 7200
     result, folder = execute(tmp_path, data)
+    plan = json.loads((folder / "plan.json").read_text())
+    module, = [m for m in plan["modules"] if m["instance"].startswith("sample0/")]
+    assert (module["timeout_seconds"], module["timeout_source"]) == (120, "composite")
     assert result["summary"]["status"] == "passed", result["cases"]
     logs = sorted(folder.rglob("commands/0002/command.json"))
     assert [json.loads(f.read_text())["exit"] for f in logs] == [1, 0]
@@ -426,3 +471,169 @@ def test_private_tree_identity(tmp_path):
     result, changed = execute(tmp_path, data)
     assert result["summary"]["status"] == "passed" and not list(changed.rglob("reuse.json"))
     assert next(changed.rglob("work/assets/empty")).is_dir()
+
+
+def test_reference_readback(tmp_path):
+    definition = recipe()
+    step = definition["steps"][0]
+    definition["inputs"]["base"] = {"type": "artifact", "kind": "tree"}
+    source = {
+        "name": "base",
+        "kind": "tree",
+        "source": "${inputs.base}",
+        "path": "original",
+    }
+    step["input"].append(source)
+    rule = {
+        "input": "base",
+        "path": "original.json",
+        "fields": ["answer"],
+        "rtol": 1e-6,
+    }
+    output = step["output"][0]
+    output["against"] = rule
+    output["variables"].append({"name": "extra", "entry": "extra"})
+    step["command"][-1]["argv"][1] = (
+        'print(\'{"answer":11,"extra":2}\'); raise SystemExit(7)'
+    )
+    base = tmp_path / "base"
+    base.mkdir()
+    original = base / "original.json"
+    original.write_text('{"answer":11.000001}')
+
+    def bound():
+        data = record(tmp_path, definition)
+        data["inputs"]["base"] = {
+            "path": "base",
+            "media_type": "application/x-directory",
+        }
+        data["modules"]["sample0"]["inputs"]["base"] = "${inputs.base}"
+        return data
+
+    result, directory = execute(tmp_path, bound())
+    assert result["summary"]["status"] == "passed", result["cases"]
+    trace = json.loads(next(directory.rglob("trace.json")).read_text())
+    assert trace["references"]["result"] == {
+        "path": "original/original.json",
+        "expected": {"answer": 11.000001},
+        "actual": {"answer": 11},
+    }
+    original.write_text('{"answer":12}')
+    failed, directory = execute(tmp_path, bound())
+    assert failed["summary"]["status"] == "failed"
+    assert any("result.answer" in p.read_text() for p in directory.rglob("stderr.log"))
+    original.write_text('{"other":11}')
+    failed, directory = execute(tmp_path, bound())
+    assert failed["summary"]["status"] == "failed"
+    assert not list(directory.rglob("command.json"))
+    for change in [
+        {"input": "card"},
+        {"input": "unknown"},
+        {"path": "../other"},
+        {"fields": []},
+        {"fields": ["bad"]},
+        {"fields": ["answer", "answer"]},
+        {"rtol": True},
+        {"rtol": -1},
+    ]:
+        output["against"] = {**rule, **change}
+        with pytest.raises(VerificationError):
+            compile_target(write(tmp_path, bound()))
+    output["against"] = rule
+    # A program may edit its private copy. It cannot change the pre-command baseline.
+    source["writable"] = True
+    original.write_text('{"answer":12}')
+    argv = step["command"][0]["argv"]
+    saved = argv[1]
+    argv[1] = """open('original/original.json', 'w').write('{"answer":11}'); """ + saved
+    failed, directory = execute(tmp_path, bound())
+    assert failed["summary"]["status"] == "failed"
+    assert any("expected 12" in p.read_text() for p in directory.rglob("stderr.log"))
+    assert original.read_text() == '{"answer":12}'
+    argv[1] = saved
+    source.update(kind="file", writable=False)
+    definition["inputs"]["base"]["kind"] = "file"
+    output["against"] = {"input": "base", "fields": ["answer"]}
+    original.write_text('{"answer":11}')
+    data = bound()
+    data["inputs"]["base"] = {"path": "base/original.json"}
+    result, _ = execute(tmp_path, data)
+    assert result["summary"]["status"] == "passed"
+
+
+def test_internal_links(tmp_path):
+    """Replay a prepared tree with relocatable, live references inside each private copy."""
+    definition = recipe()
+    step = definition["steps"][0]
+    step["input"].insert(0, {
+        "name": "base", "path": "private", "kind": "tree", "writable": True,
+        "source": "${steps.prepare.output.base.file}",
+    })
+    argv = step["command"][0]["argv"]
+    original = argv[1]
+    argv[1] = (
+        "from pathlib import Path; f=Path('private/shared'); "
+        "assert f.read_text()=='before'; f.write_text('after'); "
+        "assert Path('private/sub/ref').read_text()=='after'; " + argv[1]
+    )
+    build = (
+        "from pathlib import Path; d=Path('base/sub'); d.mkdir(parents=True); "
+        "Path('base/shared').write_text('before'); "
+        "Path('base/link').symlink_to('shared'); (d/'ref').symlink_to('../link')"
+    )
+    slot = {"name": "base", "kind": "tree", "path": "base", "links": "internal"}
+    definition["steps"].insert(0, {
+        "id": "prepare", "reuse": True, "input": [],
+        "command": [{"tool": "program", "cwd": ".", "argv": ["-c", build]}],
+        "output": [slot],
+    })
+    data = record(tmp_path, definition)
+    for n in (1, 2):
+        data["parameters"]["jobs"][0]["n"] = n
+        data["modules"]["verify"]["inputs"]["expected"] = [n + 10]
+        result, directory = execute(tmp_path, data)
+        assert result["summary"]["status"] == "passed", result["cases"]
+        assert next(directory.rglob("work/private/sub/ref")).is_symlink()
+        assert next(directory.rglob("saved/output/base/base/shared")).read_text() == "before"
+        assert not any(p.is_symlink() for p in next(directory.rglob("saved/output/base/base")).rglob("*"))
+        assert len(list(directory.rglob("reuse.json"))) == n - 1
+    slot.pop("links")
+    failed, _ = execute(tmp_path, record(tmp_path, definition))
+    assert failed["summary"]["status"] == "failed"
+    slot["links"] = "internal"
+    step["input"][0]["writable"] = False
+    argv[1] = "from pathlib import Path; assert Path('private/sub/ref').read_text()=='before'; " + original
+    result, _ = execute(tmp_path, record(tmp_path, definition))
+    assert result["summary"]["status"] == "passed", result["cases"]
+    for target in ["/etc/hosts", "../../outer", "../../base/shared", "../absent", "../sub", "ref"]:
+        definition["steps"][0]["command"][0]["argv"][1] = (
+            "open('outer','w').close(); " + build.replace("'../link'", repr(target))
+        )
+        failed, directory = execute(tmp_path, record(tmp_path, definition))
+        assert failed["summary"]["status"] == "failed"
+        assert not list(directory.rglob("work/private"))
+
+
+def test_calculator_example_contracts():
+    """All reference projects must validate against the actual installed adapters."""
+    from jarvis_forge.verification.commands import validate_target
+
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    projects = sorted(path.parent for path in examples.glob("*/jarvis.forge.yaml")
+                      if (path.parent / "recipes").is_dir())
+    assert projects
+    for project in projects:
+        result = validate_target(cwd=project)
+        assert result["exit"] == 0, (project.name, result)
+
+
+def test_portal_base_roundtrip(tmp_path):
+    """Exercise the public input and output API without optional formats or Operas."""
+    import asyncio
+    from jarvis_forge.verification.portal_io import PortalIO
+
+    io = PortalIO(tmp_path)
+    slot = {"name": "sample", "type": "JSON", "path": "sample.json"}
+    fields = [{"name": "x"}]
+    asyncio.run(io.write(dict(slot, actions=[{"type": "Dump", "variables": fields}]), {"x": 7}))
+    assert asyncio.run(io.read(dict(slot, variables=fields))) == {"x": 7}

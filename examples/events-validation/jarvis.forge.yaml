@@ -1,0 +1,7 @@
+schema_version: 1
+kind: playlist
+name: event-contracts
+title: Event validation with synthetic inputs
+revision: "1"
+records:
+  - card: bin/example.yaml

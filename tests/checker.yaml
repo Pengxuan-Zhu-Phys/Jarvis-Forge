@@ -78,7 +78,11 @@ groups:
   - tests/test_build_apps.py
   - tests/test_bench.py
   - tests/test_homebrew_backend.py
+  - tests/test_homebrew_recovery.py
+  - tests/disk_fixtures.py
   - src/jarvis_forge/bench*.py
+  - src/jarvis_forge/numeric.py
+  - src/jarvis_forge/slurm.py
   - src/jarvis_forge/homebrew_backend.py
   - src/jarvis_forge/managed_envs.py
   - src/jarvis_forge/unified_profiles.py
@@ -175,6 +179,7 @@ groups:
   - tests/test_package_operations.py
   - tests/test_package_terminal.py
   - tests/test_homebrew_backend.py
+  - tests/test_homebrew_recovery.py
   - tests/test_spack_planning.py
   - tests/test_parallelism.py
   inputs:
@@ -214,6 +219,8 @@ groups:
   - src/jarvis_forge/card/*.yaml
   - tests/test_apt_progress.py
   - tests/test_homebrew_backend.py
+  - tests/test_homebrew_recovery.py
+  - tests/disk_fixtures.py
   - src/jarvis_forge/homebrew_backend.py
   - src/jarvis_forge/card/homebrew_checks.json
   - src/jarvis_forge/build_catalog.py
@@ -300,6 +307,8 @@ groups:
   - src/jarvis_forge/env_runtime.py
   - src/jarvis_forge/build_environment.py
   - src/jarvis_forge/bench*.py
+  - src/jarvis_forge/numeric.py
+  - src/jarvis_forge/slurm.py
   - src/jarvis_forge/checker.py
   - src/jarvis_forge/testing*.py
   - src/jarvis_forge/playlist_jobs.py
@@ -336,6 +345,8 @@ groups:
   - src/jarvis_forge/profile_entry.py
   - tests/fixtures/envs/envs.json
   - tests/test_homebrew_backend.py
+  - tests/test_homebrew_recovery.py
+  - tests/disk_fixtures.py
   - tools/build*assets.py
   - envs/*.yaml
   - envs/release.json
@@ -455,7 +466,9 @@ groups:
   - src/jarvis_forge/case_index.py
   - src/jarvis_forge/test_report_api.py
   - src/jarvis_forge/playlist*.py
+  - src/jarvis_forge/process_groups.py
   - src/jarvis_forge/verification/*.py
+  - src/jarvis_forge/verification/plot_layout.yaml
   - src/jarvis_forge/verification/modules/*.py
   - tests/metadata/verification-phase-d.yaml
   - tests/test_verification_collider.py
@@ -470,6 +483,8 @@ groups:
   - src/jarvis_forge/app_dependencies.py
   - src/jarvis_forge/unified_profiles.py
   - src/jarvis_forge/bench*.py
+  - src/jarvis_forge/numeric.py
+  - src/jarvis_forge/slurm.py
   - src/jarvis_forge/test_discovery.py
   - src/jarvis_forge/environment_registry.py
   - src/jarvis_forge/env_instances.py
@@ -515,6 +530,9 @@ groups:
   - tests/test_cbs_bench.py
   inputs:
   - src/jarvis_forge/bench*.py
+  - src/jarvis_forge/numeric.py
+  - src/jarvis_forge/slurm.py
+  - src/jarvis_forge/paths.py
   - src/jarvis_forge/env_runtime.py
   - src/jarvis_forge/env_service.py
   - src/jarvis_forge/env_pins.py
@@ -546,6 +564,7 @@ groups:
   - tests/test_profile_transactions.py
   - tests/test_profile_lifecycle.py
   - tests/test_package_lifecycle.py
+  - tests/test_package_recovery.py
   - tests/test_socket_runtime.py
   - tests/test_profile_exports.py
   - tests/test_build_apps.py
@@ -587,6 +606,8 @@ groups:
   - src/jarvis_forge/scope_locks.py
   - src/jarvis_forge/scope_cleanup.py
   - tests/test_package_lifecycle.py
+  - tests/test_package_recovery.py
+  - tests/disk_fixtures.py
   - tests/test_socket_runtime.py
   - tests/test_profile_exports.py
   - tests/test_build_apps.py
@@ -610,6 +631,7 @@ groups:
   - tests/test_verification_foreach.py
   - tests/test_verification_portal_io.py
   - tests/test_verification_calculator.py
+  - tests/test_verification_events.py
   - tests/test_verification_review.py
   - tests/test_verification_run.py
   - tests/test_verification_integrity.py
@@ -625,13 +647,21 @@ groups:
   - tests/test_verification_regression.py
   - tests/test_verification_playback.py
   - tests/test_verification_handoff.py
+  - tests/test_process_groups.py
   inputs:
+  - src/jarvis_forge/process_groups.py
+  - src/jarvis_forge/package_operations.py
+  - src/jarvis_forge/homebrew_backend.py
+  - src/jarvis_forge/bench.py
+  - src/jarvis_forge/testing_run.py
   - src/jarvis_forge/paths.py
   - src/jarvis_forge/storage.py
   - src/jarvis_forge/verification/*.py
+  - src/jarvis_forge/numeric.py
   - src/jarvis_forge/verification/modules/*.py
   - src/jarvis_forge/verification/adapters/*.py
   - src/jarvis_forge/verification/descriptors/*.yaml
+  - src/jarvis_forge/verification/plot_layout.yaml
   - src/jarvis_forge/schemas/playlist.schema.json
   - src/jarvis_forge/schemas/record.schema.json
   - src/jarvis_forge/schemas/module.schema.json
@@ -650,6 +680,7 @@ groups:
   - tests/test_verification_foreach.py
   - tests/test_verification_portal_io.py
   - tests/test_verification_calculator.py
+  - tests/test_verification_events.py
   - tests/test_verification_review.py
   - tests/test_verification_run.py
   - tests/test_verification_integrity.py
@@ -665,6 +696,7 @@ groups:
   - tests/test_verification_regression.py
   - tests/test_verification_playback.py
   - tests/test_verification_handoff.py
+  - tests/test_process_groups.py
   - tests/verification_examples.py
   - src/jarvis_forge/dependency_planning.py
   - src/jarvis_forge/env_instances.py
@@ -676,7 +708,23 @@ groups:
   - tests/metadata/verification.yaml
   - tests/metadata/verification-foreach.yaml
   - tests/metadata/verification-portal.yaml
+  - tools/validation/bind_samples.py
   - tests/metadata/verification-calculator.yaml
+  - tests/metadata/verification-events.yaml
+  - examples/cbs-validation/jarvis.forge.yaml
+  - examples/cbs-validation/templates/*.yaml
+  - examples/cbs-validation/report.yaml
+  - examples/cbs-validation/bin/*.yaml
+  - examples/cbs-validation/recipes/*.yaml
+  - examples/cbs-validation/cards/*.yaml
+  - examples/cbs-validation/cards/*.mg5
+  - examples/cbs-validation/cards/*.index
+  - examples/cbs-validation/cards/*.dat
+  - examples/cbs-validation/cards/native/*.dat
+  - examples/events-validation/jarvis.forge.yaml
+  - examples/events-validation/bin/*.yaml
+  - examples/events-validation/recipes/*.yaml
+  - examples/events-validation/cards/*
   - src/jarvis_forge/verification/calculator/*.py
   - examples/calculator-validation/**/*.yaml
   - examples/calculator-validation/cards/*.json
@@ -715,6 +763,8 @@ groups:
   - src/jarvis_forge/runner.py
   - src/jarvis_forge/suite.py
   - src/jarvis_forge/bench*.py
+  - src/jarvis_forge/numeric.py
+  - src/jarvis_forge/slurm.py
   - src/jarvis_forge/testing*.py
   - src/jarvis_forge/test_metadata.py
   - tests/test_test_run.py

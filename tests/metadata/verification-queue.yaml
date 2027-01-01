@@ -81,3 +81,269 @@ definitions:
   - Real HPC scheduling and native package installations require a separate host check.
   review:
     status: draft
+- id: forge.verification.scheduled-uncertainty
+  title: "Slurm query uncertainty and allocation identity"
+  purpose: "Keep an existing array allocation when observations do not establish its outcome."
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_queue.py::test_uncertain_scheduler_preserves_worker_receipt
+  scenario:
+    inputs:
+      project: A frozen record and controlled scheduler responses
+    action: "Fail either query, hide accounting or return other slots, then reconnect and try both a foreign and the original slot."
+  criteria:
+  - id: contract
+    expected: "Only one submission occurs. A transient uncertain view preserves the queued receipt and the matching worker can complete the run."
+    verification: automated
+  failure_meaning: "A query or unrelated scheduler record may supersede a live allocation."
+  limitations:
+  - Shared filesystem locking must also be checked on a cluster.
+  review:
+    status: draft
+- id: forge.recovery.resume-refused-wave
+  title: Partial submission refusal
+  purpose: Only the refused suffix is sent again, preserving the first allocation and dependency.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_queue.py::test_resume_refused_wave
+  scenario:
+    inputs:
+      project: Isolated project, execution receipts and controller state
+    action: Reject the second wave and reconnect twice.
+  criteria:
+  - id: contract
+    expected: Only the refused suffix is sent again, preserving the first allocation and dependency.
+    verification: automated
+  failure_meaning: Recovery could duplicate work, strand a request or conceal a failed execution.
+  limitations:
+  - Live scheduler and shared filesystem behavior require a separate cluster run.
+  review:
+    status: draft
+- id: forge.recovery.lost-receipt-reconnect
+  title: Unconfirmed submission
+  purpose: Only one matching array allocation restores the receipt without submitting again.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_queue.py::test_lost_receipt_reconnect
+  scenario:
+    inputs:
+      project: Isolated project, execution receipts and controller state
+    action: Lose the reply and return missing, foreign, conflicting and exact allocations.
+  criteria:
+  - id: contract
+    expected: Only one matching array allocation restores the receipt without submitting again.
+    verification: automated
+  failure_meaning: Recovery could duplicate work, strand a request or conceal a failed execution.
+  limitations:
+  - Live scheduler and shared filesystem behavior require a separate cluster run.
+  review:
+    status: draft
+- id: forge.recovery.worker-recovers-and-requeues
+  title: Worker generation ownership
+  purpose: A matching allocation with a higher restart count can complete the frozen record exactly once.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_queue.py::test_worker_recovers_and_requeues
+  scenario:
+    inputs:
+      project: Isolated project, execution receipts and controller state
+    action: Confirm a lost receipt from the worker and crash before dispatch.
+  criteria:
+  - id: contract
+    expected: A matching allocation with a higher restart count can complete the frozen record exactly once.
+    verification: automated
+  failure_meaning: Recovery could duplicate work, strand a request or conceal a failed execution.
+  limitations:
+  - Live scheduler and shared filesystem behavior require a separate cluster run.
+  review:
+    status: draft
+- id: forge.recovery.submission-diagnostics-are-not-receipts
+  title: Ambiguous scheduler responses
+  purpose: An ambiguous response never authorizes automatic replay.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_queue.py::test_submission_diagnostics_are_not_receipts
+  scenario:
+    inputs:
+      project: Isolated project, execution receipts and controller state
+    action: Return an invalid response, signal exit, conflicting ID or multiple IDs.
+  criteria:
+  - id: contract
+    expected: An ambiguous response never authorizes automatic replay.
+    verification: automated
+  failure_meaning: Recovery could duplicate work, strand a request or conceal a failed execution.
+  limitations:
+  - Live scheduler and shared filesystem behavior require a separate cluster run.
+  review:
+    status: draft
+- id: forge.recovery.requeue-interrupted-command
+  title: Restart a stopped command
+  purpose: The interrupted outcome is retained and the resumed result is verifiable.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_queue.py::test_requeue_interrupted_command
+  scenario:
+    inputs:
+      project: Isolated project, execution receipts and controller state
+    action: Terminate a worker in a live module and restart its allocation.
+  criteria:
+  - id: contract
+    expected: The interrupted outcome is retained and the resumed result is verifiable.
+    verification: automated
+  failure_meaning: Recovery could duplicate work, strand a request or conceal a failed execution.
+  limitations:
+  - Live scheduler and shared filesystem behavior require a separate cluster run.
+  review:
+    status: draft
+- id: forge.recovery.bench-refusal-resume
+  title: Bench refusal and resume
+  purpose: Only explicit resume sends a new submission after refusal.
+  binding:
+    adapter: pytest
+    selector: tests/test_bench_land.py::test_bench_refusal_resume
+  scenario:
+    inputs:
+      project: Isolated project, execution receipts and controller state
+    action: Reject an allocation and poll before requesting resume.
+  criteria:
+  - id: contract
+    expected: Only explicit resume sends a new submission after refusal.
+    verification: automated
+  failure_meaning: Recovery could duplicate work, strand a request or conceal a failed execution.
+  limitations:
+  - Live scheduler and shared filesystem behavior require a separate cluster run.
+  review:
+    status: draft
+- id: forge.recovery.bench-worker-confirms-lost-array
+  title: Bench array ownership
+  purpose: The array is recovered once and a stale generation cannot overwrite a repeat.
+  binding:
+    adapter: pytest
+    selector: tests/test_bench_land.py::test_bench_worker_confirms_lost_array
+  scenario:
+    inputs:
+      project: Isolated project, execution receipts and controller state
+    action: Lose a receipt and start a wrong slot, an interrupted owner and a new generation.
+  criteria:
+  - id: contract
+    expected: The array is recovered once and a stale generation cannot overwrite a repeat.
+    verification: automated
+  failure_meaning: Recovery could duplicate work, strand a request or conceal a failed execution.
+  limitations:
+  - Live scheduler and shared filesystem behavior require a separate cluster run.
+  review:
+    status: draft
+- id: forge.recovery.runner-kill-stops-writer-and-unblocks-album
+  title: Playlist writer cleanup
+  purpose: The writer stops before wait returns, cancellation is stable and a new submission can run.
+  binding:
+    adapter: pytest
+    selector: tests/test_playlist_dashboard.py::test_runner_kill_stops_writer_and_unblocks_album
+  scenario:
+    inputs:
+      project: Isolated project, execution receipts and controller state
+    action: Kill a controller during a writing command and replay the album.
+  criteria:
+  - id: contract
+    expected: The writer stops before wait returns, cancellation is stable and a new submission can run.
+    verification: automated
+  failure_meaning: Recovery could duplicate work, strand a request or conceal a failed execution.
+  limitations:
+  - Live scheduler and shared filesystem behavior require a separate cluster run.
+  review:
+    status: draft
+- id: forge.recovery.orphaned-playback-reconciles-request
+  title: Record playback after controller loss
+  purpose: Replay, wait and cancellation agree on one interrupted playback.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_orphaned_playback_reconciles_request
+  scenario:
+    inputs:
+      project: Isolated project, execution receipts and controller state
+    action: Kill a live controller and repeat the identical client request.
+  criteria:
+  - id: contract
+    expected: Replay, wait and cancellation agree on one interrupted playback.
+    verification: automated
+  failure_meaning: Recovery could duplicate work, strand a request or conceal a failed execution.
+  limitations:
+  - Live scheduler and shared filesystem behavior require a separate cluster run.
+  review:
+    status: draft
+- id: forge.recovery.controller-refusal
+  title: Recognize scheduler refusals
+  purpose: A refusal behind a policy name or site banner is confirmed. A lost connection is not.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_queue.py::test_controller_refusal_is_not_a_lost_receipt
+  scenario:
+    inputs:
+      project: Isolated project, execution receipts and controller state
+    action: Return the refusal and transport messages that the scheduler client prints.
+  criteria:
+  - id: contract
+    expected: Only refusals of the controller or the client permit another submission.
+    verification: automated
+  failure_meaning: Work that never reached the scheduler stays blocked, or a live job is sent twice.
+  limitations:
+  - Live scheduler and shared filesystem behavior require a separate cluster run.
+  review:
+    status: draft
+- id: forge.recovery.purged-job
+  title: Settle a job that left the queue
+  purpose: Accounting decides a job that the controller no longer lists.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_queue.py::test_purged_job_uses_accounting
+  scenario:
+    inputs:
+      project: Isolated project, execution receipts and controller state
+    action: Remove a job from the controller after a node failure and reconnect.
+  criteria:
+  - id: contract
+    expected: The loss is reported and one new submission is accepted.
+    verification: automated
+  failure_meaning: A finished job can never be settled or repeated.
+  limitations:
+  - Live scheduler and shared filesystem behavior require a separate cluster run.
+  review:
+    status: draft
+- id: forge.recovery.abandon-submission
+  title: Close an unconfirmed submission
+  purpose: Only the user can release work that the scheduler does not confirm.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_queue.py::test_only_the_user_closes_an_unconfirmed_submission
+  scenario:
+    inputs:
+      project: Isolated project, execution receipts and controller state
+    action: Lose the receipt, cancel, abandon the submission and start the late worker.
+  criteria:
+  - id: contract
+    expected: Cancellation refuses first. The abandoned worker writes no result.
+    verification: automated
+  failure_meaning: An uncertain job blocks the record forever, or its late worker overwrites a newer run.
+  limitations:
+  - Live scheduler and shared filesystem behavior require a separate cluster run.
+  review:
+    status: draft
+- id: forge.recovery.bench-abandon
+  title: Close an unconfirmed Bench submission
+  purpose: Bench applies the same rule as Record.
+  binding:
+    adapter: pytest
+    selector: tests/test_bench_land.py::test_bench_abandons_a_lost_submission
+  scenario:
+    inputs:
+      project: Isolated project, execution receipts and controller state
+    action: Lose the receipt of a Bench submission and abandon it.
+  criteria:
+  - id: contract
+    expected: The run is closed with a record of the submission and can be started again.
+    verification: automated
+  failure_meaning: An uncertain Bench job blocks its repeats forever.
+  limitations:
+  - Live scheduler and shared filesystem behavior require a separate cluster run.
+  review:
+    status: draft

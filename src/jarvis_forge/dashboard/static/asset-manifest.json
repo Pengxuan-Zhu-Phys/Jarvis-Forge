@@ -39,13 +39,13 @@
     },
     {
       "path": "app.css",
-      "bytes": 95830,
-      "sha256": "a41f764bee8222fe50886efb466f97aed2ae073b1e7e234c7eddd589995a0e39"
+      "bytes": 97082,
+      "sha256": "a419ea7dff99ec79dd1175f94015f71d12ee2037037919b31c1f29e411de3b10"
     },
     {
       "path": "app.js",
-      "bytes": 72033,
-      "sha256": "b22f7010f9d5e869c0055e524d7a5d308da9a45ba1e27dfc991e1fd8286e008e"
+      "bytes": 84979,
+      "sha256": "04998cbdb27fecadb509583142bc25b4d464c3fa114a0edd832ace7c205e7fd4"
     },
     {
       "path": "assets/covers/botanical-algae.webp",
@@ -349,8 +349,8 @@
     },
     {
       "path": "components.js",
-      "bytes": 25423,
-      "sha256": "4c97b20dfddc67c41f9efdad36d98dccf9a9b819724653acd819805570488179"
+      "bytes": 25663,
+      "sha256": "c87969b6b892f07b7a0e8d0aa67506146183861579382a6b31b593d3212c78d4"
     },
     {
       "path": "cover-themes.js",

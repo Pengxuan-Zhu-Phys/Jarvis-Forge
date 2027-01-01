@@ -1090,7 +1090,7 @@ def remove(base, name, *, dry_run=False, confirm=None):
                 brew = target.root / "homebrew.json"
                 shared = read_json(brew) if brew.is_file() and not brew.is_symlink() else None
                 with lease(target, exclusive=True):
-                    with app_locked(target), locked(target):
+                    with app_locked(target, unfinished="ignore"), locked(target, unfinished="ignore"):
                         pass
                     delete(base, target)
                 if shared:

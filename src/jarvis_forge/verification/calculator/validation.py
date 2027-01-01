@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-import importlib
-import importlib.metadata
 import math
 from pathlib import Path
 import re
 
 from ..errors import Diagnostic, VerificationError
-from ..identity import canonical, digest_text, file_digest
+from ..formulas import uses_functions
 from ..paths import relative_parts
 from ..portal_io import PortalIO
+from . import reference
+from .providers import OPERAS, PORTAL, ProviderError
 from .recipe import fields, ident
 
 # This is worker policy, not a function list controlled by a recipe.
@@ -72,27 +72,17 @@ def _string(v, planned):
     return (isinstance(v, str) and "\0" not in v) or (planned and isinstance(v, dict) and set(v) == {"$ref"})
 
 
-def _provider(module, dist):
-    root = Path(importlib.import_module(module).__file__).parent
-    files = {
-        p.relative_to(root).as_posix(): file_digest(p)
-        for p in sorted(root.rglob("*"))
-        if p.is_file() and p.suffix in {".py", ".json", ".so"}
-    }
-    return {"version": importlib.metadata.version(dist), "digest": digest_text(canonical(files))}
-
-
 def providers(step):
     result = {}
     if any("type" in slot for side in ("input", "output") for slot in step[side]):
-        result["portal"] = _provider("jarvis_portal", "Jarvis-HEP-Portal")
+        result["portal"] = PORTAL.identity()
     if any(
-        "expression" in var
+        "expression" in var and uses_functions(str(var["expression"]))
         for slot in step["input"]
         for action in slot.get("actions", [])
         for var in action.get("variables", [])
     ):
-        result["operas"] = _provider("jarvis_operas", "Jarvis-Operas")
+        result["operas"] = OPERAS.identity()
     return result
 
 
@@ -106,10 +96,26 @@ def validate(step, layout, root, *, planned=False):
         if key in seen or cmd["tool"] not in layout["tools"]:
             raise ValueError(f"Duplicate command or undeclared tool at {key}")
         seen.add(key)
+    # A commandless step can only inspect supplied read-only artifacts via Portal.
+    importing = not step["command"]
+    if importing:
+        if not step["input"] or not step["output"] or any(
+            s.get("kind") not in ("file", "tree") or s.get("writable") for s in step["input"]
+        ):
+            raise ValueError("An import requires read-only artifacts and typed outputs")
+        for out in step["output"]:
+            path = out["path"]
+            if "type" not in out or "kind" in out or not any(
+                path.startswith(src["path"] + "/") if src["kind"] == "tree" else path == src["path"]
+                for src in step["input"]
+            ):
+                raise ValueError(f"Import output must read a declared input through Portal: {path}")
     io = None
     paths = set()
     for side in ("input", "output"):
         names = set()
+        if importing and side == "output":
+            paths.clear()
         for slot in step[side]:
             name = ident(slot["name"])
             _path(slot["path"])
@@ -125,14 +131,19 @@ def validate(step, layout, root, *, planned=False):
                     if type(slot.get("writable", False)) is not bool:
                         raise ValueError("writable must be boolean")
                 else:
-                    fields(slot, ("name", "path", "kind"), ("require",) if slot["kind"] == "tree" else ())
+                    fields(slot, ("name", "path", "kind"), ("require", "links") if slot["kind"] == "tree" else ())
+                    if "links" in slot and slot["links"] != "internal":
+                        raise ValueError("Only internal file links are supported")
                     if not isinstance(slot.get("require", []), list):
                         raise ValueError("require must be a list")
                     for path in slot.get("require", []):
                         _path(path)
                 continue
-            io = io or PortalIO(root, functions=FUNCTIONS)
             try:
+                io = io or PortalIO(root, functions=FUNCTIONS)
+                if side == "output" and "against" in slot:
+                    slot, original = reference.resolve(slot, step["input"])
+                    io.check(side, original, data, planned=planned)
                 io.check(side, slot, data, planned=planned)
                 for action in slot.get("actions", []):
                     for var in action.get("variables", []):
@@ -144,8 +155,12 @@ def validate(step, layout, root, *, planned=False):
                                     isinstance(data[k], dict) and "$ref" in data[k] for k in names_used
                                 ):
                                     io.evaluate(text, data)
+                            except ProviderError:
+                                raise
                             except Exception as exc:
                                 raise ValueError(f"{var.get('name')}: {exc}") from exc
+            except ProviderError as exc:
+                raise ProviderError(exc.code, f"{side}.{name}: {exc}") from exc
             except Exception as exc:
                 raise ValueError(f"{side}.{name}: {exc}") from exc
     return io
@@ -156,5 +171,7 @@ def preflight(node, location):
     try:
         validate(args["step"], args["layout"], Path.cwd(), planned=True)
         args["layout"]["providers"] = providers(args["step"])
+    except ProviderError as exc:
+        raise VerificationError([Diagnostic(exc.code, f"{node['path']}: {exc}", location)]) from exc
     except Exception as exc:
         raise VerificationError([Diagnostic("schema.invalid", f"{node['path']}: {exc}", location)]) from exc

@@ -282,6 +282,18 @@ class Handler(BaseHTTPRequestHandler):
                 raise ForgeError("Dashboard session required.", code=401)
             if method != "GET" and self.headers.get("Origin") not in {None, f"http://{host}"}:
                 raise ForgeError("Invalid Origin.", code=403)
+            archive_pdf = url.path == "/api/v2/archives/report.pdf"
+            if method == "POST" and (archive_pdf or (len(parts) == 6 and parts[:4] == ["", "api", "v2", "jobs"]
+                    and parts[5] == "report.pdf" and parts[4].endswith("-play"))):
+                # Rendering must not hold the catalog lock or block queue progress.
+                dashboard = self.server.dashboard
+                pdf = records.export_pdf(dashboard.home, dashboard.selected(), None if archive_pdf else parts[4], self._body())
+                with pdf.open("rb") as stream:
+                    self._headers(200, content_type="application/pdf", length=os.fstat(stream.fileno()).st_size,
+                                  extra=(("Content-Disposition", 'attachment; filename="verification.pdf"'),))
+                    import shutil
+                    shutil.copyfileobj(stream, self.wfile)
+                return
             global STATIC
             if STATIC is None: STATIC = static_assets()
             if method == "GET" and url.path.startswith("/fixtures/") and url.path.endswith(".html"):

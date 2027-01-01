@@ -16,17 +16,17 @@ definitions:
   failure_meaning: The build could run against unverified content.
   limitations: [The download callback returns a local archive.]
 - id: forge.presets.shared-checkout
-  title: GAMBIT and CBS share an explicit checkout
-  purpose: Both application cards use the same pinned source archive and native preset-owned build directory.
-  binding: {adapter: pytest, selector: 'tests/test_build_cards.py::test_gambit_and_cbs_automatically_share_profile_sources'}
+  title: GAMBIT and CBS use versioned sources
+  purpose: Both application cards use a pinned source archive and native preset-owned build directory.
+  binding: {adapter: pytest, selector: 'tests/test_build_cards.py::test_gambit_and_cbs_use_versioned_profile_sources'}
   scenario:
     inputs: {environment: Local cards and a temporary profile root}
     action: Plan both application graphs with no source override.
   criteria:
   - id: layout
-    expected: Each graph uses the same managed source, ROOT dependency, source lock and matching configure/build presets, with its own required executable.
+    expected: Each graph uses a versioned source, ROOT dependency, source lock and matching configure/build presets, with its own required executable.
     verification: automated
-  failure_meaning: Applications use different source trees or override the upstream preset layout.
+  failure_meaning: Applications collide across versions or override the upstream preset layout.
   limitations: [No CMake configure or compilation]
   review: {status: draft}
 - id: forge.presets.inheritance
@@ -293,5 +293,100 @@ definitions:
     clients download incompatible recipes.
   limitations:
   - Asset generation and simulated downloads only; no publication or GitHub access.
+  review:
+    status: draft
+- id: forge.sources.stopped-private-extraction
+  title: Repeat a stopped source extraction
+  purpose: A source tree appears in the build only when it is complete and recorded.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_sources.py::test_stopped_extraction_never_blocks_the_next_one
+  scenario:
+    inputs:
+      environment: Temporary profile and a small local source archive
+    action: End the process without cleanup while files are written, before the record, before the rename, and during a replacement. Then extract again.
+  criteria:
+  - id: contract
+    expected: No partial tree exists at the final path. The next extraction succeeds, records ownership and removes the abandoned work.
+    verification: automated
+  failure_meaning: An interrupted installation stays blocked until the user deletes a directory.
+  limitations:
+  - The process exits by itself with the effect of SIGKILL. Loss of power is not covered.
+  review:
+    status: draft
+- id: forge.sources.unknown-private-files
+  title: Preserve unknown files at a private source path
+  purpose: Automatic recovery never deletes a directory that Forge did not record.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_sources.py::test_private_source_never_replaces_unknown_files
+  scenario:
+    inputs:
+      environment: Temporary profile and a small local source archive
+    action: Extract to a path that already contains a user file.
+  criteria:
+  - id: contract
+    expected: Extraction is refused and the directory keeps exactly the user file.
+    verification: automated
+  failure_meaning: Recovery deletes user files.
+  limitations:
+  - Local file systems only.
+  review:
+    status: draft
+- id: forge.sources.stopped-shared-extraction
+  title: Remove abandoned work of a shared source
+  purpose: The next extraction of the same source removes only its own abandoned files.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_sources.py::test_stopped_shared_extraction_is_removed
+  scenario:
+    inputs:
+      environment: Temporary profile and a small local source archive
+    action: Stop an extraction, then acquire the source again beside the work directory of another source.
+  criteria:
+  - id: contract
+    expected: The source is complete, its abandoned work is gone and the other work directory remains.
+    verification: automated
+  failure_meaning: Abandoned source copies fill the disk, or a concurrent extraction is deleted.
+  limitations:
+  - Local file systems only.
+  review:
+    status: draft
+- id: forge.sources.unrecorded-output
+  title: Withdraw an output directory that cannot be recorded
+  purpose: A directory that Forge creates must not look like a user directory after a write error.
+  binding:
+    adapter: pytest
+    selector: tests/test_build_sources.py::test_unrecorded_output_directory_is_not_left_behind
+  scenario:
+    inputs:
+      environment: Temporary profile and a small local source archive
+    action: Make the ownership record fail as on a full disk, then claim the directory again.
+  criteria:
+  - id: contract
+    expected: The first call fails without leaving the directory and the second call owns it.
+    verification: automated
+  failure_meaning: A full disk blocks every later build in the workspace.
+  limitations:
+  - The write error is injected.
+  review:
+    status: draft
+- id: forge.sources.install-after-stopped-extraction
+  title: Repeat an installation after a stopped extraction
+  purpose: The same install command works after a kill or a full disk.
+  binding:
+    adapter: pytest
+    selector: tests/test_project_builds.py::test_install_continues_after_a_stopped_extraction
+  scenario:
+    inputs:
+      environment: Temporary profile and a small local source archive
+    action: Stop build install during extraction, then run the same command again.
+  criteria:
+  - id: contract
+    expected: The second command exits 0 with the installed files and no abandoned work.
+    verification: automated
+  failure_meaning: The user must find and delete a source directory by hand.
+  limitations:
+  - Tiny local CMake build only; no HPC application build.
   review:
     status: draft

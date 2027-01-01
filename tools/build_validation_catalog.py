@@ -72,10 +72,20 @@ def _extend(root, key, cards):
     """Attach reviewed product suites. Each suite owns a separate input tree."""
     directory = CARDS / key
     spec = _read(directory / "project.yaml")
+    template = directory / "report.yaml"
+    if template.is_file():
+        shutil.copyfile(template, root / template.name)
     for name in spec.get("cards", []):
         if name in cards:
             raise ValueError(f"Duplicate card: {name}")
         cards[name] = _read(CARDS / f"{name}.yaml")
+    for name, scripts in spec.get("experiments", {}).items():
+        if name in cards:
+            raise ValueError(f"Duplicate card: {name}")
+        record = _read(directory / f"{name}.yaml")
+        for parameter, filename in scripts.items():
+            record.setdefault("parameters", {})[parameter] = (directory / filename).read_text(encoding="utf8")
+        cards[name] = record
     for name, config in spec.get("suites", {}).items():
         if name in cards:
             raise ValueError(f"Duplicate card: {name}")

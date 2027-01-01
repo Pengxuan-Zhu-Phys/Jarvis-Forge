@@ -6,15 +6,17 @@ from collections import defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess
 import sys
 import time
 from urllib.parse import quote
 
+from . import process_groups
 from . import env_runtime, playlist_collections as collections, playlist_commands, playlist_library as library, testing
 from .builds import file_lock
-from .paths import named_path
+from .paths import acquire_lock, directory_lock, named_path
 from .storage import ForgeError, ForgeHome, digest, fingerprint, identifier, new_id, now, read_json, write_request, write_json
 
 
@@ -34,16 +36,45 @@ def _directory(home, selected, job):
     return path
 
 
+def _state(directory):
+    """An idle runner lock is proof only after any orphan has finished cleanup."""
+    path = directory / "state.json"
+    state = read_json(path)
+    if state["status"] not in ACTIVE:
+        return state
+    if state["status"] == "queued" and not (directory / "launch.lock").exists():
+        return state  # Being prepared by the submitter or an embedded caller.
+    try:
+        with directory_lock(directory.parent.parent, "runner.lock", blocking=False):
+            return _interrupt(directory)
+    except BlockingIOError:
+        return read_json(path)
+
+
+def _interrupt(directory):
+    # An orphan worker can still be draining process groups. Don't expose a
+    # terminal state to a second submitter while that worker owns publication.
+    with directory_lock(directory, "worker.lock"):
+        with file_lock(directory / "state.lock", blocking=True):
+            state = read_json(directory / "state.json")
+            if state["status"] == "queued":
+                with directory_lock(directory, "launch.lock", blocking=False):
+                    _finish(directory, state, "interrupted", "Playlist runner exited before startup.")
+            elif state["status"] == "running":
+                _finish(directory, state, "interrupted", "Previous playlist runner exited.")
+            return state
+
+
 def get(home, selected, job):
     from .verification.playback import live
     directory = _directory(home, selected, job)
-    return live(directory, read_json(directory / "state.json"))
+    return live(directory, _state(directory))
 
 
 def list_jobs(home, selected, limit=None):
     paths = sorted(_base(home, selected).glob("*/state.json"), reverse=True)
     from .verification.playback import live
-    rows = sorted((live(path.parent, read_json(path)) for path in paths), key=lambda row: row["submitted_at"], reverse=True)
+    rows = sorted((live(path.parent, _state(path.parent)) for path in paths), key=lambda row: row["submitted_at"], reverse=True)
     return rows if limit is None else rows[:limit]
 
 
@@ -110,18 +141,27 @@ def _submit(home, selected, *, name=None, cases=(), jobs=1, environment=None, fr
                           "status": "queued", "unit": index}
                          for index, unit in enumerate(units) for case in unit["cases"]]}
     write_request(directory, {"units": units, "jobs": jobs, "fresh": fresh})
-    write_json(directory / "state.json", initial)
     from .test_report_commands import prepare
     prepare(home, directory, initial, units)
-    _launch(home, directory, initial)
+    return enqueue(home, directory, initial, lambda: write_json(directory / "state.json", initial))
+
+
+def enqueue(home, directory, initial, publish):
+    # An already draining runner must never see a half-prepared request.
+    with file_lock(directory / "state.lock", blocking=True):
+        publish()
+        _launch(home, directory, initial)
     return initial
 
 
 def _launch(home, directory, initial):
     try:
-        with (directory / "runner.log").open("wb") as log:
+        # Hand the queued job's lock to its runner without a PID or startup timeout.
+        with (directory / "launch.lock").open("a+") as ticket, (directory / "runner.log").open("wb") as log:
+            acquire_lock(ticket)
             subprocess.Popen([sys.executable, "-m", "jarvis_forge.playlist_jobs", str(directory.parent.parent), str(home.root)],
-                             stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+                             pass_fds=(ticket.fileno(),))
     except OSError as exc:
         _finish(directory, initial, "failed", str(exc))
         raise ForgeError(f"Could not start playlist runner: {exc}", code=1) from exc
@@ -180,6 +220,7 @@ def check_test_unit(home, unit):
 
 def cancel(home, selected, job, *, only_if_queued=False):
     directory = _directory(home, selected, job)
+    _state(directory)
     with file_lock(directory / "state.lock", blocking=True):
         state = read_json(directory / "state.json")
         if only_if_queued and state["status"] != "queued":
@@ -193,7 +234,7 @@ def cancel(home, selected, job, *, only_if_queued=False):
 
 def wait_job(home, selected, job):
     directory = _directory(home, selected, job)
-    while (state := read_json(directory / "state.json"))["status"] in ACTIVE:
+    while (state := _state(directory))["status"] in ACTIVE:
         time.sleep(0.15)
     return state
 
@@ -308,36 +349,21 @@ def _finish(directory, state, status, reason=None):
     finish(None, directory, state)
 
 
-def _signal(process, value):
-    try:
-        os.killpg(process.pid, value)
-    except ProcessLookupError:
-        pass
-
-
 def _invoke(argv, directory, cwd, env, *, test, observe=None):
     log = directory / "output.log"
     output = directory / "test.json" if test else log
-    with output.open("wb") as stdout, log.open("ab") as stderr:
-        child = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                                 stdout=stdout, stderr=stderr, start_new_session=True)
-        stopped = None
-        try:
-            while child.poll() is None:
-                if observe:
-                    observe()
-                if (directory.parent / "cancel").exists() and stopped is None:
-                    stopped = time.monotonic()
-                    _signal(child, signal.SIGINT)
-                if stopped is not None and time.monotonic() - stopped > 5:
-                    _signal(child, signal.SIGKILL)
-                time.sleep(0.12)
-        finally:
-            if child.poll() is None:
-                _signal(child, signal.SIGKILL)
-                child.wait()
+    from .verification.playback import Cancellation
+    with process_groups.signals(Cancellation(directory.parent)) as cancel:
+        if cancel.is_set():
+            return 130
+        with output.open("wb") as stdout, log.open("ab") as stderr:
+            child = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                     stdout=stdout, stderr=stderr, start_new_session=True)
+            outcome = process_groups.wait_for(child, None, cancel, grace=5, observe=observe)
     if observe:
         observe()
+    if outcome["killed"]:
+        return 130
     return child.returncode
 
 
@@ -471,6 +497,7 @@ def _run_unit(home, directory, index, unit, request):
         return {}, str(exc)
 
 
+@process_groups.signals()
 def _run(home, directory, state):
     from .verification import playback
     if state.get("schema") == playback.SCHEMA:
@@ -480,6 +507,7 @@ def _run(home, directory, state):
     running = {}
     with ThreadPoolExecutor(max_workers=request["jobs"]) as pool:
         while pending or running:
+            process_groups.check()
             active_projects = {unit["project"] for _, unit in running.values()}
             if not (directory / "cancel").exists():
                 for index, unit in list(pending.items()):
@@ -489,7 +517,7 @@ def _run(home, directory, state):
                         continue
                     active_projects.add(unit["project"])
                     del pending[index]
-                    running[pool.submit(_run_unit, home, directory, index, unit, request)] = (index, unit)
+                    running[process_groups.submit(pool, _run_unit, home, directory, index, unit, request)] = (index, unit)
                     with file_lock(directory / "state.lock", blocking=True):
                         state = read_json(directory / "state.json")
                         for case in state["cases"]:
@@ -519,24 +547,65 @@ def _run(home, directory, state):
     _finish(directory, state, status)
 
 
-def _drain(base, home):
+class _Disconnected:
+    """The runner owns the only write end. EOF also works after SIGKILL."""
+
+    def is_set(self):
+        return bool(select.select([0], [], [], 0)[0])
+
+
+def _work(directory, home):
+    parent = _Disconnected()
+    with directory_lock(directory, "worker.lock"):
+        state = read_json(directory / "state.json")
+        if state["status"] != "running":
+            return
+        try:
+            with process_groups.signals(parent):
+                process_groups.check()
+                _run(home, directory, state)
+        except KeyboardInterrupt:
+            _finish(directory, read_json(directory / "state.json"), "interrupted", "Playlist runner interrupted.")
+        except Exception as exc:
+            _finish(directory, read_json(directory / "state.json"), "failed", str(exc))
+
+
+def _supervise(home, directory, state):
+    with subprocess.Popen([sys.executable, "-m", "jarvis_forge.playlist_jobs", str(directory),
+                           str(home.root), "worker"], stdin=subprocess.PIPE, start_new_session=True) as child:
+        try:
+            child.wait()
+        finally:
+            child.stdin.close()
+    if read_json(directory / "state.json")["status"] in ACTIVE:
+        _interrupt(directory)
+
+
+def _drain(base, home, run=_run):
     with file_lock(base / "runner.lock", blocking=True):
         for path in sorted((base / "jobs").glob("*/state.json"), key=lambda file: read_json(file)["submitted_at"]):
             directory = path.parent
+            if read_json(path)["status"] == "running":
+                _interrupt(directory)
+                continue
             with file_lock(directory / "state.lock", blocking=True):
                 state = read_json(path)
-                if state["status"] == "running":
-                    _finish(directory, state, "interrupted", "Previous playlist runner exited.")
-                    continue
                 if state["status"] != "queued":
                     continue
                 state.update(status="running", started_at=now())
                 write_json(path, state)
             try:
-                _run(home, directory, state)
+                run(home, directory, state)
+            except KeyboardInterrupt:
+                _interrupt(directory)
+                return
             except Exception as exc:
-                _finish(directory, state, "failed", str(exc))
+                _finish(directory, read_json(path), "failed", str(exc))
 
 
 if __name__ == "__main__":
-    _drain(Path(sys.argv[1]), ForgeHome(Path(sys.argv[2])))
+    root, location = Path(sys.argv[1]), ForgeHome(Path(sys.argv[2]))
+    if sys.argv[3:] == ["worker"]:
+        _work(root, location)
+    else:
+        _drain(root, location, _supervise)

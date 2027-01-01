@@ -100,6 +100,14 @@ def test_web_record_picker(local, monkeypatch):
     edit = {"op": "add", "digest": album["digest"], "entries": [{"case": unlisted}]}
     saved = api("PUT", path, {}, edit)["playlist"]
     assert len(saved["records"]) == 2
+    refreshed, = api("GET", "/api/catalog", {}, {})["playlists"]
+    assert [r["record_id"] for r in refreshed["records"]] == ["arithmetic", "second"]
+    for record in refreshed["records"]:
+        assert record["title"] == "Integer addition"
+        assert record["plan"] in record["plans"]
+        selected_card = {"api_version": 2, "playlist": refreshed["id"], "card": record["card"], "plan": record["plan"]}
+        preview = api("POST", "/api/v2/preview", {}, selected_card)
+        assert preview["records"] == [record]
     with pytest.raises(ForgeError):
         api("PUT", path, {}, edit)
     job = api("POST", "/api/jobs", {}, {"cases": [unlisted]})["job"]
@@ -326,8 +334,12 @@ def test_single_card_and_versioned_job(local, monkeypatch):
     job = {"playlist": "workshop/records", "card": "bin/second.yaml", "api_version": 2,
            "cases": ["addition"], "plan": "check"}
     preview = api("POST", "/api/v2/preview", {}, job)
-    job.update(request_id="test-one", digest=preview["plan_digest"])
+    job.update(request_id="test-one", digest=preview["plan_digest"], no_install=True, fresh=True)
+    with pytest.raises(ForgeError, match="boolean"):
+        api("POST", "/api/v2/jobs", {}, {**job, "fresh": "false"})
     queued = api("POST", "/api/v2/jobs", {}, job)["job"]
+    with pytest.raises(ForgeError, match="finished"):
+        records.export_pdf(home, selected, queued["id"], {"api_version": 2})
     assert api("POST", "/api/v2/jobs", {}, job)["job"] == queued
     jobs._drain(library._state(home, selected), home)
     data = api("GET", "/api/v2/jobs/" + queued["id"], {}, {})["job"]
@@ -335,6 +347,138 @@ def test_single_card_and_versioned_job(local, monkeypatch):
     assert data["run_id"] == data["records"][0]["run_id"]
     assert data["records"][0]["record_id"] == "second"
     assert find_run(root, data["run_id"]).name.endswith("-run")
+    with pytest.raises(ForgeError):
+        api("GET", "/api/v2/archives/" + data["run_id"] + "/report", {}, {})
+    full = play(local, monkeypatch, card="bin/arithmetic.yaml")["run_id"]
+    play(local, monkeypatch, card="bin/arithmetic.yaml", cases=["addition"])
+    album = playlists.inventory(*next(playlists.sources(home, selected)))[0]
+    assert album["records"][0]["latest"]["run_id"] == full
+    assert api("GET", "/api/v2/archives/" + full + "/report", {}, {})["report"]["run_id"] == full
+
+
+def test_playlist_report(local, monkeypatch, capsys):
+    """Export the original ordered children and refuse corrupt, partial or substituted evidence."""
+    from jarvis_forge.verification import library as reports
+
+    home, root, selected = local
+    playlists.edit(root, "add", "bin/second.yaml")
+    job = play(local, monkeypatch, plan="check", fresh=True)
+    run = job["run_id"]
+    first, second = job["records"]
+    assert run and job["status"] == "passed"
+    playlists.edit(root, "remove", "bin/second.yaml")
+    view = reports.report(root, run)
+    assert view["schema"] == "jforge.playlist-report/1"
+    assert [m["report"]["run_id"] for m in view["members"]] == [first["run_id"], second["run_id"]]
+    assert "second" in reports.render(view, "md") and "arithmetic" in reports.render(view, "csv")
+    with pytest.raises(ForgeError, match="record run"):
+        reports.report(root, run, case="addition")
+    with pytest.raises(ForgeError, match="one record"):
+        plot_report.export(root, view, render=False, comparison=root / "absent.json")
+    template = root / "report.yaml"
+    template.write_text("title: Physics checks\nrevision: '1'\nlabels: {value: Count}\n")
+    receipt = cli(home, capsys, "show", run, "--report", "--format", "jplot")["export"]
+    out = Path(receipt["directory"])
+    document = read_json(out / "report.json")
+    assert document["title"] == "Physics checks"
+    assert document["frame"] in receipt["files"] and document["formats"] in receipt["files"]
+    assert "Count" in json.dumps(document) and len(receipt["members"]) == 2
+    assert receipt["source_digest"] == view["source_digest"]
+    dashboard = Dashboard(home, root, "session")
+    def read_member(run_id):
+        endpoint = f"/api/v2/jobs/{job['id']}/records/{run_id}/report"
+        return dashboard.dispatch("GET", endpoint, {}, {})["report"]
+    for member in (first, second):
+        detail = read_member(member["run_id"])
+        assert detail["record_id"] == member["record_id"]
+        assert detail["run_id"] == member["run_id"] and detail["timing"]["elapsed"] >= 0
+        item, = detail["cases"]
+        assert item["expected"] == ["Required value   3"]
+        assert "Count   3 1" in item["observed"] and item["verdict"] == "passed"
+        assert item["timing"]["start"] <= item["timing"]["end"]
+        assert 0 <= item["timing"]["active"] <= detail["timing"]["elapsed"]
+    with pytest.raises(ForgeError, match="does not belong"):
+        read_member(job["run_id"])
+    with pytest.raises(ForgeError, match="does not belong"):
+        records.export_pdf(home, selected, job["id"], {"api_version": 2, "record_run_id": "unrelated"})
+    for options in ({"api_version": 1}, {"api_version": 2, "out": "/tmp"}):
+        with pytest.raises(ForgeError, match="version 2"):
+            records.export_pdf(home, selected, job["id"], options)
+    path = find_run(root, second["run_id"])
+    (path / "events.jsonl").write_text("")
+    with pytest.raises(ForgeError):
+        read_member(second["run_id"])
+    assert read_member(first["run_id"])["record_id"] == first["record_id"]
+    with pytest.raises(ForgeError):
+        records.export_pdf(home, selected, job["id"], {"api_version": 2})
+    assert list(out.parent.glob("*-report")) == [out]
+
+
+def test_report_metrics(tmp_path):
+    assert plot_report._printable("line\none\t▸ ± 1") == "line one U+25B8 ± 1"
+    """Only project a selected instance's archived JSON output, with the original value and digest."""
+    from jarvis_forge.storage import write_json
+    template = tmp_path / "report.yaml"
+    template.write_text("""title: Cross section
+revision: "2"
+records:
+  experiment:
+    cases:
+      signal:
+        artifact: outputs/stats.json
+        metrics: {Cross section (pb): /cross/0}
+""")
+    spec = plot_report.template(template)["records"]["experiment"]
+    row = {"case": "signal", "variant": "1", "origin": {"instance": "select", "attempt": 2},
+           "execution": "succeeded"}
+    view = {"cases": [row], "run_id": "demo", "source_digest": "checked"}
+    asset = "modules/0001-module/0002-attempt/work/outputs/stats.json"
+    write_json(tmp_path / "plan.json", {"modules": [{"instance": "select", "directory": "modules/0001-module/0001-attempt"}]})
+    write_json(tmp_path / asset, {"cross": [0.0123456789]})
+    hashes = {key: digest(tmp_path / key) for key in ("plan.json", asset)}
+    mark = {"result_digest": "checked", "files": hashes}
+    write_json(tmp_path / "completion.json", mark)
+    sources = []
+    assert plot_report._metrics(tmp_path, view, spec, sources)["signal", "1"]["Cross section (pb)"] == 0.0123456789
+    assert sources[0]["sha256"] == hashes[asset]
+    write_json(tmp_path / asset, {"cross": [0]})
+    with pytest.raises(ForgeError, match="changed"):
+        plot_report._metrics(tmp_path, view, spec, [])
+    template.write_text(template.read_text().replace("outputs/stats.json", "../stats.json"))
+    with pytest.raises(ForgeError, match="relative"):
+        plot_report.template(template)
+    template.write_text("""title: Geometry
+revision: "1"
+records:
+  experiment:
+    cases:
+      signal:
+        step: distance
+        metrics: {Count: {path: /values, reduce: count}, Maximum: {path: /values, reduce: max}}
+        observed: "Of {Count} draws the largest was {Maximum}."
+""")
+    spec = plot_report.template(template)["records"]["experiment"]
+    assert spec["cases"]["signal"]["step"] == "distance"
+    template.write_text(template.read_text().replace("{Maximum}", "{outside}"))
+    with pytest.raises(ForgeError, match="exact label"):
+        plot_report.template(template)
+    plan = read_json(tmp_path / "plan.json")
+    plan["draft"] = {"cases": [{"id": "signal", "variants": [{"key": "1", "instances": {"distance": "select"}}]}]}
+    write_json(tmp_path / "plan.json", plan)
+    response = "modules/0001-module/0002-attempt/response.json"
+    write_json(tmp_path / response, {"outputs": {"values": [0.01, 0.2]}})
+    events = [dict(instance=i, status=s, attempt=a, time=f"2026-01-01T00:00:0{t}+00:00")
+              for i, s, a, t in [("shared", "running", 1, 1), ("select", "running", 2, 2),
+                                 ("shared", "succeeded", 1, 3), ("select", "succeeded", 2, 4)]]
+    (tmp_path / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+    mark["files"] = {p: digest(tmp_path / p) for p in ["plan.json", "events.jsonl", response]}
+    write_json(tmp_path / "completion.json", mark)
+    archive = plot_report.Evidence(tmp_path, view)
+    assert archive.timing(["select", "shared", "shared"])["active"] == 3
+    assert archive.metrics(spec, [])["signal", "1"] == {"Count": 2, "Maximum": 0.2}
+    spec["cases"]["signal"]["step"] = "shared"
+    with pytest.raises(ForgeError, match="No completed step"):
+        archive.metrics(spec, [])
 
 
 def test_export_json_without_renderer(local, monkeypatch, capsys):
@@ -374,6 +518,7 @@ if action == 'validate':
     pathlib.Path('validated').touch()
 if action == 'build':
     assert pathlib.Path('validated').is_file()
+    pathlib.Path('validated').unlink()
     pathlib.Path('pdf').mkdir()
     for name in ['Print','Design']:
         pathlib.Path('pdf/JarvisPLOT-Flow-'+name+'.pdf').write_bytes(b'%PDF-1.7')
@@ -384,11 +529,49 @@ print(json.dumps(dict(api_version=1,ok=True,command='report '+action,data=dict(o
     args = ["show", run, "--report", "--format", "pdf"]
     receipt = cli(home, capsys, *args)["export"]
     path = Path(receipt["directory"])
-    assert len(receipt["files"]) == 3
+    assert {"report.json", "formats.json", "frame.json", "pdf/JarvisPLOT-Flow-Print.pdf",
+            "pdf/JarvisPLOT-Flow-Design.pdf"} <= receipt["files"].keys()
+    assert set(receipt["files"]) == {p.relative_to(path).as_posix() for p in path.rglob("*")
+                                     if p.is_file() and p.name != "metadata.json"}
+    album = play(local, monkeypatch)
+    from io import BytesIO
+    from types import SimpleNamespace
+    from jarvis_forge.dashboard.server import Handler
+    service = Dashboard(home, root, "session")
+    class Client:
+        def __init__(self):
+            self.response = BytesIO()
+
+        def makefile(self, *args):
+            return BytesIO(self.query)
+
+        def sendall(self, data):
+            self.response.write(data)
+
+    def post(token, **options):
+        channel = Client()
+        body = json.dumps(dict(api_version=2, **options)).encode()
+        channel.query = (f"POST /api/v2/jobs/{album['id']}/report.pdf HTTP/1.0\r\nHost: localhost:8787\r\n"
+                         f"X-Jforge-Token: {token}\r\nContent-Type: application/json\r\n"
+                         f"Content-Length: {len(body)}\r\n\r\n").encode() + body
+        Handler(channel, ("127.0.0.1", 0), SimpleNamespace(dashboard=service, server_port=8787))
+        return channel.response.getvalue()
+
+    assert b"401 Unauthorized" in post("wrong")
+    reply = post("session")
+    assert b"Content-Type: application/pdf" in reply and reply.endswith(b"\r\n\r\n%PDF-1.7")
+    assert b"404 Not Found" in post("session", record_run_id=run)
+    member = album["records"][0]
+    assert b"Content-Type: application/pdf" in post("session", record_run_id=member["run_id"])
+    exported = sorted(path.parent.glob("*-report"))[-1]
+    assert read_json(exported / "metadata.json")["run_id"] == member["run_id"]
+    blocks = read_json(exported / "report.json")["pages"][0]["blocks"]
+    assert all(b["type"] != "table" for b in blocks)
+    assert {"Expected", "Observed"} <= {b.get("text") for b in blocks}
     tool.write_text("#!/bin/sh\nexit 1\n")
     assert not cli(home, capsys, *args, code=1)["ok"]
     assert all(digest(path / file) == sha for file, sha in receipt["files"].items())
-    assert len(list(path.parent.glob("*-report"))) == 1
+    assert len(list(path.parent.glob("*-report"))) == 3
 
 
 def test_comparison_export(local, monkeypatch, capsys):
@@ -448,3 +631,32 @@ def test_interrupt_json(local):
         if process.poll() is None:
             process.kill()
             process.wait()
+
+
+def test_orphaned_playback_reconciles_request(local, monkeypatch):
+    """A lost controller is visible from replay, wait and cancel without another submission."""
+    home, root, selected = local
+    _slow_card(root)
+    launched = []
+    spawn = subprocess.Popen
+
+    def capture(*args, **kwargs):
+        child = spawn(*args, **kwargs)
+        if kwargs.get("pass_fds"):
+            launched.append(child)
+        return child
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "Popen", capture)
+        job = jobs.submit(home, selected, request_id="one")
+    runner, = launched
+    try:
+        wait_running(root)
+    finally:
+        runner.kill()
+        runner.wait(timeout=5)
+    same = jobs.submit(home, selected, request_id="one")
+    assert same["id"] == job["id"] and same["status"] == "interrupted"
+    assert jobs.wait_job(home, selected, job["id"])["status"] == "interrupted"
+    assert jobs.cancel(home, selected, job["id"])["status"] == "interrupted"
+    assert len(jobs.list_jobs(home, selected)) == 1

@@ -19,6 +19,11 @@ from ..yamlutil import Document, load_yaml, load_yaml_bytes
 from .ports import build_port
 
 
+# Public, bundled extensions need no project-local copy of a descriptor.
+# Private providers still require a recipe or an explicit pinned import.
+_PUBLIC_PROVIDERS = frozenset({"events"})
+
+
 _SCHEMA_ID = re.compile(
     r"^(?P<provider>[A-Za-z][A-Za-z0-9_-]*)\.(?P<name>[A-Za-z][A-Za-z0-9_-]*)/"
     r"(?P<revision>[A-Za-z0-9][A-Za-z0-9._-]*)$"
@@ -65,6 +70,10 @@ class Registry:
             return "leaf", self.builtin, self.builtin.capabilities[type_name]
         if "." in type_name:
             alias, _, name = type_name.partition(".")
+            if alias in _PUBLIC_PROVIDERS and alias not in self.descriptors and alias not in self.modules:
+                packaged = _load_packaged(alias, self.diagnostics)
+                if packaged is not None:
+                    self.descriptors[alias] = packaged
             descriptor = self.descriptors.get(alias)
             if descriptor is None or name not in descriptor.capabilities:
                 return None

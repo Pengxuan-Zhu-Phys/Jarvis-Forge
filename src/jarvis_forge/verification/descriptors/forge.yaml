@@ -111,6 +111,8 @@ capabilities:
     inputs:
       tree: {type: artifact, kind: tree, media_type: application/x-directory}
       tests: {type: array, items: {type: string}}
+      project: {type: string, required: false}
+      select: {type: boolean, required: false}
       allow_skips: {type: object, open: true, required: false}
     outputs:
       exit: {type: integer}

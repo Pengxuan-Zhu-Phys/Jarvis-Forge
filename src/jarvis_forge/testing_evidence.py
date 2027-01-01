@@ -118,6 +118,8 @@ def snapshot(home, card, selection, environment_name, *, prepared=None, source=N
                 patterns = list(dict.fromkeys([*patterns, *metadata_inputs]))
             manifest = checker.input_manifest(project, patterns)
             if group is not None:
+                # Invalidate pre-policy passes even when the checker YAML did not change.
+                manifest["pytest-executor"] = testing.PYTEST_EXECUTOR
                 manifest["pytest-files"] = [(file, digest(project / file))
                                             for file in testing.group_files(card, group)]
             inputs[name] = builds.fingerprint(manifest)

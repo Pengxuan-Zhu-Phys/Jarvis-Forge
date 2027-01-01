@@ -397,7 +397,7 @@ def test_catalog_roundtrip(tmp_path):
     project = fetch_project(hep["name"], tmp_path / "isolated", catalog)
     assert handoff.pin(project, "acceptance")["digest"] == hep["acceptance_digest"]
     assert {f.name for f in (project / "bin").glob("*.yaml")} == {
-        "sampling.yaml", "feedback.yaml", "cli.yaml", "runtime.yaml"}
+        "sampling.yaml", "feedback.yaml", "cli.yaml", "runtime.yaml", "basic.yaml"}
     policy = yaml.safe_load((ROOT / "tools/validation/hep/reference.yaml").read_text())
     assert hep["revision"] == policy["revision"]
     assert {k: handoff.pin(project, k)["digest"] for k in ("acceptance", "release")} == policy["plans"]
@@ -423,6 +423,23 @@ def test_validation_comparison(tmp_path, monkeypatch, client):
     base = ROOT / "tools/validation"
     legacy = runpy.run_path(str(base / "reference.py"))
     verify = runpy.run_path(str(base / "verify.py"))
+    builder = runpy.run_path(str(base / "pytest_records.py"))
+    ids = ["tests/test_task.py::test_rule[" + k + "]" for k in ("1", "2")]
+    nodes = [dict(nodeid=name, slow=i == 1, description="Apply a rule.") for i, name in enumerate(ids)]
+    rules = {"records": {"tasks": {"match": ["tests/test_*.py"]}}, "skip_allow": {ids[1]: "opt-in"}}
+    assert builder["assign"](nodes, rules) == {"tasks": nodes}
+    for invalid in (nodes + nodes, nodes + [dict(nodeid="other.py::test_new")], nodes[:1]):
+        with pytest.raises(ValueError):
+            builder["assign"](invalid, rules)
+    with pytest.raises(ValueError, match="ambiguous"):
+        builder["assign"](nodes, {"records": {**rules["records"], "overlap": {"match": ["tests/*.py"]}}})
+    experiment = {"modules": {}, "cases": {}, "plans": {"acceptance": ["experiment"]}}
+    builder["attach"](experiment, nodes, "project", rules)
+    keys = list(experiment["cases"])
+    assert [experiment["cases"][key]["native"] for key in keys] == ids
+    assert experiment["plans"]["daily"] == keys[:1]
+    assert experiment["plans"]["acceptance"] == ["experiment", *keys]
+    assert experiment["modules"]["native"]["inputs"]["allow_skips"] == rules["skip_allow"]
     policy = yaml.safe_load((base / "hep/reference.yaml").read_text())
     ci = yaml.load((ROOT / ".github/workflows/hep-validation.yml").read_text(), Loader=yaml.BaseLoader)
     assert ci["on"] == "workflow_dispatch" and ci["permissions"] == {"contents": "read"}
@@ -440,7 +457,9 @@ def test_validation_comparison(tmp_path, monkeypatch, client):
     preview = api("POST", "/api/v2/preview", {}, {"api_version": 2, "playlist": album["id"]})
     cli = client("playlist", "run", "--dry-run")["preview"]
     assert cli["records"] == preview["records"] and cli["plan_digest"] == preview["plan_digest"]
-    assert preview["records"] == [describe(compile_album(project, card=r["card"])) for r in album["records"]]
+    assert preview["records"] == [describe(project, compile_album(project, card=r["card"])) for r in album["records"]]
+    assert all("acceptance" in record["plans"] for record in album["records"])
+    assert (project / "report.yaml").is_file()
     scopes = {p: handoff.pin(project, p) for p in policy["plans"]}
     card = {"file": policy["checker"], "profiles": {}, "checks": [], "acceptance": ["fast", "slow"],
             "groups": {"fast": {"files": [*policy["pairs"], "other.py"]}, "slow": {"files": ["other.py"]}}}

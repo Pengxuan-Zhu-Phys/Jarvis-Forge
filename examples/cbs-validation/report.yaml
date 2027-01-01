@@ -1,0 +1,29 @@
+revision: "1"
+title: Collider analysis validation
+records:
+  atlas-exot-2019-04: &analysis
+    title: ATLAS single B search
+    signal:
+      case: sr
+      step: signal
+      description: >-
+        ATLAS single vector-like B production at 13 TeV. The benchmark is a 1.2 TeV
+        singlet with coupling 0.4 decaying to bH. The target is region A in H2T2B.
+      production: >-
+        MadGraph5_aMC@NLO generates the combined leading-order process and its charge
+        conjugates with the four-flavour VLQ model. Pythia8 showers each file with
+        independent seeds. Portal checks the HepMC files, LHE cross sections, banners
+        and effective cards before CBS reads the sample.
+      fields:
+        B mass [GeV]: param_card.mass_GeV
+        Width [GeV]: param_card.width_GeV
+        PDF set: run_card.pdf_id
+        W coupling: param_card.kblw
+        Z coupling: param_card.kblz
+        Higgs coupling: param_card.kblh
+      selection: >-
+        The CBS card defines jets with radii 0.4 and 1.0 and variable-radius track jets.
+        The analysis vetoes leptons and diphotons, reconstructs a boosted Higgs
+        candidate, and selects a tagged recoil and a forward jet. Only candidates
+        with Higgs mass between 105 and 135 GeV enter the inclusive SR counter.
+  atlas-import: *analysis

@@ -1,0 +1,47 @@
+version: '0.3'
+DataSet:
+- name: samples
+  path: samples.csv
+  type: csv
+Figures:
+- name: samples
+  style:
+  - a4paper_2x1
+  - rectcmap
+  frame:
+    ax:
+      labels:
+        x: x
+        y: y
+      xlim:
+      - 0.0
+      - 1.0
+      ylim:
+      - 0.0
+      - 1.0
+    axc:
+      label:
+        ylabel: LogL
+  layers:
+  - name: scatter
+    data:
+    - source: samples
+    axes: ax
+    method: scatter
+    coordinates:
+      x:
+        expr: x
+      y:
+        expr: y
+      c:
+        expr: LogL
+    style:
+      marker: o
+      s: 64
+      edgecolor: '#16283D'
+      linewidths: 0.65
+output:
+  dir: .
+  formats:
+  - png
+  - pdf

@@ -165,6 +165,44 @@ def test_pytest_native_status_and_inventory(record):
     assert cli("run", path.name, code=1)["summary"]["status"] == "failed"
     source.write_text("def test_ok(): pass\n")
     assert cli("run", path.name)["summary"]["status"] == "passed"
+    # Splitting a shared runner by pytest ID must isolate failures and the selected closure.
+    source.write_text("""import unittest
+class Batch(unittest.TestCase):
+    def test_good(self):
+        for i in range(2):
+            with self.subTest(i=i):
+                self.assertLess(i, 2)
+    def test_bad(self):
+        self.fail("intentional")
+""")
+    data = yaml.safe_load(path.read_text())
+    data["modules"]["suite"]["inputs"]["tests"] = []
+    data["cases"] = {name: {"target": "suite", "native": "test_math.py::Batch::test_" + name, "title": name}
+                     for name in ("bad", "good")}
+    data["plans"] = {"daily": ["bad", "good"]}
+    _write(path, data)
+    result = cli("run", path.name, code=1)
+    assert result["summary"]["failed"] == result["summary"]["passed"] == 1
+    case = cli("show", result["run_id"], "--case", "good", "--report")["report"]["cases"][0]
+    assert case["verdict"] == "passed" and len(case["assertions"]) == 1
+    assert case["observations"]["duration"]["value"] >= 0
+    rerun = cli("run", path.name, "--case", "good")
+    assert rerun["summary"]["cases"] == 1
+    batch = json.loads(next(Path(rerun["directory"]).rglob("native.json")).read_text())
+    assert batch["tests"] == [data["cases"]["good"]["native"]]
+    from jarvis_forge.verification.case_history import outcome
+    source.write_text(source.read_text().replace('self.fail("intentional")', 'self.skipTest("optional")'))
+    data["modules"]["suite"]["inputs"]["allow_skips"] = {data["cases"]["bad"]["native"]: "optional"}
+    _write(path, data)
+    accepted = cli("run", path.name)
+    selected = cli("show", accepted["run_id"], "--case", "bad", "--report")["report"]["cases"][0]
+    assert selected["verdict"] == "passed" and outcome(selected) == "skipped"
+    data["modules"]["suite"]["inputs"]["allow_skips"][data["cases"]["bad"]["native"]] = "another reason"
+    _write(path, data)
+    assert cli("run", path.name, code=1)["summary"]["failed"] == 1
+    data["cases"]["bad"]["native"] = data["cases"]["good"]["native"]
+    _write(path, data)
+    cli("run", path.name, "--dry-run", code=2)
 
 
 def test_ctest_native_status_and_junit_integrity(record):
@@ -301,6 +339,34 @@ def test_archival_reports_and_history(record):
     # A damaged input archive prevents rendering, a CLI input error.
     assert cli("show", identifier, "--report", code=2)["ok"] is False
 
+    data = yaml.safe_load(ARITHMETIC_RECORD)
+    obs = data["cases"]["addition"]["observe"]
+    obs["value"]["compare"] = {"reference": "expected", "revision": "r1", "value": 0, "abs": 3}
+    from jarvis_forge.verification.migration import _dump
+    path.write_text(_dump(data))
+    run = cli("run", path.name)
+    first = cli("show", run["run_id"], "--report")["report"]["cases"][0]["assertions"][-1]
+    assert first["absolute"] == first["limit"] == 3 and first["relative"] is None
+    obs["value"]["compare"].update(abs=2, revision="r2")
+    obs["second"] = {"from": "${sum.result}", "compare": {"reference": "expected", "revision": "r2", "value": True}}
+    path.write_text(_dump(data))
+    bad = cli("run", path.name, "--case", "addition", code=1)
+    detail = cli("show", bad["run_id"], "--report")["report"]["cases"][0]
+    assert [a["verdict"] for a in detail["assertions"] if a["op"] == "compare"] == ["failed", "incomparable"]
+    assert cli("show", run["run_id"], "--report")["report"]["cases"][0]["assertions"][-1] == first
+    import sqlite3
+    from contextlib import closing
+    cli("history", "--project", str(path.parents[1]))
+    index = next((path.parents[3] / "home").rglob("history.sqlite3"))
+    index.write_bytes(b"corrupted")
+    cli("history", "--project", str(path.parents[1]))
+    with closing(sqlite3.connect(index)) as db:
+        assert db.execute("SELECT count(*) FROM runs").fetchone() == (2,)
+        assert db.execute("SELECT count(*) FROM runs WHERE partial=1").fetchone() == (1,)
+        assert db.execute("SELECT count(*) FROM runs WHERE elapsed_seconds >= 0").fetchone() == (2,)
+        assert db.execute("SELECT count(*) FROM cases WHERE active_seconds >= 0").fetchone()[0] >= 2
+        assert db.execute("SELECT count(*) FROM comparisons WHERE passed=0").fetchone() == (2,)
+
 
 def test_native_dependencies_follow_the_selected_closure(record, monkeypatch, tmp_path):
     """Preview and execution must reject a missing runner without imposing it on ordinary Python cases."""
@@ -326,3 +392,42 @@ def test_native_dependencies_follow_the_selected_closure(record, monkeypatch, tm
     assert not (path.parents[1] / ".jforge/runs").exists()
     result = cli("run", path.name, "--case", "plain", "--no-install")
     assert result["summary"]["status"] == "passed"
+
+
+def test_required_status_cli(record):
+    """The CLI must propagate an ordinary producer decision and retain all evidence."""
+    cli, path = record
+    data = yaml.safe_load(ARITHMETIC_RECORD)
+    data["plans"] = {"acceptance": ["addition"]}
+    data["default"] = "acceptance"
+    data["modules"] = {"check": {"type": "json.select", "inputs": {"value": {}, "pointer": "/result"}}}
+    data["cases"]["addition"].update(target="check", observe={
+        "quality": {"from": "${check.value}", "pointer": "/quality", "compare": "required"},
+        "value": {"from": "${check.value}", "pointer": "/number", "compare": {
+            "reference": "expected", "revision": "1", "value": 10, "abs": 0.5, "rel": 0.05, "combine": "sum"}}
+    })
+    for decision in ("failed", "missing", "incompatible", "reported", "passed"):
+        data["modules"]["check"]["inputs"]["value"] = {"result": {"quality": decision, "number": 11}}
+        _write(path, data)
+        code = int(decision != "passed")
+        run = cli("run", path.name, code=code)
+        assert run["status"] == ("failed" if code else "passed")
+        if code:
+            assert run["failures"][0]["code"] == "case.comparison"
+        case = cli("show", run["run_id"], "--report")["report"]["cases"][0]
+        assert case["execution"] == "succeeded"
+        checks = {item["id"]: item for item in case["assertions"]}
+        assert checks["quality"]["actual"] == decision
+        assert checks["value"]["passed"] and checks["value"]["combine"] == "sum"
+        assert checks["value"]["limit"] == 1
+        assert cli("status", path.name, "--plan", "acceptance", code=code)["accepted"] == (not code)
+    compare = data["cases"]["addition"]["observe"]["value"]["compare"]
+    del compare["combine"]
+    _write(path, data)
+    default = cli("run", path.name, code=1)
+    checks = cli("show", default["run_id"], "--report")["report"]["cases"][0]["assertions"]
+    decision = next(a for a in checks if a["id"] == "value")
+    assert decision["combine"] == "any" and decision["limit"] == 0.5
+    compare["combine"] = "unknown"
+    _write(path, data)
+    assert not cli("run", path.name, "--dry-run", code=2)["ok"]

@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 
 from ..storage import ForgeError, new_id, now, read_json, write_request, write_json
+from .case_history import outcome
 from .errors import VerificationError
 from .identity import digest_matches, seal
 from .playlists import album_id, compile_album, describe, select
@@ -45,14 +46,14 @@ def selection(home, selected, name, *, card=None, cases=None, plan=None, expecte
 
 
 def preview(home, selected, name, **options):
-    key, _, draft = selection(home, selected, name, **options)
+    key, root, draft = selection(home, selected, name, **options)
     return {"playlist": key, "plan_digest": draft["digest"],
-            "records": [describe(d) for d in _drafts(draft)]}
+            "records": [describe(root, d) for d in _drafts(draft)]}
 
 
 def submit(home, selected, base, name, *, card=None, cases=None, plan=None, expected=None,
            request_id=None, fresh=False, env=None, no_install=False, profile=None):
-    from ..playlist_jobs import _launch
+    from ..playlist_jobs import enqueue, _state
     if request_id is not None and (not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 160):
         raise ForgeError("Use a nonempty request ID of at most 160 characters.")
     options = dict(name=name, card=card, cases=list(cases or ()), plan=plan, expected=expected,
@@ -63,7 +64,7 @@ def submit(home, selected, base, name, *, card=None, cases=None, plan=None, expe
             if existing.get("request_id") == request_id:
                 if request(path.parent, existing)["options"] != options:
                     raise ForgeError("Request ID already used for another selection.", code=409)
-                return existing
+                return _state(path.parent)
     key, root, draft = selection(home, selected, name, card=card, cases=cases, plan=plan, expected=expected)
     entries = []
     for item in _drafts(draft):
@@ -85,9 +86,7 @@ def submit(home, selected, base, name, *, card=None, cases=None, plan=None, expe
                             "revision": d["source"]["revision"], "digest": d["digest"], "status": "queued"}
                            for d in _drafts(draft)]}
     write_request(folder, spec)
-    save(folder, initial)
-    _launch(home, folder, initial)
-    return initial
+    return enqueue(home, folder, initial, lambda: save(folder, initial))
 
 
 def request(directory, state):
@@ -151,6 +150,7 @@ class Cancellation:
 
 
 def run(home, directory, state):
+    from .. import process_groups
     from .managed import provision
     from .run import run_compiled
 
@@ -176,7 +176,7 @@ def run(home, directory, state):
                 c.update(run_id=run_id, status="running")
                 if result:
                     row = results[c["case_id"], c["variant"]]
-                    status = row["execution"] if row["execution"] != "succeeded" else row["verdict"]
+                    status = outcome(row)
                     c.update(status=status, attempt=row["origin"]["attempt"],
                              result_digest=result["digest"], reused=bool(row["origin"].get("reused")),
                              reason=row.get("error", {}).get("message"))
@@ -197,6 +197,7 @@ def run(home, directory, state):
             raise ForgeError(" ".join(reasons) or "Required software is unavailable.")
         result = run_compiled(draft, project=root, parent=root / ".jforge/runs", plan=options["plan"],
                               runtimes=runtimes, home=home, cancel=cancel, force=options["fresh"], notify=notify)
+    process_groups.check()
     for member in result.get("members", []):
         if member.get("diagnostics"):
             records[member["name"]].update(status=member["status"], reason=member["diagnostics"][0]["message"])

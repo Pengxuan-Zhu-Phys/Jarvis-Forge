@@ -1,0 +1,287 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: verification-events
+  preconditions: Local cp and Portal V2 with JSON, YAML, Text and HepMC adapters.
+definitions:
+- id: forge.verification.events-ordered-shards
+  title: Preserve shard order across replay
+  purpose: Run the example twice and read the archived configuration and signal metrics.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_events.py::test_ordered_shards
+  scenario:
+    inputs:
+      record: Synthetic event fixtures
+    action: Run the example twice and read the archived configuration and signal metrics.
+  criteria:
+  - id: contract
+    expected: The two measured files keep their order, use the selected cross section
+      once, and the SR is reported without an experimental verdict.
+    verification: automated
+  failure_meaning: Preserve shard order across replay failed its contract.
+  limitations:
+  - These synthetic samples do not establish experimental agreement.
+  review:
+    status: draft
+- id: forge.verification.events-five-explicit-calls
+  title: Check five explicitly ordered samples
+  purpose: Submit five calls to a single group and replay a two-event result.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_events.py::test_five_explicit_calls
+  scenario:
+    inputs:
+      record: Synthetic event fixtures
+    action: Submit five calls to a single group and replay a two-event result.
+  criteria:
+  - id: contract
+    expected: Both checks reject the incomplete count. Only one reference cross section
+      is used.
+    verification: automated
+  failure_meaning: Check five explicitly ordered samples failed its contract.
+  limitations:
+  - These synthetic samples do not establish experimental agreement.
+  review:
+    status: draft
+- id: forge.verification.events-multiple-processes-and-regions
+  title: Resolve two processes and two signal regions
+  purpose: Bind each input to a separate process and reuse a single result for two
+    SR readouts.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_events.py::test_multiple_processes_and_regions
+  scenario:
+    inputs:
+      record: Synthetic event fixtures
+    action: Bind each input to a separate process and reuse a single result for two
+      SR readouts.
+  criteria:
+  - id: contract
+    expected: Each process contributes once to the normalization and each SR uses
+      its own yield.
+    verification: automated
+  failure_meaning: Resolve two processes and two signal regions failed its contract.
+  limitations:
+  - These synthetic samples do not establish experimental agreement.
+  review:
+    status: draft
+- id: forge.verification.events-reject-invalid-groups
+  title: Verify provenance and scope
+  purpose: Alter expected parameters, shard order, producer evidence and normalization
+    declarations.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_events.py::test_reject_invalid_groups
+  scenario:
+    inputs:
+      record: Synthetic event fixtures
+    action: Alter expected parameters, shard order, producer evidence and normalization
+      declarations.
+  criteria:
+  - id: contract
+    expected: Invalid group inputs fail even when another valid sample is available.
+    verification: automated
+  failure_meaning: Verify provenance and scope failed its contract.
+  limitations:
+  - These synthetic samples do not establish experimental agreement.
+  review:
+    status: draft
+- id: forge.verification.events-duplicate-and-incompatible-samples
+  title: Reject ambiguous sample data
+  purpose: Change one field at a time after receipt validation.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_events.py::test_duplicate_and_incompatible_samples
+  scenario:
+    inputs:
+      record: Synthetic event fixtures
+    action: Change one field at a time after receipt validation.
+  criteria:
+  - id: contract
+    expected: Duplicate samples, inconsistent streams, incompatible sources, missing
+      uncertainties and invalid weight moments fail.
+    verification: automated
+  failure_meaning: Reject ambiguous sample data failed its contract.
+  limitations:
+  - These synthetic samples do not establish experimental agreement.
+  review:
+    status: draft
+- id: forge.verification.events-failed-shard-blocks-consumer
+  title: Stop before running the analysis
+  purpose: Repeat a confirmed shower seed in two otherwise distinct shards.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_events.py::test_failed_shard_blocks_consumer
+  scenario:
+    inputs:
+      record: Synthetic event fixtures
+    action: Repeat a confirmed shower seed in two otherwise distinct shards.
+  criteria:
+  - id: contract
+    expected: Collection publishes no outputs and no downstream command starts.
+    verification: automated
+  failure_meaning: Stop before running the analysis failed its contract.
+  limitations:
+  - These synthetic samples do not establish experimental agreement.
+  review:
+    status: draft
+- id: forge.verification.events-mismatched-readouts
+  title: Verify the analysis, region and luminosity
+  purpose: Change the selected analysis, SR or luminosity without changing the readout.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_events.py::test_mismatched_readouts
+  scenario:
+    inputs:
+      record: Synthetic event fixtures
+    action: Change the selected analysis, SR or luminosity without changing the readout.
+  criteria:
+  - id: contract
+    expected: The event count passes but the signal check fails.
+    verification: automated
+  failure_meaning: Verify the analysis, region and luminosity failed its contract.
+  limitations:
+  - These synthetic samples do not establish experimental agreement.
+  review:
+    status: draft
+- id: forge.verification.events-native-record
+  title: Compile the native example and read its reference cards
+  purpose: Check project resources, isolated random streams and Portal bindings offline.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_events.py::test_native_record_contract
+  scenario:
+    inputs:
+      project: examples/cbs-validation
+    action: Compile the real record, render a launch template and change a pinned input.
+  criteria:
+  - id: contract
+    expected: Five independent calls compile, reference fields exist and changed cards are rejected.
+    verification: automated
+  failure_meaning: The distributed example cannot bind its declared inputs reliably.
+  limitations:
+  - Does not run the external simulators.
+  review:
+    status: draft
+- id: forge.verification.events-reimport
+  title: Reimport frozen outputs through a read-only Calculator
+  purpose: Validate file imports without starting the original generator.
+  binding: {adapter: pytest, selector: 'tests/test_verification_events.py::test_import_archived_files'}
+  scenario:
+    inputs: {record: Two signed-off fixture artifacts and their digests}
+    action: Read both samples again with an empty command list and an isolated Portal worker.
+  criteria:
+  - {id: replay, expected: Digests and measured metadata agree with the original producer., verification: automated}
+  failure_meaning: An imported sample can differ from the archived generation.
+  limitations: [Uses synthetic files.]
+  review: {status: draft}
+- id: forge.verification.events-accounting
+  title: Verify event accounting across independent processes
+  purpose: Check signed weights and the conversion of cross sections to common units.
+  binding: {adapter: pytest, selector: 'tests/test_verification_events.py::test_accounting_and_units'}
+  scenario:
+    inputs: {record: Two process summaries with different cross sections}
+    action: Reorder input files and inject duplicate and inconsistent weights.
+  criteria:
+  - {id: closure, expected: Only consistent per-process and file sums are accepted., verification: automated}
+  failure_meaning: Inconsistent normalization can reach a comparison.
+  limitations: [No physical generator is run.]
+  review: {status: draft}
+- id: forge.verification.events-benchmark
+  title: Check experimental comparison boundaries
+  purpose: Compare independent observables with explicit reference tolerances.
+  binding: {adapter: pytest, selector: 'tests/test_verification_events.py::test_physical_reference_boundary'}
+  scenario:
+    inputs: {record: Synthetic signal and diagnostic rows}
+    action: Change the reference point and bin boundaries and remove a required series.
+  criteria:
+  - {id: scope, expected: Incomplete or incompatible measurements cannot pass., verification: automated}
+  failure_meaning: A report may claim agreement with the wrong experiment.
+  limitations: [Synthetic comparisons do not establish experimental agreement.]
+  review: {status: draft}
+- id: forge.verification.events-shipped-gate
+  title: Check that the distributed CBS gate can pass and fail
+  purpose: Keep the required items of both cards comparable and bounded.
+  binding: {adapter: pytest, selector: 'tests/test_verification_events.py::test_shipped_benchmark_can_pass_and_fail'}
+  scenario:
+    inputs: {record: The benchmark of the generation and import cards with synthetic measurements}
+    action: Match the published counts, change each count and remove the required markers.
+  criteria:
+  - {id: gate, expected: Matching counts pass while each changed count fails. Other gaps stay recorded., verification: automated}
+  failure_meaning: A regression is hidden behind a gate that never passes.
+  limitations: [Published counts do not test the simulated signal., CBS is not run.]
+  review: {status: draft}
+- id: forge.verification.events-signal-report
+  title: Reconstruct a signal report without executing a producer
+  purpose: Bind the signal receipt to its verified collection and reported observations.
+  binding: {adapter: pytest, selector: 'tests/test_verification_events.py::test_report_from_event_receipts'}
+  scenario:
+    inputs: {record: A synthetic result with two files}
+    action: Run the analysis fixture once and reconstruct the report twice from the archive.
+  criteria:
+  - {id: playback, expected: The report pages and reference verdicts are identical., verification: automated}
+  failure_meaning: Redrawing a report can discard or alter the physics evidence.
+  limitations: [The renderer is tested separately.]
+  review: {status: draft}
+- id: forge.verification.shared-tolerances
+  title: Shared numeric comparison
+  purpose: Compare the same pair across Bench, Record, Calculator and event observations.
+  binding: {adapter: pytest, selector: 'tests/test_verification_events.py::test_shared_tolerances'}
+  scenario:
+    inputs: {record: Finite pairs and invalid bounds}
+    action: Vary combination rules and compare limits at decimal boundaries.
+  criteria:
+  - {id: consistency, expected: Explicit policies agree across callers and invalid values never pass., verification: automated}
+  failure_meaning: A numeric verdict may depend on the entry point.
+  limitations: [No physical model is tested.]
+  review: {status: draft}
+- id: forge.verification.required-observations
+  title: Required observation verdicts
+  purpose: Separate recorded outcomes from required decisions.
+  binding: {adapter: pytest, selector: 'tests/test_verification_events.py::test_required_observations'}
+  scenario:
+    inputs: {record: Producer outcomes including missing and incompatible data}
+    action: Evaluate required and record-only observations.
+  criteria:
+  - {id: decision, expected: Only a passed outcome can satisfy a required observation., verification: automated}
+  failure_meaning: Incomplete or failed evidence could pass a gate.
+  limitations: [The evaluator receives synthetic evidence.]
+  review: {status: draft}
+- id: forge.verification.independent-estimates
+  title: Consistency of independent estimates
+  purpose: Check each estimate against the others without depending on the normalization source.
+  binding: {adapter: pytest, selector: 'tests/test_verification_events.py::test_process_consistency'}
+  scenario:
+    inputs: {measurements: Independent estimates with unequal uncertainties}
+    action: Reorder samples and vary the uncertainties and the allowed pull.
+  criteria:
+  - {id: statistic, expected: Weighted diagnostics match direct calculations and reject invalid uncertainty or threshold values., verification: automated}
+  failure_meaning: An inconsistent shard can corrupt the normalization of an entire process.
+  limitations: [Correlated estimates require a different model.]
+  review: {status: draft}
+- id: forge.verification.shard-conflict
+  title: Stop publication on inconsistent shards
+  purpose: Reject a conflicting shard before an analysis can consume its files.
+  binding: {adapter: pytest, selector: 'tests/test_verification_events.py::test_cross_section_conflict_stops_publication'}
+  scenario:
+    inputs: {record: A synthetic sample with a mismatched cross section}
+    action: Run the complete record and inspect its failure receipt.
+  criteria:
+  - {id: publication, expected: The consumer never runs and the archived diagnostic identifies the conflict., verification: automated}
+  failure_meaning: Results from physically inconsistent files may be accepted.
+  limitations: [Synthetic events only.]
+  review: {status: draft}
+- id: forge.verification.shard-units-and-filter
+  title: Units and filtered event counts
+  purpose: Verify declared measurement units and the exact retained count of each shard.
+  binding: {adapter: pytest, selector: 'tests/test_verification_events.py::test_normalized_units_and_loss_budget'}
+  scenario:
+    inputs: {record: Verified samples with normalized and conflicting unit declarations}
+    action: Change the unit policy and compare retained counts with the observed output.
+  criteria:
+  - {id: accounting, expected: Only unambiguous conversions and explicitly accounted losses may pass., verification: automated}
+  failure_meaning: A unit mismatch or unexplained event loss can change the physical result.
+  limitations: [The filter efficiency itself is supplied by the producer.]
+  review: {status: draft}

@@ -341,13 +341,13 @@ export function albumPreview(item, project) {
   return el('div', {class: `album-preview theme-${project.theme || 'mint'} cover-study`, 'aria-hidden': 'true'}, coverContents(item, project));
 }
 
-export function albumCard({item, project, latest, running, pending, queued, queuePosition, onOpen, onRun, lastRunHref, summary}) {
+export function albumCard({item, project, latest, running, pending, queued, queuePosition, onOpen, onRun, lastRunHref, summary, reportHref, detail}) {
   const cover = button("", onOpen, {variant: "album-cover cover-study"});
-  cover.setAttribute("aria-label", `View ${item.title} album details`);
+  cover.setAttribute("aria-label", item.kind === "record" ? `Preview ${item.title}` : `View ${item.title} album details`);
   cover.setAttribute("aria-haspopup", "dialog");
   cover.append(...coverContents(item, project));
   const play = button("", onRun, {variant: "album-play", disabled: pending || !!running || !!queued || !item.members.length});
-  play.setAttribute("aria-label", `Run ${item.title} acceptance for ${project.title}`);
+  play.setAttribute("aria-label", item.kind === "record" ? `Play ${item.title}` : `Run ${item.title} acceptance for ${project.title}`);
   play.setAttribute("title", running ? "Running" : queued ? `Queued · ${queuePosition} next` : `Play ${item.title}`);
   play.setAttribute("data-album-control", item.id);
   play.append(queued ? el("span", {"aria-hidden": "true"}, "≡") : running ? el("span", {class: "equalizer", "aria-hidden": "true"}, el("i"), el("i"), el("i")) :
@@ -359,6 +359,7 @@ export function albumCard({item, project, latest, running, pending, queued, queu
     result.append(badge);
     result.setAttribute("aria-label", `View ${item.title} ${queued ? "queued" : running ? "running" : latest.status} result`);
   }
+  const label = detail || (latest ? jobProgress(latest).label : `${item.members.length} execution steps`);
   const description = summary || item.description || item.goal || item.title;
   return el("article", {class: `album-card theme-${project.theme || "mint"}`, "data-album-id": item.id, onclick: event => {
       if (!event.target.closest("button, a")) onOpen();
@@ -367,12 +368,13 @@ export function albumCard({item, project, latest, running, pending, queued, queu
     el("div", {class: "album-info"},
       el("button", {class: "album-summary", type: "button", onclick: onOpen, "aria-haspopup": "dialog",
         "aria-label": `View ${item.title} details`, title: description}, description),
-      el("div", {class: "album-facts"}, el("span", {class: "album-case-count", title: latest ? jobProgress(latest).label : `${item.members.length} execution steps`},
-        latest ? jobProgress(latest).label : `${item.members.length} execution steps`), result)));
+      el("div", {class: "album-facts"}, reportHref ?
+        el("a", {class: "album-case-count", href: reportHref, "aria-label": `Read ${item.title} report`, title: label}, "Report") :
+        el("span", {class: "album-case-count", title: label}, label), result)));
 }
 
 export function projectShelf(project, albums, {
-  collectionHref, expanded = false, startIndex = 0, onToggle, onPosition
+  collectionHref, unit = "album", expanded = false, startIndex = 0, onToggle, onPosition
 }) {
   const preview = albums.slice(0, 30);
   const overflowing = albums.length > 6;
@@ -431,7 +433,7 @@ export function projectShelf(project, albums, {
     el("header", {class: "project-shelf-header"},
       el("div", {class: "project-identity"}, el("h2", {},
         el("a", {class: "project-collection-link", href: collectionHref, title: "Open album collection"}, projectMark(project), project.title))),
-      el("span", {class: "shelf-count"}, `${albums.length} ${albums.length === 1 ? "album" : "albums"}`), navigation),
+      el("span", {class: "shelf-count"}, `${albums.length} ${unit}${albums.length === 1 ? "" : "s"}`), navigation),
     albums.length ? region : empty("No albums yet", "Save cases from this project to add an album."), footer);
   queueMicrotask(() => {
     if (!region.isConnected || !preview.length) return;

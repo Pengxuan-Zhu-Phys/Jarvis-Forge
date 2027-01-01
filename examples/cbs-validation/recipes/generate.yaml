@@ -1,0 +1,102 @@
+kind: calculator
+name: generate
+revision: "1"
+tools: {generator: {capability: command}}
+inputs:
+  point: {type: string}
+  process_name: {type: string}
+  process: {type: artifact, kind: tree}
+  pdf: {type: artifact, kind: tree}
+  index: {type: artifact, kind: file}
+  cards: {type: artifact, kind: tree}
+  card: {type: artifact, kind: file}
+  sample: {type: object}
+  weight_name: {type: string}
+  model_readout: {type: array}
+
+steps:
+  - id: generate
+    reuse: true
+    data:
+      id: "${inputs.sample.id}"
+      point: "${inputs.point}"
+      process: "${inputs.process_name}"
+      events: "${inputs.sample.events}"
+      seed: "${inputs.sample.seed}"
+      shower_seed: "${inputs.sample.shower_seed}"
+    input:
+      - {name: process, kind: tree, source: "${inputs.process}", path: PROC, writable: true}
+      - {name: cards, kind: tree, source: "${inputs.cards}", path: native, writable: true}
+      - {name: pdf, kind: tree, source: "${inputs.pdf}", path: pdfsets, writable: true}
+      - {name: index, kind: file, source: "${inputs.index}", path: pdfsets/pdfsets.index}
+      - name: launch
+        source: "${inputs.card}"
+        path: launch.mg5
+        type: Text
+        save: true
+        actions:
+          - type: Replace
+            mode: typed
+            variables:
+              - {name: events, placeholder: ">>>EVENTS<<<"}
+              - {name: seed, placeholder: ">>>SEED<<<"}
+              - {name: shower_seed, placeholder: ">>>SHOWER_SEED<<<"}
+    command:
+      - tool: generator
+        cwd: .
+        argv: [launch.mg5]
+        env: {LHAPDF_DATA_PATH: {path: pdfsets}}
+    output:
+      - name: run_card
+        type: MG5RunCard
+        path: PROC/Cards/run_card.dat
+        against: {input: cards, path: run_card.dat, fields: [pdf_id]}
+        save: true
+        variables:
+          - {name: events, entry: nevents}
+          - {name: seed, entry: iseed}
+          - {name: pdf_id, entry: lhaid}
+      - name: param_card
+        type: SLHA
+        path: PROC/Cards/param_card.dat
+        against: {input: cards, path: param_card.dat, rtol: 0.000001}
+        save: true
+        variables: "${inputs.model_readout}"
+      - name: shower_card
+        type: Pythia8Card
+        path: PROC/Events/run_01/tag_1_pythia8.cmd
+        save: true
+        variables:
+          - {name: seed, entry: "Random:seed"}
+      - name: banner
+        type: MG5Banner
+        path: PROC/Events/run_01/run_01_tag_1_banner.txt
+        save: true
+        variables:
+          - {name: seed, entry: iseed}
+          - {name: events, entry: nevents}
+          - {name: cross_section_pb, entry: cross_section_pb}
+      - name: partons
+        type: LHE
+        path: PROC/Events/run_01/unweighted_events.lhe.gz
+        save: true
+        variables:
+          - {name: events, entry: events}
+          - {name: cross_section_pb, entry: cross_section_pb}
+          - {name: cross_section_uncert_pb, entry: cross_section_uncert_pb}
+      - name: events
+        type: HepMC
+        weight_name: "${inputs.weight_name}"
+        path: PROC/Events/run_01/tag_1_pythia8_events.hepmc.gz
+        save: true
+        variables:
+          - {name: events, entry: events}
+          - {name: weight_name, entry: nominal.name}
+          - {name: sum_weights, entry: nominal.sum}
+          - {name: sum_weights_squared, entry: nominal.sum_squared}
+          - {name: min_weight, entry: nominal.min}
+          - {name: max_weight, entry: nominal.max}
+
+outputs:
+  launch: "${steps.generate.input.launch.file}"
+  sample: "${steps.generate.output}"

@@ -1,5 +1,6 @@
 """Profile-owned source archives shared by application presets."""
 
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import shutil
@@ -7,6 +8,8 @@ import shutil
 from .downloads import unpack
 from .paths import directory_lock, semantic_name, temporary_directory
 from .storage import ForgeError, digest, now, read_json, write_json
+
+EXTRACTED = ".jforge-extracted"  # Names the archive that a private source tree came from.
 
 
 def location(scope, source):
@@ -96,7 +99,7 @@ def acquire(scope, source, download):
             return target
         target.parent.mkdir(parents=True, exist_ok=True)
         archive = download({**source, **source["shared"]})
-        with temporary_directory(target.parent / "work", "extract") as work:
+        with _extraction(target.parent / "work", target.name) as work:
             payload = work / "source"
             unpack(archive, payload, strip_prefix=source.get("subdir", ""))
             if not any(payload.iterdir()):
@@ -110,3 +113,38 @@ def acquire(scope, source, download):
             })
             payload.rename(target)
         return target
+
+
+@contextmanager
+def _extraction(parent, label):
+    """Unpack beside the final directory. The caller's lock on `label` makes earlier work abandoned."""
+    action = "extract-" + label
+    for marker in sorted(parent.glob(f"*-{action}/metadata.json")):
+        if not marker.parent.is_symlink() and not marker.is_symlink():
+            row = read_json(marker)
+            if row.get("kind") == "temporary" and row.get("name") == action:
+                shutil.rmtree(marker.parent)
+    with temporary_directory(parent, action) as work:
+        yield work
+
+
+def publish(home, archive, target, sha256, *, claimant=None):
+    """Put a private source tree in place in one step. The caller holds the build lock.
+
+    A stopped extraction leaves only marked temporary work, never a partial
+    source tree that looks like files of the user.
+    """
+    from .build_workspace import owned, record_output, unowned_error
+
+    known = owned(home, claimant, target) if claimant else (target / EXTRACTED).is_file()
+    if target.is_symlink() or (target.exists() and not known):
+        raise unowned_error(target)
+    with _extraction(target.parent / ".unpack", target.name) as work:
+        payload = work / "source"
+        unpack(archive, payload)
+        (payload / EXTRACTED).write_text(sha256)
+        if target.exists():
+            target.rename(work / "previous")
+        if claimant:
+            record_output(claimant, target, payload)
+        payload.rename(target)

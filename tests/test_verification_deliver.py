@@ -1363,9 +1363,212 @@ def test_terminal_failure_cancel_and_timeout_stay_put(tmp_path):
     """)
     threading.Thread(target=trip, daemon=True).start()
     stopped = run_target(hang, cwd=project, root=tmp_path / "stopped", cancel=cancel, timeout=30)
-    kept_cancel = resume_run(stopped["directory"], project=project)
-    assert kept_cancel["resumed"] is False
-    assert kept_cancel["summary"]["status"] == "cancelled"
+    kept_cancel = _sealed(stopped["directory"])
+    # Continuing a cancelled run executes it in a new directory. Stop that one as well.
+    again = resume_run(stopped["directory"], project=project, cancel=cancel)
+    assert again["resumed"] is True and again["resumed_from"] == stopped["run_id"]
+    assert again["run_id"] != stopped["run_id"] and again["summary"]["status"] == "cancelled"
+    assert _sealed(stopped["directory"]) == kept_cancel
+
+
+def _sealed(directory):
+    return {str(path): path.read_bytes() for path in Path(directory).rglob("*") if path.is_file()}
+
+
+SAMPLE = """
+import json, pathlib, sys, time
+log, gate = pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+with log.open("a") as stream:
+    stream.write(sys.argv[1] + " ")
+if sys.argv[1] == "sample":
+    if log.read_text().split().count("sample") == 1:
+        sys.exit(1)
+    pathlib.Path("events.json").write_text(json.dumps({"value": 7}))
+elif sys.argv[1] == "analyse":
+    while not gate.exists():
+        time.sleep(0.05)
+"""
+
+
+def _long_card(project, *, sample="", expected=7, extra=""):
+    """The sample needs a retry, so its files belong to the second attempt."""
+    script = project.parent / "sample.py"
+    script.write_text(SAMPLE, encoding="utf-8")
+    log, gate = project.parent / "log", project.parent / "gate"
+    log.touch()
+    argv = lambda step: json.dumps([str(script), step, str(log), str(gate)])
+    card = _card(project, "long", f"""
+        schema_version: 1
+        kind: record
+        name: long
+        revision: "1"
+        title: Long
+        default: daily
+        subject: {{id: runtime, kind: command, name: python3}}
+        modules:
+          sample:
+            type: command.json
+            retries: 1
+            uses: {{program: subject}}
+            {sample or "timeout_seconds: 60"}
+            inputs: {{argv: {argv("sample")}, output: events.json}}
+          pick:
+            type: json.select
+            inputs: {{document: "${{sample.document}}", pointer: /value}}
+          accept:
+            type: assert.equal
+            inputs: {{actual: "${{pick.value}}", expected: {expected}}}
+          analyse:
+            type: command.run
+            uses: {{program: subject}}
+            needs: [pick]
+            inputs: {{argv: {argv("analyse")}}}
+          verify:
+            type: assert.equal
+            inputs: {{actual: "${{analyse.exit}}", expected: 0}}
+        cases:
+          one: {{title: One, target: verify}}
+          two: {{title: Two, target: accept}}
+        plans: {{daily: [one, two]}}
+    """)
+    return card, log, gate
+
+
+def _cancelled(action, log, *, step="analyse"):
+    """Cancel once `step` has started another time."""
+    import time
+    before = log.read_text().split().count(step)
+    cancel = threading.Event()
+
+    def trip():
+        while log.read_text().split().count(step) == before:
+            time.sleep(0.02)
+        cancel.set()
+
+    threading.Thread(target=trip, daemon=True).start()
+    result = action(cancel)
+    assert result["summary"]["status"] == "cancelled"
+    assert read_result(result["directory"])["digest"] == result["digest"]
+    return result
+
+
+def test_cancelled_run_continues_without_repeating_finished_steps(tmp_path):
+    project = create_project(tmp_path / "demo")
+    card, log, gate = _long_card(project)
+    first = _cancelled(lambda cancel: run_target(card, cwd=project, root=tmp_path / "runs", cancel=cancel), log)
+    assert log.read_text().split() == ["sample", "sample", "analyse"]
+    before = _sealed(first["directory"])
+    # A second cancellation keeps the origin of the step that really ran.
+    second = _cancelled(lambda cancel: resume_run(first["directory"], project=project, cancel=cancel), log)
+    assert second["resumed_from"] == first["run_id"]
+    gate.touch()
+    last = resume_run(second["directory"], project=project)
+    assert last["summary"]["status"] == "passed", last["cases"]
+    assert log.read_text().split() == ["sample", "sample", "analyse", "analyse", "analyse"]
+    assert len({first["run_id"], second["run_id"], last["run_id"]}) == 3
+    assert read_result(last["directory"])["digest"] == last["digest"]
+    assert _sealed(first["directory"]) == before
+    origin = f"jforge-resume:{first['run_id']}:{first['digest']}:sample:2"
+    assert last["cases"][0]["origin"]["reused"]["sample"] == origin
+    copied = _response(last["directory"], "sample")
+    document = Path(last["directory"], copied["outputs"]["document"]["path"])
+    assert "0001-attempt" in document.parts and json.loads(document.read_text()) == {"value": 7}
+    # The finished run is sealed with a verdict. Nothing is left to continue.
+    assert resume_run(last["directory"], project=project)["resumed"] is False
+
+
+def test_cancelled_run_is_not_continued_after_a_change(tmp_path):
+    project = create_project(tmp_path / "demo")
+    card, log, gate = _long_card(project)
+    first = _cancelled(lambda cancel: run_target(card, cwd=project, root=tmp_path / "runs", cancel=cancel), log)
+    gate.touch()
+    card.write_text(card.read_text().replace("expected: 7", "expected: 8"))
+    with pytest.raises(VerificationError) as changed:
+        resume_run(first["directory"], project=project)
+    assert changed.value.diagnostics[0].code == "identity.record"
+    ready = threading.Event()
+    ready.set()
+    early = run_target(card, cwd=project, root=tmp_path / "early", cancel=ready)
+    with pytest.raises(VerificationError) as empty:
+        resume_run(early["directory"], project=project)
+    assert empty.value.diagnostics[0].code == "resume.unprepared"
+    assert len(list((tmp_path / "runs").glob("*-run"))) == 1
+
+
+def test_failed_takeover_does_not_repeat_finished_work(tmp_path, monkeypatch):
+    """A full disk stops the copy. The hours spent on the sample are not spent again."""
+    import jarvis_forge.verification.reuse as reuse
+    project = create_project(tmp_path / "demo")
+    card, log, gate = _long_card(project)
+    first = _cancelled(lambda cancel: run_target(card, cwd=project, root=tmp_path / "runs", cancel=cancel), log)
+    gate.touch()
+
+    def full(*_):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reuse.shutil, "copyfile", full)
+        failed = resume_run(first["directory"], project=project)
+    assert failed["summary"]["status"] == "failed"
+    assert any(event.get("diagnostics", [{}])[0].get("code") == "resume.copy" for event in _events(failed["directory"])
+               if event.get("diagnostics"))
+    # The original run is still complete, so the same command works once there is space.
+    passed = resume_run(first["directory"], project=project)
+    assert passed["summary"]["status"] == "passed", passed["cases"]
+    assert log.read_text().split() == ["sample", "sample", "analyse", "analyse"]
+
+
+@pytest.mark.parametrize("expected, repeated", [(7, 0), (8, 1)])
+def test_new_run_reuses_a_producer_of_a_cancelled_run(tmp_path, expected, repeated):
+    """The user stopped the run, so its finished producer stands unless a check already failed."""
+    project = create_project(tmp_path / "demo")
+    card, log, gate = _long_card(project, sample="reuse: true", expected=expected)
+    log.write_text("sample ")  # The first attempt succeeds. Only that one can be reused.
+    runs = project / ".jforge/runs"
+    _cancelled(lambda cancel: run_target(card, cwd=project, root=runs, cancel=cancel), log)
+    gate.touch()
+    count = log.read_text().split().count("sample")
+    result = run_target(card, cwd=project, root=runs)
+    assert result["summary"]["status"] == ("passed" if expected == 7 else "failed")
+    assert log.read_text().split().count("sample") == count + repeated
+
+
+def test_interrupted_command_names_the_way_to_continue(tmp_path):
+    """Press Ctrl-C, then run the command from the hint. The sealed playlist does not change."""
+    import signal
+    import subprocess
+    import sys
+    import time
+    project = create_project(tmp_path / "demo")
+    card, log, gate = _long_card(project)
+    playlist = project / "jarvis.forge.yaml"
+    playlist.write_text(playlist.read_text() + "  - card: bin/long.yaml\n    plan: daily\n")
+    base = [sys.executable, "-m", "jarvis_forge", "--home", str(tmp_path / "home"), "--json", "run"]
+
+    def stop(target):
+        started = log.read_text().split().count("analyse")
+        process = subprocess.Popen([*base, target], cwd=project, stdout=subprocess.PIPE, text=True)
+        while log.read_text().split().count("analyse") == started and process.poll() is None:
+            time.sleep(0.05)
+        process.send_signal(signal.SIGINT)
+        answer = json.loads(process.communicate(timeout=60)[0])
+        assert process.returncode == 130 and answer["status"] == "cancelled", answer
+        return answer
+
+    answer = stop("bin/long.yaml")
+    hint = answer["error"]["hint"]
+    assert hint == f"Continue with jforge run --resume {answer['run_id']}."
+    listed = stop("jarvis.forge.yaml")
+    parent = project / listed["directory"]
+    sealed = _sealed(parent)
+    member = next(row for row in read_result(parent)["members"] if row["name"] == "long")
+    gate.touch()
+    for run in (answer["run_id"], member["run_id"]):
+        done = subprocess.run([*base, "--resume", run], cwd=project, capture_output=True, text=True, timeout=60)
+        value = json.loads(done.stdout)
+        assert done.returncode == 0 and value["status"] == "passed" and value["resumed_from"] == run, value
+        assert (project / ".jforge/runs" / value["directory"]).is_dir()
+    assert _sealed(parent) == sealed and read_result(parent)["summary"]["status"] == "cancelled"
 
 
 def test_demo_project_failure_compare_and_resume(tmp_path, monkeypatch, capsys):

@@ -25,8 +25,9 @@ CARD_FIELDS = frozenset({"schema_version", "kind", "id", "project", "environment
                          "features", "feature_sets", "feature_gate"})
 GROUP_FIELDS = frozenset({"id", "isolate", "import_mode", "match", "omit", "markers", "pythonpath",
                           "distributions", "env", "inputs", "needs", "cache", "timeout_seconds",
-                          "pytest_args", "workers", "skip_allow", "exclusive", "artifacts"})
+                          "pytest_args", "workers", "skip_allow", "allow_empty", "exclusive", "artifacts"})
 CATALOG_FIELDS = frozenset({"schema_version", "kind", "id", "root", "cards"})
+PYTEST_EXECUTOR = 3  # Bump when argv assembly or evidence parsing changes what a pass means.
 GATE_PROFILES = ("acceptance", "release")
 OUTPUT_KINDS = frozenset({"figure", "json", "table", "html", "pdf", "text"})
 FEATURE_GATES = frozenset({"acceptance", "release"})
@@ -184,6 +185,9 @@ def _group(raw):
     workers = raw.get("workers")
     if workers is not None and workers != "auto" and (isinstance(workers, bool) or not isinstance(workers, int) or workers < 1):
         raise ForgeError(f"{label} workers must be auto or a positive integer.")
+    allow_empty = raw.get("allow_empty", False)
+    if not isinstance(allow_empty, bool):
+        raise ForgeError(f"{label} allow_empty must be true or false.")
     skip_allow = raw.get("skip_allow")
     if skip_allow is not None:
         for pattern in _strings(skip_allow, f"{label} skip_allow"):
@@ -202,7 +206,8 @@ def _group(raw):
         "needs": _identifiers(raw.get("needs", []), f"{label} needs"), "cache": cache,
         "timeout_seconds": _positive_number(raw.get("timeout_seconds", 3600), f"{label} timeout_seconds"),
         "pytest_args": _pytest_args(raw.get("pytest_args", []), group_id), "workers": workers,
-        "skip_allow": skip_allow, "exclusive": _identifiers(raw.get("exclusive", []), f"{label} exclusive"),
+        "allow_empty": allow_empty, "skip_allow": skip_allow,
+        "exclusive": _identifiers(raw.get("exclusive", []), f"{label} exclusive"),
         "artifacts": _relative(_strings(raw.get("artifacts", []), f"{label} artifacts"), f"{label} artifacts"),
     }
     if isolate == "installed":
@@ -859,6 +864,7 @@ def plan(path, *, profile=None, groups=(), batch=None, root=None, project=None, 
                 steps.append({"id": step_id(item_id, index, count), "kind": "pytest", "group_id": item_id,
                               "batch": {"index": index, "count": count}, "isolate": group["isolate"],
                               "import_mode": group["import_mode"], "markers": group["markers"],
+                              "allow_empty": group["allow_empty"],
                               "needs": group["needs"], "files": len(files), "paths": paths,
                               "reason": None if paths else "empty batch",
                               "shard_set_digest": shard_set_digest(files, count, group["markers"]),

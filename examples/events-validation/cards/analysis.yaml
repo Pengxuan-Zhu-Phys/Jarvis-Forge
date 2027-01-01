@@ -1,0 +1,4 @@
+analyses: [Example]
+settings:
+  processes: ">>>PROCESSES<<<"
+  nominal_weight_name: Weight

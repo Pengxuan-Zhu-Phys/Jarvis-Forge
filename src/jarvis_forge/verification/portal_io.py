@@ -10,8 +10,26 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
+from .calculator.providers import PORTAL, ProviderError
 from .formulas import NumericBindings
 from .paths import contained, relative_parts
+
+
+def _unsupported_action(problem, spec):
+    """Match the discriminator in the adapter schema, never a named format or action."""
+    path = list(problem.absolute_path)
+    if len(path) not in (2, 3) or path[0] != "actions" or not isinstance(path[1], int):
+        return None
+    action = spec["actions"][path[1]]
+    if not isinstance(action, dict):
+        return None
+    if len(path) == 3:
+        if path[2] not in {"type", "mode"} or problem.validator not in {"const", "enum"}:
+            return None
+    elif (problem.validator != "additionalProperties" or "mode" not in action
+          or "mode" in problem.schema.get("properties", {})):
+        return None
+    return " ".join(str(action[k]) for k in ("type", "mode") if k in action)
 
 
 class PortalIO:
@@ -21,10 +39,12 @@ class PortalIO:
         self.root = root.resolve(strict=True)
         if not self.root.is_dir():
             raise NotADirectoryError(root)
+        self.version = self.context = None
         if registry is None:
-            from jarvis_portal.v2 import create_entry_point_registry
-
-            registry = create_entry_point_registry(on_error="raise")
+            self.version = PORTAL.version()
+            factory = PORTAL.load(".v2", attribute="create_entry_point_registry", version=self.version)
+            self.context = PORTAL.load(".context", attribute="IOContext", version=self.version)
+            registry = PORTAL.registry(factory, ("schema_for", "get"), version=self.version, on_error="raise")
         self.registry = registry
         self.evaluate = NumericBindings(functions)
 
@@ -35,13 +55,12 @@ class PortalIO:
         return path
 
     def _context(self, destination=None, staged=None):
-        from jarvis_portal.context import IOContext
-
         def resolve(name):
             path = self._path(name)
             return str(staged if path == destination else path)
 
-        return IOContext(
+        context = self.context or PORTAL.load(".context", attribute="IOContext")
+        return context(
             project_root=str(self.root),
             resolve_path=resolve,
             evaluate_expression=self.evaluate,
@@ -51,6 +70,7 @@ class PortalIO:
         """Preflight the effective adapter before starting any expensive command."""
         if direction not in ("input", "output"):
             raise ValueError(f"Invalid IO direction: {direction}")
+
         def check_path(value):
             if not planned:
                 self._path(value)
@@ -62,14 +82,26 @@ class PortalIO:
             check_path(spec.pop("source"))
         if not isinstance(spec.get("type"), str):
             raise ValueError(f"Missing {direction} format")
-        schema = self.registry.schema_for(spec["type"], direction)
-        if not schema:
-            raise ValueError(f"Missing {direction} schema for {spec['type']}")
+        capability = f"{direction} {spec['type']}"
+        try:
+            adapter = self.registry.get(spec["type"], direction)
+            method = "write_input" if direction == "input" else "read_output"
+            if not callable(getattr(adapter, method, None)):
+                raise ValueError(f"missing {method}")
+            schema = self.registry.schema_for(spec["type"], direction)
+            if not isinstance(schema, dict) or not schema:
+                raise ValueError("missing schema")
+        except Exception as exc:
+            raise PORTAL.problem(f"cannot provide {capability} ({exc})", version=self.version) from exc
         problem = next(Draft202012Validator(schema).iter_errors(spec), None)
         if problem:
-            raise ValueError(
-                f"{direction} {spec.get('name')} {problem.json_path}: {problem.message}"
-            )
+            action = _unsupported_action(problem, spec)
+            if action:
+                raise PORTAL.problem(
+                    f"{capability} does not support action {action} at {problem.json_path}",
+                    version=self.version,
+                )
+            raise ValueError(f"{capability} {problem.json_path}: {problem.message}")
         check_path(spec["path"])
         if direction == "output":
             keys = [var["name"] for var in spec.get("variables", [])]
@@ -82,6 +114,8 @@ class PortalIO:
                 if "expression" in var:
                     try:
                         self.evaluate.check(str(var["expression"]), names)
+                    except ProviderError:
+                        raise
                     except (KeyError, ValueError) as exc:
                         raise ValueError(f"{var.get('name')}: {exc}") from exc
                 elif "value" not in var and "name" in var and var["name"] not in names:

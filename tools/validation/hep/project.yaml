@@ -1,5 +1,7 @@
-revision: "1.1.1"
+revision: "1.2.0"
 cards: [sampling, feedback]
+experiments:
+  basic: {probe: scan.py}
 suites:
   runtime:
     title: HEP packaging, execution and numerical checks

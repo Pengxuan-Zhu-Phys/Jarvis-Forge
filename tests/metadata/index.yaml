@@ -34,6 +34,7 @@ documents:
 - verification-foreach.yaml
 - verification-portal.yaml
 - verification-calculator.yaml
+- verification-events.yaml
 - verification-run.yaml
 - verification-deliver.yaml
 - verification-phase-a.yaml

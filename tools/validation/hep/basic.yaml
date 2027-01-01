@@ -1,0 +1,223 @@
+schema_version: 1
+kind: record
+name: hep-basic
+title: Basic Sampling
+revision: "1.2.0"
+subject: {id: hep-runtime, kind: command, name: python3}
+environment:
+  python:
+    modules: [jarvishep2, jarvishep2.runtime.core, jarvishep2.sampling.sampler, numpy, h5py]
+default: acceptance
+plans:
+  check: [grid, grid-physics]
+  daily: [grid, random, csv, bridson]
+  acceptance: [grid, grid-physics, random, random-physics, csv, csv-physics, bridson, bridson-physics]
+modules:
+  scan-grid:
+    type: command.json
+    uses: {program: subject}
+    inputs:
+      argv: ["-I", "-c", "${parameters.probe}", Grid, measure]
+      output: grid.json
+  grid:
+    type: json.select
+    inputs: {document: "${scan-grid.document}", pointer: ""}
+  scan-random:
+    type: command.json
+    uses: {program: subject}
+    inputs:
+      argv: ["-I", "-c", "${parameters.probe}", Random, measure]
+      output: random.json
+  random:
+    type: json.select
+    inputs: {document: "${scan-random.document}", pointer: ""}
+  scan-csv:
+    type: command.json
+    uses: {program: subject}
+    inputs:
+      argv: ["-I", "-c", "${parameters.probe}", CSV, measure]
+      output: csv.json
+  csv:
+    type: json.select
+    inputs: {document: "${scan-csv.document}", pointer: ""}
+  scan-bridson:
+    type: command.json
+    uses: {program: subject}
+    inputs:
+      argv: ["-I", "-c", "${parameters.probe}", Bridson, measure]
+      output: bridson.json
+  bridson:
+    type: json.select
+    inputs: {document: "${scan-bridson.document}", pointer: ""}
+cases:
+  grid:
+    title: Grid sample coverage
+    target: grid
+    observe:
+      count:
+        from: "${grid.value}"
+        pointer: /count
+        unit: "points"
+        compare: {reference: expected, revision: lattice-v1, value: 9, abs: 0}
+      unmatched:
+        from: "${grid.value}"
+        pointer: /unmatched
+        unit: "points"
+        compare: {reference: expected, revision: lattice-v1, value: 0, abs: 0}
+      max_distance:
+        from: "${grid.value}"
+        pointer: /max_distance
+        unit: "1"
+        compare: {reference: expected, revision: lattice-v1, value: 0, abs: 1.0e-8}
+      duplicates:
+        from: "${grid.value}"
+        pointer: /duplicates
+        unit: "points"
+        compare: {reference: expected, revision: lattice-v1, value: 0, abs: 0}
+      outside:
+        from: "${grid.value}"
+        pointer: /outside
+        unit: "points"
+        compare: {reference: expected, revision: lattice-v1, value: 0, abs: 0}
+  grid-physics:
+    title: Grid likelihood and observable agreement
+    target: grid
+    observe:
+      max_error:
+        from: "${grid.value}"
+        pointer: /max_error
+        unit: "1"
+        compare: {reference: expected, revision: eggbox-v1, value: 0, abs: 1.0e-10}
+      checks:
+        from: "${grid.value}"
+        pointer: /checks
+        unit: "values"
+  random:
+    title: Random sample coverage
+    target: random
+    observe:
+      count:
+        from: "${random.value}"
+        pointer: /count
+        unit: "points"
+        compare: {reference: expected, revision: pcg64-v1, value: 6, abs: 0}
+      unmatched:
+        from: "${random.value}"
+        pointer: /unmatched
+        unit: "points"
+        compare: {reference: expected, revision: pcg64-v1, value: 0, abs: 0}
+      max_distance:
+        from: "${random.value}"
+        pointer: /max_distance
+        unit: "1"
+        compare: {reference: expected, revision: pcg64-v1, value: 0, abs: 1.0e-12}
+      duplicates:
+        from: "${random.value}"
+        pointer: /duplicates
+        unit: "points"
+        compare: {reference: expected, revision: pcg64-v1, value: 0, abs: 0}
+      outside:
+        from: "${random.value}"
+        pointer: /outside
+        unit: "points"
+        compare: {reference: expected, revision: pcg64-v1, value: 0, abs: 0}
+  random-physics:
+    title: Random likelihood and observable agreement
+    target: random
+    observe:
+      max_error:
+        from: "${random.value}"
+        pointer: /max_error
+        unit: "1"
+        compare: {reference: expected, revision: eggbox-v1, value: 0, abs: 1.0e-10}
+      checks:
+        from: "${random.value}"
+        pointer: /checks
+        unit: "values"
+  csv:
+    title: CSV sample coverage
+    target: csv
+    observe:
+      count:
+        from: "${csv.value}"
+        pointer: /count
+        unit: "points"
+        compare: {reference: expected, revision: csv-v1, value: 5, abs: 0}
+      unmatched:
+        from: "${csv.value}"
+        pointer: /unmatched
+        unit: "points"
+        compare: {reference: expected, revision: csv-v1, value: 0, abs: 0}
+      max_distance:
+        from: "${csv.value}"
+        pointer: /max_distance
+        unit: "1"
+        compare: {reference: expected, revision: csv-v1, value: 0, abs: 1.0e-12}
+      duplicates:
+        from: "${csv.value}"
+        pointer: /duplicates
+        unit: "points"
+        compare: {reference: expected, revision: csv-v1, value: 0, abs: 0}
+      outside:
+        from: "${csv.value}"
+        pointer: /outside
+        unit: "points"
+        compare: {reference: expected, revision: csv-v1, value: 0, abs: 0}
+  csv-physics:
+    title: CSV likelihood and observable agreement
+    target: csv
+    observe:
+      max_error:
+        from: "${csv.value}"
+        pointer: /max_error
+        unit: "1"
+        compare: {reference: expected, revision: eggbox-v1, value: 0, abs: 1.0e-10}
+      checks:
+        from: "${csv.value}"
+        pointer: /checks
+        unit: "values"
+  bridson:
+    title: Bridson sample coverage
+    target: bridson
+    observe:
+      shortfall:
+        from: "${bridson.value}"
+        pointer: /shortfall
+        unit: "points"
+        compare: {reference: expected, revision: disk-v1, value: 0, abs: 0}
+      radius_deficit:
+        from: "${bridson.value}"
+        pointer: /radius_deficit
+        unit: "1"
+        compare: {reference: expected, revision: disk-v1, value: 0, abs: 1.0e-7}
+      duplicates:
+        from: "${bridson.value}"
+        pointer: /duplicates
+        unit: "points"
+        compare: {reference: expected, revision: disk-v1, value: 0, abs: 0}
+      outside:
+        from: "${bridson.value}"
+        pointer: /outside
+        unit: "points"
+        compare: {reference: expected, revision: disk-v1, value: 0, abs: 0}
+      count:
+        from: "${bridson.value}"
+        pointer: /count
+        unit: "points"
+      min_distance:
+        from: "${bridson.value}"
+        pointer: /min_distance
+        unit: "1"
+  bridson-physics:
+    title: Bridson likelihood and observable agreement
+    target: bridson
+    observe:
+      max_error:
+        from: "${bridson.value}"
+        pointer: /max_error
+        unit: "1"
+        compare: {reference: expected, revision: eggbox-v1, value: 0, abs: 1.0e-10}
+      checks:
+        from: "${bridson.value}"
+        pointer: /checks
+        unit: "values"

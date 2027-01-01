@@ -87,9 +87,15 @@ if name == "sbatch":
         command = next(line[len("exec "):] for line in text.splitlines() if line.startswith("exec "))
         for index in indexes:
             env = os.environ.copy()
-            env["SLURM_ARRAY_TASK_ID"] = str(index)
+            env["SLURM_JOB_ID"] = job
+            if array:
+                env["SLURM_ARRAY_JOB_ID"] = job
+                env["SLURM_ARRAY_TASK_ID"] = str(index)
             rendered = command.replace("${SLURM_ARRAY_TASK_ID}", str(index))
-            subprocess.call(shlex.split(rendered), env=env)
+            # A real worker can start before sbatch returns, then wait for its receipt.
+            with (root / f"{job}_{index}.log").open("w") as output:
+                subprocess.Popen(shlex.split(rendered), env=env, stdin=subprocess.DEVNULL,
+                                 stdout=output, stderr=output)
     print(job)
 elif name == "squeue":
     state = load()
@@ -136,6 +142,8 @@ def slurm(tmp_path, monkeypatch):
     state = tmp_path / "slurm-state"
     state.mkdir()
     src = str(Path(__file__).resolve().parents[1] / "src")
+    for key in ("SLURM_ARRAY_JOB_ID", "SLURM_ARRAY_TASK_ID", "SLURM_JOB_ID"):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("JFORGE_FAKE_SLURM", str(state))
     monkeypatch.setenv("JFORGE_FAKE_SLURM_MODE", "inline")
     monkeypatch.setenv("JFORGE_BENCH_POLL", "0")
@@ -449,3 +457,338 @@ def test_uses_bench_follows_the_recorded_run_and_the_subject(home, tmp_path):
     restored = testing_run.run(home, test_card, profile="acceptance")
     assert restored["status"] == "failed"
     assert "software changed" in restored["runs"][0]["steps"][0]["error"]
+
+
+@pytest.mark.parametrize("queue,accounting", [
+    ("exit 1", "echo '1|NODE_FAIL'"),
+    ("exit 0", "echo '1|NODE_FAIL'; exit 1"),
+    ("exit 0", "exit 0"),
+    ("exit 0", "echo '1|COMPLETED'"),
+    ("exit 0", "echo '1.batch|FAILED'; echo '2|NODE_FAIL'"),
+    ("exit 0", "echo '1|FAILED'; echo '1|RUNNING'"),
+])
+def test_slurm_absence_does_not_authorize_retry(home, tmp_path, slurm, monkeypatch, queue, accounting):
+    """Repeated status calls cannot consume a retry or free capacity on a query error."""
+    monkeypatch.setenv("JFORGE_FAKE_SLURM_MODE", "hold")
+    _executor(home, tmp_path, queued=1)
+    card = _card(tmp_path / "work", labels=("one", "two"))
+    run = bench.run(home, card, executor="hpc", detach=True)
+    folder = Path(run["path"])
+    initial = read_json(folder / "slurm.json")
+    for name, command in [("squeue", queue), ("sacct", accounting)]:
+        tool = tmp_path / "fake-bin" / name
+        tool.unlink()
+        tool.write_text("#!/bin/sh\n" + command + "\n")
+        tool.chmod(0o755)
+    for _ in range(2):
+        assert bench.status(home, run["run_id"])["status"] == "running"
+        assert read_json(folder / "slurm.json") == initial
+    assert json.loads((slurm / "state.json").read_text())["submits"] == 1
+
+
+def test_slurm_receipt_before_next_wave(home, tmp_path, slurm, monkeypatch):
+    """A later batch losing its acknowledgement cannot erase an earlier allocation."""
+    _executor(home, tmp_path, array_limit=1)
+    card = _card(tmp_path / "work", repeats=2)
+    script = tmp_path / "fake-bin/sbatch"
+    script.unlink()
+    script.write_text('#!/bin/sh\necho submit >> "$JFORGE_FAKE_SLURM/calls"\n'
+                      'if [ "$(wc -l < "$JFORGE_FAKE_SLURM/calls")" -eq 1 ]; then echo "42;site"; else echo bad; fi\n')
+    script.chmod(0o755)
+    with pytest.raises(ForgeError, match="Cannot confirm"):
+        bench.run(home, card, executor="hpc", detach=True)
+    folder, = (home.root / "runs").glob("*-bench")
+    receipt = read_json(folder / "slurm.json")
+    assert receipt["tasks"]["demo/work/0"]["job"] == "42"
+    assert receipt["submitting"]["indexes"] == [1]
+    with pytest.raises(ForgeError, match="Unconfirmed"):
+        bench.status(home, folder.name)
+    assert (slurm / "calls").read_text().splitlines() == ["submit", "submit"]
+
+
+def test_slurm_preserves_live_array_slots(home, tmp_path, slurm, monkeypatch):
+    """An array parent, another slot or a job step cannot stand in for the requested slot."""
+    monkeypatch.setenv("JFORGE_FAKE_SLURM_MODE", "hold")
+    _executor(home, tmp_path)
+    card = _card(tmp_path / "work", repeats=3)
+    run = bench.run(home, card, executor="hpc", detach=True)
+    folder = Path(run["path"])
+    for name, command in [("squeue", "exit 0"), ("sacct", "echo '1|FAILED'; echo '1_0.batch|FAILED'; echo '1_1|NODE_FAIL'; echo '1_2|RUNNING'")]:
+        tool = tmp_path / "fake-bin" / name
+        tool.unlink()
+        tool.write_text('#!/bin/sh\necho ' + name + ' >> "$JFORGE_FAKE_SLURM/queries"\n' + command + '\n')
+        tool.chmod(0o755)
+    assert bench.status(home, run["run_id"])["status"] == "running"
+    assert (slurm / "queries").read_text().splitlines() == ["squeue", "sacct"]
+    assert [r["indexes"] for r in _jobs(folder)] == [[0, 1, 2], [1]]
+    monkeypatch.setenv("SLURM_ARRAY_JOB_ID", "1")
+    monkeypatch.setenv("SLURM_ARRAY_TASK_ID", "1")
+    with pytest.raises(ForgeError, match="does not own"):
+        bench_exec.exec_task(folder, "demo/work/1")
+    monkeypatch.setenv("SLURM_ARRAY_JOB_ID", "2")
+    monkeypatch.setenv("SLURM_ARRAY_TASK_ID", "0")
+    with pytest.raises(ForgeError, match="does not own"):
+        bench_exec.exec_task(folder, "demo/work/1")
+
+
+def test_slurm_duplicate_worker_and_independent_slots(home, tmp_path, slurm, monkeypatch):
+    """Real worker processes race for one repeat while its sibling must still run."""
+    import time
+
+    monkeypatch.setenv("JFORGE_FAKE_SLURM_MODE", "hold")
+    data = _executor(home, tmp_path)
+    card = _card(tmp_path / "work", repeats=2)
+    config = yaml.safe_load(card.read_text())
+    program = """
+import os, time
+from pathlib import Path
+root = Path(os.environ["JFORGE_FAKE_SLURM"])
+i = os.environ["REPEAT_INDEX"]
+with (root / "entered").open("a") as trace:
+    trace.write(i + "\\n")
+if i == "0":
+    for _ in range(600):
+        if (root / "release").exists():
+            break
+        time.sleep(0.05)
+    else:
+        raise RuntimeError("controller failed to release worker")
+Path("out.txt").write_text(i)
+"""
+    config["steps"][0]["commands"] = [[sys.executable, "-c", program]]
+    _dump(card, config)
+    run = bench.run(home, card, executor="hpc", detach=True)
+    folder = Path(run["path"])
+    def launch(index):
+        env = dict(os.environ, SLURM_ARRAY_JOB_ID="1", SLURM_ARRAY_TASK_ID=str(index))
+        return subprocess.Popen([sys.executable, "-m", "jarvis_forge", "bench", "exec-task", str(folder),
+                                 f"demo/work/{index}"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    first = launch(0)
+    try:
+        for _ in range(200):
+            if (slurm / "entered").exists() or first.poll() is not None:
+                break
+            time.sleep(0.05)
+        assert (slurm / "entered").is_file(), first.communicate(timeout=1)
+        duplicate = launch(0)
+        other = launch(1)
+        out, err = duplicate.communicate(timeout=15)
+        assert duplicate.returncode != 0 and b"writer" in err, (out, err)
+        out, err = other.communicate(timeout=15)
+        assert other.returncode == 0, (out, err)
+        assert first.poll() is None
+        # Even a stale failure response cannot reassign the live writer.
+        state = json.loads((slurm / "state.json").read_text())
+        state["jobs"]["1"].update(queued=False, state="NODE_FAIL")
+        (slurm / "state.json").write_text(json.dumps(state))
+        assert bench.status(home, run["run_id"])["status"] == "running"
+        assert len(_jobs(folder)) == 1
+    finally:
+        (slurm / "release").touch()
+        out, err = first.communicate(timeout=15)
+    assert first.returncode == 0, (out, err)
+    assert (slurm / "entered").read_text().splitlines() == ["0", "1"]
+    assert bench.status(home, run["run_id"])["status"] == "reported"
+    for i in range(2):
+        slot = data / "demo" / "smoke" / "demo" / "work" / f"{i+1:04d}-repeat"
+        assert (slot / "out.txt").read_text() == str(i)
+        assert bench._read_done(slot)["run"] == run["run_id"]
+
+
+@pytest.mark.parametrize("terminal", ["NODE_FAIL", "COMPLETED"])
+def test_slurm_late_receipt_and_scalar_identity(home, tmp_path, slurm, monkeypatch, terminal):
+    """A completed scheduler row does not prove success and a later worker can still finish."""
+    data = _executor(home, tmp_path)
+    monkeypatch.setenv("JFORGE_FAKE_SLURM_MODE", "hold")
+    card = _card(tmp_path / "work", reuse=True)
+    run = bench.run(home, card, executor="hpc", detach=True)
+    folder = Path(run["path"])
+    state = json.loads((slurm / "state.json").read_text())
+    state["jobs"]["1"].update(state="COMPLETED", queued=False)
+    (slurm / "state.json").write_text(json.dumps(state))
+    monkeypatch.setattr(bench_exec.slurm, "VISIBILITY_GRACE", 0)
+    assert bench_exec.watch(home, run["run_id"])["status"] == "uncertain"
+    assert read_json(folder / "result.json")["status"] == "running"
+    assert bench.status(home, run["run_id"])["waiting_for"] == ["1"]
+    for job in (None, "99"):
+        if job:
+            monkeypatch.setenv("SLURM_JOB_ID", job)
+        with pytest.raises(ForgeError, match="does not own"):
+            bench_exec.exec_task(folder, "demo/work/0")
+    monkeypatch.setenv("SLURM_JOB_ID", "1")
+    root = data / "demo/smoke/demo/work"
+    existing = root / "0001-repeat.partial"
+    existing.mkdir(parents=True)
+    (existing / "old").write_text("prior attempt")
+    bench_exec.exec_task(folder, "demo/work/0")
+    bench_exec.exec_task(folder, "demo/work/0")
+    assert (existing / "old").read_text() == "prior attempt"
+    assert bench._read_done(root / "0001-repeat")["allocation"] == {"job": "1", "slot": None}
+    # Simulate a process dying immediately after publishing the completed directory.
+    (folder / "tasks/demo/work.0/state.json").unlink()
+    state["jobs"]["1"]["state"] = terminal
+    (slurm / "state.json").write_text(json.dumps(state))
+    assert bench_exec.watch(home, run["run_id"])["status"] == "reported"
+    assert len(_jobs(folder)) == 1
+
+
+def test_slurm_corrupt_orphan_is_not_a_receipt(home, tmp_path, slurm, monkeypatch):
+    """An orphaned directory cannot restore a task after same-size output corruption."""
+    data = _executor(home, tmp_path)
+    monkeypatch.setenv("JFORGE_FAKE_SLURM_MODE", "hold")
+    run = bench.run(home, _card(tmp_path / "work", reuse=True), executor="hpc", detach=True)
+    folder = Path(run["path"])
+    monkeypatch.setenv("SLURM_JOB_ID", "1")
+    bench_exec.exec_task(folder, "demo/work/0")
+    receipt = folder / "tasks/demo/work.0/state.json"
+    receipt.unlink()
+    output = data / "demo/smoke/demo/work/0001-repeat/out.txt"
+    stat = output.stat()
+    output.write_text("no")
+    os.utime(output, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    with pytest.raises(ForgeError, match="does not match its receipt"):
+        bench.status(home, run["run_id"])
+    assert not receipt.exists() and len(_jobs(folder)) == 1
+    assert read_json(folder / "result.json")["status"] == "running"
+
+
+@pytest.mark.parametrize("failure", [FileNotFoundError(), subprocess.TimeoutExpired("squeue", 1)])
+def test_slurm_unavailable_queries_are_inconclusive(monkeypatch, failure):
+    def unavailable(*args, **kwargs):
+        raise failure
+    monkeypatch.setattr(subprocess, "run", unavailable)
+    snapshot = bench_exec.slurm.Snapshot()
+    assert snapshot.state("42", 0) == bench_exec.slurm.UNKNOWN
+    assert snapshot.waiting == {"42"}
+
+
+def test_bench_refusal_resume(home, tmp_path, slurm):
+    """An explicit refusal is retryable only on resume, never by passive polling."""
+    _executor(home, tmp_path)
+    script = tmp_path / "fake-bin/sbatch"
+    target = script.readlink()
+    script.unlink()
+    script.write_text("#!/bin/sh\necho rejected >&2; exit 1\n")
+    script.chmod(0o700)
+    with pytest.raises(bench_exec.slurm.Rejected):
+        bench.run(home, _card(tmp_path / "card"), executor="hpc", detach=True)
+    folder, = (home.root / "runs").glob("*-bench")
+    script.unlink()
+    script.symlink_to(target)
+    with pytest.raises(ForgeError, match="rejected"):
+        bench.status(home, folder.name)
+    assert not (slurm / "state.json").exists()
+    assert bench.resume(home, folder.name)["status"] == "reported"
+    assert read_json(slurm / "state.json")["submits"] == 1
+
+
+def _tool(tmp_path, name, body):
+    tool = tmp_path / "fake-bin" / name
+    tool.unlink(missing_ok=True)
+    tool.write_text("#!/bin/sh\n" + body + "\n")
+    tool.chmod(0o755)
+
+
+PURGED = "echo 'slurm_load_jobs error: Invalid job id specified' >&2; exit 1"
+
+
+def test_purged_job_is_retried_from_accounting(home, tmp_path, slurm, monkeypatch):
+    """Slurm forgets a finished job, but accounting still authorizes the declared retry."""
+    monkeypatch.setenv("JFORGE_FAKE_SLURM_MODE", "node_fail_once")
+    _executor(home, tmp_path)
+    run = bench.run(home, _card(tmp_path / "card"), executor="hpc", detach=True)
+    _tool(tmp_path, "squeue", PURGED)
+    # Without an accounting answer the same allocation stays in place.
+    source = (tmp_path / "fake-bin/sacct").readlink()
+    _tool(tmp_path, "sacct", "exit 1")
+    assert bench.status(home, run["run_id"])["waiting_for"] == ["1"]
+    assert read_json(slurm / "state.json")["submits"] == 1
+    (tmp_path / "fake-bin/sacct").unlink()
+    (tmp_path / "fake-bin/sacct").symlink_to(source)
+    bench.status(home, run["run_id"])
+    assert read_json(slurm / "state.json")["submits"] == 2
+
+
+def test_cancel_a_purged_job(home, tmp_path, slurm, monkeypatch):
+    """A job that left the controller needs no signal. An unreachable controller proves nothing."""
+    monkeypatch.setenv("JFORGE_FAKE_SLURM_MODE", "hold")
+    _executor(home, tmp_path)
+    run = bench.run(home, _card(tmp_path / "card"), executor="hpc", detach=True)
+    _tool(tmp_path, "scancel", "echo 'Unable to contact slurm controller' >&2; exit 1")
+    _tool(tmp_path, "squeue", "echo 'Unable to contact slurm controller' >&2; exit 1")
+    with pytest.raises(ForgeError, match="Cannot cancel Slurm job 1") as caught:
+        bench_exec.cancel(home, run["run_id"], yes=True)
+    assert "--abandon" in caught.value.hint
+    assert bench.status(home, run["run_id"])["status"] == "running"
+    _tool(tmp_path, "squeue", PURGED)
+    assert bench_exec.cancel(home, run["run_id"], yes=True)["status"] == "cancelled"
+    assert "abandoned" not in read_json(Path(run["path"]) / "slurm.json")
+
+
+def test_bench_abandons_a_lost_submission(home, tmp_path, slurm, monkeypatch):
+    """Only an explicit choice closes a lost receipt, and its late worker cannot write."""
+    _executor(home, tmp_path)
+    card = _card(tmp_path / "card")
+    script = (tmp_path / "fake-bin/sbatch").readlink()
+    _tool(tmp_path, "sbatch", "echo 'sbatch: error: Batch job submission failed: "
+                              "Socket timed out on send/recv operation' >&2; exit 1")
+    with pytest.raises(ForgeError, match="Cannot confirm"):
+        bench.run(home, card, executor="hpc", detach=True)
+    folder, = (home.root / "runs").glob("*-bench")
+    token = read_json(folder / "slurm.json")["submitting"]["token"]
+    for call in (lambda: bench.status(home, folder.name), lambda: bench_exec.cancel(home, folder.name, yes=True)):
+        with pytest.raises(ForgeError, match="Unconfirmed") as caught:
+            call()
+        assert token in caught.value.hint and "--abandon" in caught.value.hint
+    with pytest.raises(ForgeError, match="--yes"):
+        bench_exec.cancel(home, folder.name, abandon=True)
+    assert bench_exec.cancel(home, folder.name, yes=True, abandon=True)["status"] == "cancelled"
+    record = read_json(folder / "slurm.json")
+    assert "submitting" not in record and record["abandoned"][0]["token"] == token
+    monkeypatch.setenv("SLURM_JOB_NAME", token)
+    monkeypatch.setenv("SLURM_JOB_ID", "9")
+    with pytest.raises(ForgeError, match="No confirmed Slurm allocation"):
+        bench_exec.exec_task(folder, "demo/work/0")
+    monkeypatch.delenv("SLURM_JOB_NAME")
+    monkeypatch.delenv("SLURM_JOB_ID")
+    (tmp_path / "fake-bin/sbatch").unlink()
+    (tmp_path / "fake-bin/sbatch").symlink_to(script)
+    assert bench.run(home, card, executor="hpc")["status"] == "reported"
+    assert read_json(slurm / "state.json")["submits"] == 1
+
+
+def test_bench_worker_confirms_lost_array(home, tmp_path, slurm, monkeypatch):
+    """Confirm an array by its ticket and slot, then fence a stale worker after requeue."""
+    _executor(home, tmp_path)
+    script = tmp_path / "fake-bin/sbatch"
+    script.unlink()
+    script.write_text("#!/bin/sh\necho 22; exit 1\n")
+    script.chmod(0o700)
+    with pytest.raises(ForgeError, match="Cannot confirm"):
+        bench.run(home, _card(tmp_path / "card", repeats=2), executor="hpc", detach=True)
+    folder, = (home.root / "runs").glob("*-bench")
+    intent = read_json(folder / "slurm.json")["submitting"]
+    monkeypatch.setenv("SLURM_JOB_NAME", intent["token"])
+    monkeypatch.setenv("SLURM_ARRAY_JOB_ID", "22")
+    monkeypatch.setenv("SLURM_ARRAY_TASK_ID", "0")
+    monkeypatch.setenv("SLURM_RESTART_COUNT", "0")
+    key = "demo/work/1"
+    with pytest.raises(ForgeError, match="does not own"):
+        bench_exec.exec_task(folder, key)
+    assert read_json(folder / "slurm.json")["submitting"] == intent
+    monkeypatch.setenv("SLURM_ARRAY_TASK_ID", "1")
+    with monkeypatch.context() as patch:
+        def crash(*args, **kwargs):
+            raise KeyboardInterrupt
+        patch.setattr(bench, "_run_repeat", crash)
+        with pytest.raises(KeyboardInterrupt):
+            bench_exec.exec_task(folder, key)
+    with pytest.raises(ForgeError, match="generation"):
+        bench_exec.exec_task(folder, key)
+    monkeypatch.setenv("SLURM_RESTART_COUNT", "1")
+    bench_exec.exec_task(folder, key)
+    monkeypatch.setenv("SLURM_ARRAY_TASK_ID", "0")
+    bench_exec.exec_task(folder, "demo/work/0")
+    assert bench.status(home, folder.name)["status"] == "reported"
+    jobs = read_json(folder / "slurm.json")
+    assert len(jobs["jobs"]) == 1 and jobs["tasks"][key]["attempts"] == 1

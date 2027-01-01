@@ -22,11 +22,10 @@ from packaging.version import Version
 from . import app_dependencies, build_checks, build_environment, cmake, env_requests, install_log
 from .cmake_progress import build_bar
 from .app_dependencies import Unusable
-from .downloads import unpack
 from .environment_registry import show as registered_environment
 from .package_operations import run_command, verified_archive
 from .build_names import app_name
-from .paths import object_path, record_path, named_path, semantic_name
+from .paths import acquire_lock, object_path, record_path, named_path, semantic_name
 from .storage import ForgeError, ForgeHome, digest, file_record, fingerprint, identifier, new_id, now, read_json, write_request, write_json, write_text
 from .recipe_values import UniqueLoader, expand
 
@@ -250,7 +249,7 @@ def file_lock(path, *, blocking=False, message=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+") as handle:
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+            acquire_lock(handle, blocking=blocking)
         except BlockingIOError as exc:
             raise ForgeError(message or f"Build instance is busy: {path}", code=1) from exc
         try:
@@ -940,22 +939,14 @@ def execute(home, reference=None, *, parameters=None, environment_name=None, job
                             from .build_sources import acquire
                             acquire(scope, source_spec, download)
                         else:
-                            marker = target / ".jforge-extracted"
+                            from .build_sources import EXTRACTED, publish
+                            marker = target / EXTRACTED
                             if not marker.is_file() or marker.read_text() != source_spec["sha256"]:
                                 archive = download(source_spec)
-                                from .build_workspace import locate as workspace_of, owned, record_output
-                                claimant = work if workspace_of(work) else None
-                                if target.exists() or target.is_symlink():
-                                    known = owned(home, claimant, target) if claimant else (target/".jforge-extracted").is_file()
-                                    if target.is_symlink() or not known:
-                                        raise ForgeError(f"Unregistered source directory is preserved: {target}")
-                                    shutil.rmtree(target)
-                                target.parent.mkdir(exist_ok=True)
+                                from .build_workspace import locate as workspace_of
                                 event(f"Extract source {name}")
-                                unpack(archive, target)
-                                if claimant:
-                                    record_output(claimant, target)
-                                marker.write_text(source_spec["sha256"])
+                                publish(home, archive, target, source_spec["sha256"],
+                                        claimant=work if workspace_of(work) else None)
                         if not Path(bindings["sources." + name]).is_dir():
                             raise ForgeError(f"Source subdirectory missing: {bindings['sources.' + name]}")
                         del pending_archives[name]

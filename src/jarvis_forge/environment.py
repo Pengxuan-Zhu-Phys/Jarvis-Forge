@@ -11,7 +11,6 @@ import os
 from pathlib import Path
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -128,20 +127,15 @@ def inspect_environment(shell: Path | None = None, timeout: float = 60) -> dict:
         lines.append(probe_command(output))
         script = root / "inspect.sh"
         script.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        with (root / "stdout").open("wb") as stdout, (root / "stderr").open("wb") as stderr:
+        from . import process_groups
+        with process_groups.signals(), (root / "stdout").open("wb") as stdout, (root / "stderr").open("wb") as stderr:
+            process_groups.check()
             process = subprocess.Popen([bash, "--noprofile", "--norc", str(script)],
                                        stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
                                        start_new_session=True)
             try:
-                process.wait(timeout=timeout)
-            except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.wait()
-                if isinstance(exc, KeyboardInterrupt):
-                    raise
+                process_groups.wait(process, timeout)
+            except subprocess.TimeoutExpired as exc:
                 raise ForgeError(f"Environment inspection timed out after {timeout:g} seconds.", code=1) from exc
         diagnostics = {key: (root / key).read_text(errors="replace")[-8192:]
                        for key in ("stdout", "stderr")}

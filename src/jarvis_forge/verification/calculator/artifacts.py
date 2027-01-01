@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
@@ -22,12 +23,35 @@ def local(root, name):
     return path
 
 
-def members(path, kind):
+def internal_target(root, link):
+    """Follow file aliases without traversing outside the snapshot, even temporarily."""
+    seen = set()
+    target = link
+    while target.is_symlink():
+        raw = target.readlink()
+        if raw.is_absolute() or target in seen:
+            raise ValueError(f"Absolute or cyclic link: {link.name}")
+        seen.add(target)
+        target = target.parent
+        for part in raw.parts:
+            if target.is_symlink() or not target.is_dir() or (part == ".." and target == root):
+                raise ValueError(f"Unsafe internal link: {link.name}")
+            target = target.parent if part == ".." else target / part
+    if not target.is_file():
+        raise ValueError(f"Expected an internal file link: {link.name}")
+    return target.relative_to(root).as_posix()
+
+
+def members(path, kind, *, links=None):
     if path.is_symlink() or not (path.is_dir() if kind == "tree" else path.is_file()):
         raise ValueError(f"Expected {kind} at {path.name}")
     yield path
     if kind == "tree":
         for p in sorted(path.rglob("*")):
+            if links is not None and p.is_symlink():
+                # Never archive a live link. Flatten internal chains to regular files.
+                links[p.relative_to(path).as_posix()] = internal_target(path, p)
+                continue
             if p.is_symlink() or not (p.is_dir() or p.is_file()):
                 raise ValueError(f"Non-regular tree member {p.name}")
             yield p
@@ -39,17 +63,34 @@ def member_type(item):
     return "exec" if item.stat().st_mode & 0o100 else "file"
 
 
-def layout_digest(path, kind):
+def layout_digest(path, kind, *, links=None):
     """Include exactly the metadata preserved by private materialization."""
     return digest_text(
-        canonical({p.relative_to(path).as_posix(): member_type(p) for p in members(path, kind)})
+        canonical({p.relative_to(path).as_posix(): member_type(p) for p in members(path, kind, links=links)})
     )
 
 
-def copy(src, dest, kind, *, writable=True):
-    """Never link an input into a runnable directory. Reject links and special files."""
+def linked_identity(content, links):
+    digest, size = content
+    if links:
+        digest = digest_text(canonical({"content": digest, "links": links}))
+    return digest, size
+
+
+def restore_links(root, links):
+    # Both names are rooted at the private copy. Targets must already be regular files.
+    for name, target in links.items():
+        dest = local(root, name)
+        src = local(root, target)
+        if not src.is_file() or not dest.parent.is_dir() or dest.exists():
+            raise ValueError(f"Invalid internal link: {name}")
+        dest.symlink_to(os.path.relpath(src, dest.parent))
+
+
+def copy(src, dest, kind, *, writable=True, links=None):
+    """Copy regular files. Optionally collect internal output links as inert metadata."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    for item in members(src, kind):
+    for item in members(src, kind, links=links):
         target = dest / item.relative_to(src)
         if item.is_dir():
             target.mkdir()
@@ -95,20 +136,30 @@ class Workspace:
         kind = handle["kind"]
         copy(src, dest, kind, writable=writable)
         expected = (handle["sha256"], handle["size"])
-        if _content_identity(dest, kind) != expected:
+        links = handle.get("links", {})
+        if not isinstance(links, dict) or (links and kind != "tree"):
+            raise ValueError("Invalid tree link map")
+        if linked_identity(_content_identity(dest, kind), links) != expected:
             raise ValueError(f"Artifact changed: {uri}")
         layout = layout_digest(dest, kind)
         if layout != handle.get("layout_sha256", layout):
             raise ValueError(f"Artifact layout changed: {uri}")
+        if links:
+            restore_links(dest, links)
         if not writable:
-            self.readonly[target] = (kind, expected, layout)
+            self.readonly[target] = (kind, expected, layout, links)
             self.bound[key] = target
         return target
 
     def check_readonly(self):
-        for name, (kind, expected, layout) in self.readonly.items():
+        for name, (kind, expected, layout, links) in self.readonly.items():
             path = local(self.work, name)
-            if layout_digest(path, kind) != layout or _content_identity(path, kind) != expected:
+            actual = {} if links else None
+            if (
+                layout_digest(path, kind, links=actual) != layout
+                or (actual or {}) != links
+                or linked_identity(_content_identity(path, kind, links=links), links) != expected
+            ):
                 raise ValueError(f"Read-only input changed: {name}")
 
     def bind_data(self, value):
@@ -130,8 +181,9 @@ class Workspace:
             if not local(source, part).exists():
                 raise ValueError(f"Missing required entry {part}")
         target = local(self.directory, f"saved/{side}/{slot['name']}/{source.name}")
-        copy(source, target, kind)
-        digest, size = _content_identity(target, kind)
+        links = {} if slot.get("links") == "internal" else None
+        copy(source, target, kind, links=links)
+        digest, size = linked_identity(_content_identity(target, kind), links)
         for item in members(target, kind):
             relative = item.relative_to(self.directory).as_posix()
             self.manifest[relative] = member_type(item)
@@ -143,6 +195,7 @@ class Workspace:
             "size": size,
             "sha256": digest,
             "layout_sha256": layout_digest(target, kind),
+            **({"links": links} if links else {}),
         }
 
 
@@ -167,6 +220,8 @@ def restore_saved(old, folder, archived, outputs, call):
         artifacts[name] = expected
         return dest
 
+    if "bindings.json" in files:
+        restore_file("bindings.json")
     manifest = strict_loads(restore_file("saved.json").read_text())
     for name, kind in sorted(manifest.items()):
         if not name.startswith("saved/"):

@@ -1313,6 +1313,38 @@ def workspace_release(tmp_path, projects, name="workspace-tiny"):
     return assets / 'builds.json'
 
 
+@pytest.mark.parametrize("fault", ["killed", "full disk"])
+def test_install_continues_after_a_stopped_extraction(home, projects, tmp_path, monkeypatch, capsys, fault):
+    """The same install command works again. Nobody has to delete a partial source tree."""
+    from jarvis_forge import downloads
+    index = workspace_release(tmp_path, projects)
+    build_catalog.update(home, index.as_uri())
+    directory = tmp_path / "tiny"
+    assert main(["--home", str(home.root), "build", "fetch", "workspace-tiny", str(directory), "--json"]) == 0
+    install = ["--home", str(home.root), "build", "install", str(directory), "--json"]
+
+    def full(*_):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(downloads.shutil, "copyfileobj", full if fault == "full disk" else lambda *_: os._exit(9))
+        if fault == "full disk":
+            assert main(install) == 1
+        else:
+            child = os.fork()
+            if not child:
+                try:
+                    main(install)
+                finally:
+                    os._exit(1)
+            assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 9
+    capsys.readouterr()
+    assert not (directory / "src/Tiny").exists()
+    assert main(install) == 0, capsys.readouterr().out
+    assert (directory / "install/include/value.h").is_file()
+    assert not list((directory / "src/.unpack").glob("*-extract-*"))
+
+
 def test_release_workspace_keeps_download_source_build_install_and_activation(home, projects, tmp_path, monkeypatch, capsys):
     index = workspace_release(tmp_path, projects, name="workspace-tiny-build")
     monkeypatch.chdir(tmp_path)

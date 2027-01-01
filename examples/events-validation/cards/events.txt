@@ -1,0 +1,7 @@
+HepMC::Version 3.02.05
+HepMC::Asciiv3-START_EVENT_LISTING
+W Weight
+E >>>SEED<<< 1 1
+W 1
+P 1 0 22 0 0 1 1 0 1
+HepMC::Asciiv3-END_EVENT_LISTING

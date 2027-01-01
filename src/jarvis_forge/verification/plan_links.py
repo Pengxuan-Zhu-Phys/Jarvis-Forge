@@ -41,6 +41,32 @@ def boundary_members(document):
     return members
 
 
+DEFAULT_TIMEOUT_SECONDS = 60.0
+
+
+def module_timeouts(draft, default=DEFAULT_TIMEOUT_SECONDS):
+    """Resolve leaf budgets once, before subtracting elapsed job time at dispatch."""
+    job = draft["execution"].get("timeout_seconds")
+    inherited = {}
+    limits = {b["path"]: b["timeout_seconds"] for b in draft["boundaries"] if "timeout_seconds" in b}
+    if limits:
+        members = boundary_members(draft)
+        # Inner declarations override outer defaults, independent of expansion order.
+        for name in sorted(limits, key=lambda path: _template(path).count("/")):
+            for path in members[name]:
+                inherited[path] = limits[name], "composite"
+    resolved = {}
+    for node in draft["nodes"]:
+        path = node["path"]
+        seconds, source = inherited.get(path, (default, "default") if job is None else (job, "execution"))
+        if "timeout_seconds" in node:
+            seconds, source = node["timeout_seconds"], "module"
+        if job is not None and seconds > job:
+            seconds, source = job, "execution"
+        resolved[path] = {"timeout_seconds": seconds, "timeout_source": source}
+    return resolved
+
+
 def _index(document, section, field, errors):
     result = {}
     for i, item in enumerate(document[section]):

@@ -1,0 +1,368 @@
+schema_version: 1
+kind: test-metadata
+project_id: jarvis-forge
+scope:
+  component: package-recovery
+  preconditions: Use isolated Forge homes. No package installation, network or real Spack store.
+definitions:
+- id: forge.packages.killed-replacement
+  title: Undo a killed package replacement
+  purpose: The next command restores the packages, native records and profile files that the change had replaced.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_killed_replacement_is_undone_by_the_next_command
+  scenario:
+    inputs:
+      environment: A disposable profile with a deterministic stand-in for Spack
+    action: End the process before the native record is detached, before and after the directory moves, during installation, during publication and before the commit. Then take the package lock, and install more packages.
+  criteria:
+  - id: contract
+    expected: Every file and native record equals the earlier state, unfinished packages are gone and the history entry is interrupted. Later installations succeed.
+    verification: automated
+  failure_meaning: A killed command loses installed packages or blocks every later installation.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Spack store and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.packages.killed-recovery
+  title: Repeat a killed recovery
+  purpose: Recovery can stop at any step and run again.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_killed_recovery_can_run_again
+  scenario:
+    inputs:
+      environment: A disposable profile with a deterministic stand-in for Spack
+    action: End the recovery after the packages moved back, before the database restore and before the cleanup. Then recover again.
+  criteria:
+  - id: contract
+    expected: The earlier state is complete and no backup remains.
+    verification: automated
+  failure_meaning: A second interruption deletes the restored package.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Spack store and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.packages.killed-cleanup
+  title: Keep a committed package after a killed cleanup
+  purpose: After the commit, an interruption only leaves files to delete.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_kill_after_the_commit_keeps_the_new_package
+  scenario:
+    inputs:
+      environment: A disposable profile with a deterministic stand-in for Spack
+    action: End the process while the old package is deleted, then take the package lock.
+  criteria:
+  - id: contract
+    expected: The new package stays and the rest of the backup is removed.
+    verification: automated
+  failure_meaning: A partly deleted old package replaces the new one.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Spack store and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.packages.killed-autoremove
+  title: Undo a killed removal of unused packages
+  purpose: Removal uses the same journal as replacement.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_killed_autoremove_puts_the_packages_back
+  scenario:
+    inputs:
+      environment: A disposable profile with a deterministic stand-in for Spack
+    action: End autoremove after the directory moved. Preview it, recover, then run it again.
+  criteria:
+  - id: contract
+    expected: The preview is refused, the recovery restores the package and the second removal succeeds.
+    verification: automated
+  failure_meaning: A killed removal leaves packages that neither Forge nor Spack knows.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Spack store and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.packages.interrupted-preview
+  title: Refuse a preview of incomplete packages
+  purpose: A preview does not change packages and does not plan from a half finished state.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_preview_changes_nothing_and_names_the_repair
+  scenario:
+    inputs:
+      environment: A disposable profile with a deterministic stand-in for Spack
+    action: End an installation, then preview another one.
+  criteria:
+  - id: contract
+    expected: The preview fails, changes nothing and names jforge env repair.
+    verification: automated
+  failure_meaning: A preview changes the profile or shows a wrong plan.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Spack store and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.packages.failed-recovery
+  title: Keep the evidence of a failed recovery
+  purpose: A recovery that cannot restore the native database stops and can be repeated.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_failed_recovery_keeps_the_journal_and_names_the_evidence
+  scenario:
+    inputs:
+      environment: A disposable profile with a deterministic stand-in for Spack
+    action: Hide the database checkpoint, try two installations, then return the checkpoint.
+  criteria:
+  - id: contract
+    expected: Both installations fail and name the checkpoint and the journal. The package files are back, and the recovery completes when the checkpoint returns.
+    verification: automated
+  failure_meaning: Forge installs into a store whose records are incomplete.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Spack store and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.packages.unusable-journal
+  title: Never delete files because of an unusable journal
+  purpose: Recovery accepts only journals that name packages of this profile.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_unusable_journals_never_delete_files
+  scenario:
+    inputs:
+      environment: A disposable profile with a deterministic stand-in for Spack
+    action: Write a journal that names another directory, and a journal of the older format.
+  criteria:
+  - id: contract
+    expected: The first stops the command and the second is ignored. No named directory is deleted.
+    verification: automated
+  failure_meaning: A damaged journal deletes user files.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Spack store and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.packages.app-change-after-recovery
+  title: Settle packages before an app change
+  purpose: An app change must not be overwritten by a later package recovery.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_app_changes_start_after_the_package_recovery
+  scenario:
+    inputs:
+      environment: A registered profile whose package change stopped while it was publishing
+    action: Take the app lock, change the profile record, then take both locks again.
+  criteria:
+  - id: contract
+    expected: The packages are restored before the change and the record keeps the change.
+    verification: automated
+  failure_meaning: The recovery removes an app that was installed after the interruption.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Spack store and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.packages.repair-after-interruption
+  title: Restore packages with env repair
+  purpose: The user can recover without installing or removing anything.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_env_repair_restores_the_packages
+  scenario:
+    inputs:
+      environment: A registered profile whose package change stopped while it was publishing
+    action: Run env repair with and without --dry-run.
+  criteria:
+  - id: contract
+    expected: The preview changes nothing. The command restores the package and says so on standard error.
+    verification: automated
+  failure_meaning: The hint of a refused preview does not work.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Spack store and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.packages.remove-interrupted-profile
+  title: Remove a profile with an interrupted change
+  purpose: Removal does not depend on a working recovery.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_profile_removal_does_not_need_the_recovery
+  scenario:
+    inputs:
+      environment: A registered profile whose package change stopped while it was publishing
+    action: Remove the profile.
+  criteria:
+  - id: contract
+    expected: The profile is gone and the native database was not touched.
+    verification: automated
+  failure_meaning: A damaged profile cannot be removed.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Spack store and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.packages.orphaned-engine
+  title: Wait for an engine that outlives Forge
+  purpose: Recovery must not run while the engine of a killed command still writes.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_engine_that_outlives_forge_keeps_the_package_lock
+  scenario:
+    inputs:
+      environment: A temporary profile and a real child process
+    action: Kill Forge with SIGKILL while its command runs, take the package lock, then let the command end.
+  criteria:
+  - id: contract
+    expected: The lock is refused with an explanation until the command ends and is available afterwards.
+    verification: automated
+  failure_meaning: Recovery deletes a directory that is still being written.
+  limitations:
+  - Tested with a local file system and a shell command. Shared file systems need a host check.
+  review:
+    status: draft
+- id: forge.packages.killed-rollback
+  title: Finish a killed rollback
+  purpose: A command that failed and is then killed while it puts packages back leaves nothing half restored.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_killed_rollback_is_finished_by_the_next_command
+  scenario:
+    inputs:
+      environment: A disposable profile with a deterministic stand-in for Spack
+    action: Fail an installation during the build or the publication and end the process during the rollback. Then take the package lock.
+  criteria:
+  - id: contract
+    expected: Every file and native record equals the earlier state and no backup remains.
+    verification: automated
+  failure_meaning: Profile files are lost because the journal holds no copy of them.
+  limitations:
+  - The process exits with the effect of SIGKILL. A real Spack store and loss of power are not covered.
+  review:
+    status: draft
+- id: forge.packages.full-disk
+  title: Undo a package change on a full disk
+  purpose: The command that fills the disk puts everything back itself.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_full_disk_is_undone_by_the_same_command
+  scenario:
+    inputs:
+      environment: A disposable profile with a deterministic stand-in for Spack
+    action: Fill the disk during the installation, during publication and at the commit. Then free it and change packages again.
+  criteria:
+  - id: contract
+    expected: Files, native records and ownership equal the earlier state, no backup remains, the error names the full disk, and the later change succeeds.
+    verification: automated
+  failure_meaning: A full disk leaves a profile with half of its packages replaced.
+  limitations:
+  - The full disk is simulated for the Forge process. A real Spack store and a real Homebrew installation are not covered.
+  review:
+    status: draft
+- id: forge.packages.full-disk-rollback
+  title: Finish a rollback that found no space
+  purpose: Another program can use the space that Forge kept.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_rollback_without_any_space_is_finished_by_the_next_command
+  scenario:
+    inputs:
+      environment: A disposable profile with a deterministic stand-in for Spack
+    action: Fill the disk and keep it full during the rollback. Then free it and take the package lock.
+  criteria:
+  - id: contract
+    expected: No profile file is empty, the only copy of each package stays, and the next command restores the earlier state.
+    verification: automated
+  failure_meaning: The rollback destroys the files that it should restore.
+  limitations:
+  - The full disk is simulated for the Forge process. A real Spack store and a real Homebrew installation are not covered.
+  review:
+    status: draft
+- id: forge.packages.full-disk-recovery
+  title: Recover a killed change with little space
+  purpose: The recovery uses the space that the killed command kept.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_recovery_of_a_killed_change_uses_the_kept_space
+  scenario:
+    inputs:
+      environment: A disposable profile with a deterministic stand-in for Spack
+    action: End the process during publication, fill the disk, then take the package lock.
+  criteria:
+  - id: contract
+    expected: The earlier state is complete and no backup remains.
+    verification: automated
+  failure_meaning: The user must free much space before Forge can restore the packages.
+  limitations:
+  - The full disk is simulated for the Forge process. A real Spack store and a real Homebrew installation are not covered.
+  review:
+    status: draft
+- id: forge.packages.rollback-space
+  title: Refuse a change without space for its rollback
+  purpose: Forge keeps the space before it changes the first package.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_a_change_starts_only_with_space_for_its_rollback
+  scenario:
+    inputs:
+      environment: A disposable profile with a deterministic stand-in for Spack
+    action: Let the reservation fail, then request a rebuild.
+  criteria:
+  - id: contract
+    expected: The error says that no package changed, the package engine is not called, and no backup remains.
+    verification: automated
+  failure_meaning: A change starts that Forge cannot undo.
+  limitations:
+  - The full disk is simulated for the Forge process. A real Spack store and a real Homebrew installation are not covered.
+  review:
+    status: draft
+- id: forge.packages.open-journal
+  title: Stop when a recovery cannot close its journal
+  purpose: An open journal would undo the changes of the current command later.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_recovery_that_cannot_close_its_journal_stops_the_command
+  scenario:
+    inputs:
+      environment: A disposable profile with a deterministic stand-in for Spack
+    action: End a change, let the last write of the recovery fail, then request a rebuild twice.
+  criteria:
+  - id: contract
+    expected: The first request fails with the earlier packages in place. The second one succeeds.
+    verification: automated
+  failure_meaning: A later command silently reverts a completed change.
+  limitations:
+  - The full disk is simulated for the Forge process. A real Spack store and a real Homebrew installation are not covered.
+  review:
+    status: draft
+- id: forge.packages.autoremove-history
+  title: Record a failed autoremove as failed
+  purpose: The history must not claim a removal that was undone.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_failed_autoremove_is_not_recorded_as_done
+  scenario:
+    inputs:
+      environment: A disposable profile with a deterministic stand-in for Spack
+    action: Fill the disk at the commit of autoremove, then free it and repeat.
+  criteria:
+  - id: contract
+    expected: The packages are back and the entry is failed. The repeated command removes them and its entry is passed.
+    verification: automated
+  failure_meaning: The history reports packages as removed that are still installed.
+  limitations:
+  - The full disk is simulated for the Forge process. A real Spack store and a real Homebrew installation are not covered.
+  review:
+    status: draft
+- id: forge.packages.full-disk-message
+  title: Report why a package command stopped
+  purpose: Records that cannot be written must not hide the cause.
+  binding:
+    adapter: pytest
+    selector: tests/test_package_recovery.py::test_full_disk_does_not_hide_why_a_command_stopped
+  scenario:
+    inputs:
+      environment: A shell command that exits with an error
+    action: Let the output log or the final command record fail to write.
+  criteria:
+  - id: contract
+    expected: The error names the lost output or the exit code. The stopped command does not count as a cache miss.
+    verification: automated
+  failure_meaning: The user sees only a write error, or Forge starts an unnecessary source build.
+  limitations:
+  - The full disk is simulated for the Forge process. A real Spack store and a real Homebrew installation are not covered.
+  review:
+    status: draft

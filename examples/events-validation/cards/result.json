@@ -1,0 +1,4 @@
+{"run": {"n_events": 2}, "analyses": {"Example": {"luminosity": 10, "signal_regions": {
+  "Loose": {"n_sig_scaled": 250, "n_sig_scaled_err": 15},
+  "Tight": {"n_sig_scaled": 100, "n_sig_scaled_err": 8}
+}}}}

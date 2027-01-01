@@ -7,6 +7,7 @@ from contextvars import ContextVar
 from io import StringIO
 from dataclasses import dataclass
 from difflib import get_close_matches
+import errno
 from functools import cached_property
 from importlib.resources import files
 import json
@@ -277,7 +278,7 @@ def history(ctx: typer.Context,
         from .verification import library
         rows = []
         for path in dict.fromkeys(p.resolve() for p in projects or [Path.cwd()]):
-            for row in library.history(path, record=record, plan=plan, case=case, item=item, step=step):
+            for row in library.history(path, record=record, plan=plan, case=case, item=item, step=step, home=ctx.obj.home):
                 rows.append({**row, "project": str(path)} if projects else row)
         emit(ctx, "history", runs=rows)
         return
@@ -516,6 +517,12 @@ def _reject_replaced(args):
     if pair[0] in {'apt','build'} and '--archived' in args:raise ForgeError('Old layouts are unsupported; use a fresh Forge home.')
 
 
+def entrypoint() -> int:
+    """Standalone console entry. Embedded hosts call main directly."""
+    from .process_groups import standalone
+    return standalone(main)
+
+
 def main(argv: Optional[list[str]] = None, prog: str = "jforge") -> int:
     """Public standalone/host entry point; no dependency on Jarvis-HEP."""
     args = list(sys.argv[1:] if argv is None else argv)
@@ -573,7 +580,8 @@ def main(argv: Optional[list[str]] = None, prog: str = "jforge") -> int:
     except ClickException as error:
         exc = _usage_error(error, prog)
     except OSError as error:
-        exc = ForgeError(str(error), code=1)
+        full = error.errno in {errno.ENOSPC, errno.EDQUOT}
+        exc = ForgeError(str(error), code=1, hint="Free some space, then repeat the command." if full else None)
     except Exception as error:
         if debug:
             traceback.print_exc()

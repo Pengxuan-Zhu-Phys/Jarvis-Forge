@@ -70,6 +70,15 @@ def _parse(text):
     return lower(tree.body)
 
 
+def uses_functions(text):
+    """Inspect the same parsed instructions used by evaluation, without importing Operas."""
+    def calls(instruction):
+        kind, _, args = instruction
+        return kind == "call" or any(calls(arg) for arg in args)
+
+    return calls(_parse(text))
+
+
 class NumericBindings:
     """Resolve only functions approved for this worker, using their full registry names."""
 
@@ -82,9 +91,11 @@ class NumericBindings:
         if name not in self.allowed:
             raise ValueError(f"Operas function is not enabled: {name}")
         if self._registry is None:
-            from jarvis_operas import get_global_operas_registry
+            from .calculator.providers import OPERAS
 
-            self._registry = get_global_operas_registry()
+            version = OPERAS.version()
+            factory = OPERAS.load(attribute="get_global_operas_registry", version=version)
+            self._registry = OPERAS.registry(factory, ("get", "call"), version=version)
         declaration = self._registry.get(name)
         if declaration.full_name != name or not declaration.supports_numpy:
             raise ValueError(f"Unsupported Operas function: {name}")

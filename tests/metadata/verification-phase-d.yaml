@@ -328,3 +328,41 @@ definitions:
   - Uses temporary local inputs and process fixtures. Real cluster and physics validation are separate.
   review:
     status: draft
+- id: forge.verification.playlist-report
+  title: Playlist report
+  purpose: Verify ordered child results and reject a changed child archive or an untrusted export path.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_playlist_report
+  scenario:
+    inputs:
+      project: Private verification fixture
+    action: Verify ordered child results and reject a changed child archive or an untrusted export path.
+  criteria:
+  - id: contract
+    expected: Verify ordered child results and reject a changed child archive or an untrusted export path.
+    verification: automated
+  failure_meaning: Inspect the archived input binding and report provenance.
+  limitations:
+  - External PDF rendering is checked separately.
+  review:
+    status: draft
+- id: forge.verification.report-metrics
+  title: Archived measurement selection
+  purpose: Resolve a metric against the target attempt and reject changed or escaping artifacts.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_playback.py::test_report_metrics
+  scenario:
+    inputs:
+      project: Private verification fixture
+    action: Resolve a metric against the target attempt and reject changed or escaping artifacts.
+  criteria:
+  - id: contract
+    expected: Resolve a metric against the target attempt and reject changed or escaping artifacts.
+    verification: automated
+  failure_meaning: Inspect the archived input binding and report provenance.
+  limitations:
+  - External PDF rendering is checked separately.
+  review:
+    status: draft

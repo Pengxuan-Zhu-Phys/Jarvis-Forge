@@ -1295,7 +1295,7 @@ def render(console, command, values, *, verbose=False):
         line(console, f"{values['id']} · {values['status']}", style="bold")
         field(console, "activation", values["activation"])
         return
-    if command.startswith("playlist "):
+    if command.startswith("playlist ") and "library" in values:  # A Slurm job belongs to a project.
         playlist(console, command, values)
         return
     if command == "test validate":

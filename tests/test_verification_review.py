@@ -1795,7 +1795,8 @@ def test_sdist_collects_verification_tests_away_from_the_worktree(tmp_path):
     root = tmp_path / "package"
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.egg-info", ".DS_Store", ".jforge")
     for folder in ("src", "tests", "examples/cbs-test-atlas", "examples/forge-validation",
-                   "examples/calculator-validation", "tools/validation", ".github/workflows"):
+                   "examples/calculator-validation", "examples/events-validation", "examples/cbs-validation",
+                   "tools/validation", ".github/workflows"):
         shutil.copytree(source / folder, root / folder, ignore=ignore)
     for name in ("pyproject.toml", "MANIFEST.in", "LICENSE", "README.md", "CHANGELOG.md",
                  "tools/build_validation_catalog.py"):
@@ -1831,6 +1832,15 @@ def test_sdist_collects_verification_tests_away_from_the_worktree(tmp_path):
             "examples/calculator-validation/bin/roundtrip.yaml",
             "examples/calculator-validation/recipes/roundtrip.yaml",
             "examples/calculator-validation/cards/sample.json",
+            "examples/cbs-validation/bin/atlas.yaml",
+            "examples/cbs-validation/cards/native/param_card.dat",
+            "examples/cbs-validation/cards/native/pythia8_card.dat",
+            "examples/cbs-validation/cards/native/run_card.dat",
+            "examples/cbs-validation/cards/pdfsets.index",
+            "examples/cbs-validation/cards/proc_card.dat",
+            "examples/cbs-validation/cards/launch.mg5",
+            "examples/events-validation/bin/example.yaml",
+            "examples/events-validation/cards/events.txt",
             "examples/forge-validation/bin/foreach.yaml"} <= names
     assert "tests/verification_examples.py" in names
     checks = sorted("tests/" + path.name for path in (source / "tests").glob("test_verification*.py"))
@@ -1875,6 +1885,8 @@ def test_sdist_collects_verification_tests_away_from_the_worktree(tmp_path):
             "jarvis_forge/verification/adapters/calculator.py",
             "jarvis_forge/verification/calculator/recipe.py",
             "jarvis_forge/verification/descriptors/calculator.yaml",
+            "jarvis_forge/verification/descriptors/events.yaml",
+            "jarvis_forge/verification/adapters/events.py",
             "jarvis_forge/verification/adapters/command_run.py",
             "jarvis_forge/verification/adapters/json_select.py",
             "jarvis_forge/verification/adapters/package_inspect.py",

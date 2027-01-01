@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 import fnmatch
 import json
 import math
@@ -1533,7 +1534,7 @@ def transact(
     if not configured(home):
         bootstrap(home, progress=progress)
     with (
-        locked(home),
+        locked(home, unfinished="refuse" if dry_run or action == "check" else "restore"),
         operation(
             home,
             "spack-" + action,
@@ -1941,10 +1942,12 @@ def transact(
             selection = _selection(home, final, requested) if select else None
             if progress:
                 progress("[4/4] Save environment")
+            transaction.publish()
             records = _publish(home, op, envdir, roots, final, owned)
             from .unified_profiles import refresh_activation,sync_definition
             refresh_activation(home)
             sync_definition(home)
+            transaction.commit()
             committed = True
             if batch is not None:
                 batch.previous = digest(root(home) / "spack.lock")
@@ -1967,17 +1970,22 @@ def transact(
         finally:
             if not committed and transaction is not None:
                 transaction.rollback()
-            if history_dir is not None:
-                for name in ('spack.yaml','spack.lock'):
-                    if (envdir/name).is_file():shutil.copy2(envdir/name,history_dir/name)
-                saved=read_json(history_dir/'result.json')
-                saved.update(manifest_sha256=digest(history_dir/'spack.yaml'),
-                             lock_sha256=digest(history_dir/'spack.lock') if (history_dir/'spack.lock').is_file() else None)
-                write_json(history_dir/'result.json',{**saved,**result,'status':'passed' if committed else 'planned' if dry_run or action=='check' else 'failed'})
-            calls = op / "spack-calls.jsonl"
-            result["spack_invocations"] = len(calls.read_text().splitlines()) if calls.is_file() else 0
-            if not committed and envdir.exists():
-                envdir.rename(op / "candidate-environment")
+            planned = dry_run or action == "check"
+            try:
+                if history_dir is not None:
+                    for name in ('spack.yaml','spack.lock'):
+                        if (envdir/name).is_file():shutil.copy2(envdir/name,history_dir/name)
+                    saved=read_json(history_dir/'result.json')
+                    saved.update(manifest_sha256=digest(history_dir/'spack.yaml'),
+                                 lock_sha256=digest(history_dir/'spack.lock') if (history_dir/'spack.lock').is_file() else None)
+                    write_json(history_dir/'result.json',{**saved,**result,'status':'passed' if committed else 'planned' if planned else 'failed'})
+                calls = op / "spack-calls.jsonl"
+                result["spack_invocations"] = len(calls.read_text().splitlines()) if calls.is_file() else 0
+                if not committed and envdir.exists():
+                    envdir.rename(op / "candidate-environment")
+            except OSError:
+                if committed or planned:
+                    raise  # Otherwise a full disk would hide the failure itself.
 
 
 def details(home, spec):
@@ -2284,6 +2292,8 @@ def autoremove(home, *, dry_run=False, progress=None, confirm=None):
         lifecycle.protect_apps(home,changes)
         return state,inventory,unused,kept,changes
     if dry_run:
+        if lifecycle.unfinished(home):
+            with locked(home,unfinished='refuse'):pass
         state,inventory,unused,kept,changes=inspect()
         return {'backend':'spack','dry_run':True,'changes':changes,'unused':unused,'kept':kept,'released_roots':released}
     with locked(home),operation(home,'autoremove',{}) as (op,result):
@@ -2296,17 +2306,23 @@ def autoremove(home, *, dry_run=False, progress=None, confirm=None):
         run(home,['python',str(Path(__file__).with_name('spack_bridge.py')),'inventory',str(op/'database-before.json')],op,'inventory',envdir=root(home))
         tx=lifecycle.Transaction(home,op,inventory,database,op/'database-before.json')
         committed=False
+        folder=None
         try:
             tx.move(unused)
             result.update(backend='spack',state_committed=True,removed=unused,kept=kept,changes=changes,activation=state.get('activation'),
                           released_roots=released,environment_roots=state.get('environment_roots',[]))
-            folder=lifecycle.history(home,'autoremove',root(home),{**result,'status':'passed'})
-            result.update(history=folder.name.split('-')[0],history_path=str(folder))
+            folder=lifecycle.history(home,'autoremove',root(home),{**result,'status':'installing'})
+            tx.commit()
             committed=True
             tx.finish()
+            write_json(folder/'result.json',{**read_json(folder/'result.json'),'status':'passed'})
             return result
         finally:
-            if not committed:tx.rollback()
+            if not committed:
+                tx.rollback()
+                if folder is not None:
+                    with suppress(OSError):
+                        write_json(folder/'result.json',{**read_json(folder/'result.json'),'status':'failed'})
 
 
 

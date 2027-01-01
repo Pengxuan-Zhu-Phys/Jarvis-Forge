@@ -1,0 +1,39 @@
+kind: calculator
+name: analyze
+revision: "1"
+tools: {program: {capability: command}}
+inputs:
+  card: {type: artifact, kind: file}
+  values: {type: object}
+  bindings: {type: array}
+  readout: {type: array}
+
+steps:
+  - id: analyze
+    data: "${inputs.values}"
+    input:
+      - name: config
+        source: "${inputs.card}"
+        path: run.yaml
+        type: YAML
+        save: true
+        actions:
+          - type: Replace
+            mode: typed
+            variables: "${inputs.bindings}"
+    command:
+      - {tool: program, cwd: ., argv: [--report, full, run.yaml]}
+    output:
+      - name: result
+        type: JSON
+        strict: true
+        path: CBS_result.json
+        save: true
+        variables: "${inputs.readout}"
+
+outputs:
+  config: "${steps.analyze.input.config.file}"
+  result: "${steps.analyze.output.result.file}"
+  count: "${steps.analyze.output.result.values.count}"
+  metrics: "${steps.analyze.output.result}"
+  diagnostics: "${steps.analyze.output.result.values}"

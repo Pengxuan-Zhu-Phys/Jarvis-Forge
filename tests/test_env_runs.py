@@ -1,7 +1,6 @@
 """Run the actual consumers against an isolated managed environment."""
 
 from pathlib import Path
-import subprocess
 import sys
 
 import pytest
@@ -108,12 +107,22 @@ def test_bench_run_verify_and_array_task_hold_only_during_execution(setting, mon
     (setting.path / "observed").unlink()
     directory = setting.home.run_path(result["run_id"])
 
-    def repeat(*args):
-        subprocess.run([sys.executable, "-c", code], check=True)
-        return "passed"
+    with pytest.raises(ForgeError, match="Slurm bench run"):
+        bench_exec.exec_task(directory, "run-1/compute/0")
 
-    monkeypatch.setattr(bench, "_run_repeat", repeat)
-    bench_exec.exec_task(directory, "run-1/compute/0")
+    site = setting.path / "cluster.yaml"
+    site.write_text(yaml.safe_dump({"kind": "slurm", "partition": "fixture", "machine_class": "test",
+                                    "data_root": str(setting.path / "scratch")}))
+    bench_exec.add_executor(setting.home, "cluster", site)
+    monkeypatch.setattr(bench_exec.slurm, "submit", lambda argv: "42")
+    batch = yaml.safe_load(path.read_text())
+    batch["steps"][0]["repeat"] = 2
+    path.write_text(yaml.safe_dump(batch))
+    pending = bench.run(setting.home, path, executor="cluster", detach=True)
+    assert not env_pins.active(setting.profile)
+    monkeypatch.setenv("SLURM_ARRAY_JOB_ID", "42")
+    monkeypatch.setenv("SLURM_ARRAY_TASK_ID", "0")
+    bench_exec.exec_task(setting.home.run_path(pending["run_id"]), "run-1/compute/0")
     checked(setting, "bench")
 
 

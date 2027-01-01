@@ -13,7 +13,7 @@ import itertools
 import json
 from pathlib import Path
 
-from .errors import Diagnostics, VerificationError
+from .errors import Diagnostic, Diagnostics, VerificationError
 from .model import Limits
 from .modules.compiler import _call_closure, _leaf_closure
 from .plan_links import pending_items, variant_key
@@ -184,12 +184,28 @@ def _assemble(parsed, plan_name, case_ids, limits: Limits, diagnostics: Diagnost
     if diagnostics:
         diagnostics.raise_if_any()
     _require_files(parsed, built, diagnostics)
+    _check_native(parsed, diagnostics)
     if diagnostics:
         diagnostics.raise_if_any()
     return _document(
         parsed, selected_name, chosen, variants, closures, built,
         partial=case_ids is not None, batch=batch,
     )
+
+
+def _check_native(parsed, diagnostics):
+    """A split pytest batch has exactly one owner per node id and no container case."""
+    targets = {case.target for case in parsed.cases.values() if "native" in case.raw}
+    seen = set()
+    for case in parsed.cases.values():
+        if case.target not in targets:
+            continue
+        leaf = parsed.graph.leaves.get(case.target)
+        name = case.raw.get("native")
+        if (not leaf or leaf.capability.name != "pytest.run" or not name
+                or (case.target, name) in seen or case.repeat != 1 or case.matrix):
+            diagnostics.add("select.invalid", "Use one distinct native id per pytest case.", case.location)
+        seen.add((case.target, name))
 
 
 def _variants(parsed, chosen: list[str], limits: Limits) -> list | None:
@@ -698,10 +714,8 @@ def _document(parsed, plan_name, chosen, variants, closures, built: _Built, *, p
         if leaf.call.specialization and "layout" in leaf.call.inputs:
             from .calculator.validation import preflight
             owner = parsed.graph.boundaries[leaf.boundary].call
-            for setting in ("timeout_seconds", "retries"):
-                value = getattr(owner, setting)
-                if value is not None:
-                    node.setdefault(setting, value)
+            if owner.retries is not None:
+                node.setdefault("retries", owner.retries)
             preflight(node, leaf.call.location)
         nodes.append(node)
     edges = _edges(parsed, built, token_path)
@@ -741,6 +755,19 @@ def _document(parsed, plan_name, chosen, variants, closures, built: _Built, *, p
     }
     if parsed.report is not None:
         body["report"] = {"status": "pending", **parsed.report}
+    for node in nodes:
+        names = [case["native"] for case in body["cases"]
+                 if case.get("native") and case["variants"][0]["target"] == node["path"]]
+        if names:
+            ports = {i["port"]: i for i in node["inputs"]}
+            if ports["tests"].get("value") != [] or "select" in ports:
+                raise VerificationError([Diagnostic("select.invalid",
+                    "Leave tests empty and omit select for a per-case pytest target.", None)])
+            ports["tests"]["value"] = names
+            node["inputs"].append({"port": "select", "origin": "literal", "value": True})
+            if "allow_skips" in ports:
+                allowed = ports["allow_skips"]["value"]
+                ports["allow_skips"]["value"] = {k: allowed[k] for k in names if k in allowed}
     features = _features(parsed, chosen)
     if features:
         body["features"] = features
@@ -1040,7 +1067,7 @@ def _cases(parsed, chosen, variants, built) -> list:
                 if expr.namespace == "port"
             ],
         }
-        for key in ("description", "tags", "feature", "criteria", "owner", "skip_allow"):
+        for key in ("description", "tags", "feature", "criteria", "owner", "skip_allow", "native"):
             if key in case.raw:
                 row[key] = case.raw[key]
         rows.append(row)
@@ -1052,6 +1079,11 @@ def _observation(name, expr, spec, shown: str) -> dict:
     for key in ("pointer", "uncertainty_pointer", "unit", "compare"):
         if key in spec:
             item[key] = spec[key]
+    # Only two bounds need a combination. A single bound keeps its original
+    # representation and therefore its reviewed scope digest.
+    rule = item.get("compare")
+    if isinstance(rule, dict) and "abs" in rule and "rel" in rule:
+        item["compare"] = {"combine": "any", **rule}
     return item
 
 

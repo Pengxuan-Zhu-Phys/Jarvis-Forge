@@ -1,19 +1,9 @@
 """Pure comparison of observed values. Callers resolve and validate both archives."""
 from __future__ import annotations
 
-from decimal import Decimal, localcontext
 import math
 
-
-def _numeric(value):
-    return type(value) is int or type(value) is float and math.isfinite(value)
-
-
-def _json_number(value):
-    number = float(value)
-    if math.isfinite(number) and (not value or number):
-        return number
-    return str(value)
+from .. import numeric
 
 
 def compare_value(old, new, *, reference=None, policy=None):
@@ -26,36 +16,27 @@ def compare_value(old, new, *, reference=None, policy=None):
     rule = policy if policy is not None else new.get("compare", "record")
     if isinstance(rule, dict) and "key" in rule:
         return _table(row, a, b, rule)
-    numeric = _numeric(a) and _numeric(b)
+    pair = numeric.finite(a) and numeric.finite(b)
     if any(type(x) is float and not math.isfinite(x) for x in (a, b)):
         return dict(row, verdict="incomparable", reason="Non-finite measurement.")
-    if numeric:
-        left, right = Decimal(str(a)), Decimal(str(b))
-        base = left.copy_abs()
-        # Keep the least significant digit when operands have different scales.
-        with localcontext() as ctx:
-            ctx.prec = max(34, max(left.adjusted(), right.adjusted()) -
-                           min(left.as_tuple().exponent, right.as_tuple().exponent) + 3)
-            change = abs(right - left)
-            row.update(absolute=_json_number(change), relative=_json_number(change / base) if base else None)
+    if pair:
+        try:
+            diff = numeric.compare(a, b, rule if isinstance(rule, dict) else {}, default="any")
+        except ValueError as exc:
+            return dict(row, verdict="incomparable", reason=str(exc))
+        row.update(absolute=diff["absolute"], relative=diff["relative"])
     if rule == "record":
-        changed = (type(a) != type(b) and not numeric) or a != b or old.get("uncertainty") != new.get("uncertainty")
+        changed = (type(a) != type(b) and not pair) or a != b or old.get("uncertainty") != new.get("uncertainty")
         return dict(row, changed=changed, review=changed, verdict="recorded")
     if isinstance(rule, dict) and "unit" in rule and rule["unit"] != new.get("unit"):
         return dict(row, verdict="incomparable", reason="The rule uses a different measurement unit.")
-    if not isinstance(rule, dict) or not numeric or not {"abs", "rel"}.intersection(rule):
+    if not isinstance(rule, dict) or not pair or not {"abs", "rel"}.intersection(rule):
         return dict(row, verdict="incomparable", reason="A tolerance needs a numeric pair and a bound.")
-    if any(not _numeric(v) or v < 0 for k, v in rule.items() if k in {"abs", "rel"}):
-        return dict(row, verdict="incomparable", reason="Invalid tolerance.")
     if rule.get("reference") and reference != rule["reference"]:
         return dict(row, verdict="no_reference", reason="The selected run does not identify the requested reference.")
-    relative = Decimal(str(rule.get("rel", 0)))
-    with localcontext() as ctx:
-        ctx.prec = max(34, len(relative.as_tuple().digits) + len(base.as_tuple().digits))
-        limit = max(Decimal(str(rule.get("abs", 0))), base * relative)
-    matched = change <= limit
+    matched = diff["passed"]
     return dict(row, verdict="passed" if matched else "failed", review=not matched,
-                limit=_json_number(limit), policy=rule)
+                limit=diff["limit"], combine=diff["combine"], policy=rule)
 
 
 def align(old, new, *, reference=None, policies=None, aliases=()):
@@ -63,9 +44,46 @@ def align(old, new, *, reference=None, policies=None, aliases=()):
     for name in sorted(old.keys() | new.keys() | (policies or {}).keys()):
         rule = new.get(name, {}).get("compare")
         alias = rule.get("reference") if isinstance(rule, dict) else None
+        # An experiment's expected value does not describe drift between two runs.
+        default = "record" if alias == "expected" or rule == "required" else None
         rows[name] = compare_value(old.get(name), new.get(name), reference=alias if alias in aliases else reference,
-                                   policy=(policies or {}).get(name))
+                                   policy=(policies or {}).get(name, default))
     return rows
+
+
+def required_assertion(name, observation):
+    """Require a status emitted by any producer. Unknown outcomes cannot pass."""
+    actual = observation.get("value")
+    if observation.get("missing"):
+        verdict = "missing"
+    elif isinstance(actual, str) and actual in ("passed", "failed", "missing", "incompatible", "reported"):
+        verdict = actual
+    else:
+        verdict = "incomparable"
+    return {"id": name, "op": "compare", "reference": "required", "expected": "passed",
+            "actual": actual, "verdict": verdict, "passed": verdict == "passed"}
+
+
+def expected_assertion(name, observation):
+    """Compare against a versioned literal from the frozen plan, including on partial runs."""
+    rule = observation["compare"]
+    goal = rule["value"]
+    actual = observation.get("value")
+    bounds = {k: rule[k] for k in ("abs", "rel", "combine") if k in rule}
+    old = {"value": goal, "unit": observation.get("unit")}
+    if type(goal) in (int, float):
+        diff = compare_value(old, observation, policy=bounds or {"abs": 0})
+    elif observation.get("missing"):
+        diff = {"verdict": "missing"}
+    elif type(actual) is not type(goal):
+        diff = {"verdict": "incomparable"}
+    else:
+        diff = {"verdict": "passed" if actual == goal else "failed"}
+    return {"id": name, "op": "compare", "actual": actual, "expected": goal,
+            "reference": "expected", "revision": rule["revision"],
+            "passed": diff["verdict"] == "passed",
+            **({"combine": diff["combine"]} if "combine" in rule and "combine" in diff else {}),
+            **{k: diff[k] for k in ("verdict", "absolute", "relative", "limit", "reason") if k in diff}}
 
 
 def policies(document):
@@ -93,11 +111,11 @@ def policies(document):
 
 
 def _validate_rule(rule, case, name):
-    if (not isinstance(rule, dict) or set(rule) - {"unit", "abs", "rel"}
-                    or not set(rule).intersection({"abs", "rel"}) or not isinstance(rule.get("unit"), str)
-                    or not rule["unit"]
-                    or any(not _numeric(v) or v < 0 for k, v in rule.items() if k != "unit")):
+    if (not isinstance(rule, dict) or set(rule) - {"unit", "abs", "rel", "combine"}
+            or not set(rule).intersection({"abs", "rel"}) or not isinstance(rule.get("unit"), str)
+            or not rule["unit"]):
         raise ValueError(f"Specify a unit and a finite, nonnegative bound for {case}/{name}.")
+    numeric.validate(rule)
 
 
 def _table(row, a, b, policy):

@@ -125,8 +125,8 @@ def lower(document):
         name = ident(row["id"])
         if name in modules:
             raise ValueError(f"Duplicate step {name}")
-        if not all(isinstance(row[k], list) for k in ("input", "command", "output")) or not row["command"]:
-            raise ValueError(f"{name} needs input, non-empty command and output lists")
+        if not all(isinstance(row[k], list) for k in ("input", "command", "output")):
+            raise ValueError(f"{name} needs input, command and output lists")
         if not all(isinstance(s, dict) for k in ("input", "output") for s in row[k]):
             raise ValueError(f"{name} needs file slot mappings")
         tools = {}

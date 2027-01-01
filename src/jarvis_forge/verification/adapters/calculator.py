@@ -1,11 +1,14 @@
 """Calculator leaves use the same request, attempt and outcome protocol as ordinary calls."""
 
 import asyncio
+import json
 from copy import deepcopy
 from pathlib import Path
 import time
 
-from ..calculator import artifacts, commands, recipe, validation
+from ... import numeric
+from ..calculator import artifacts, commands, reader, recipe, reference, validation
+from ..calculator.providers import ProviderError
 from ..identity import canonical, digest_text, file_digest
 from .protocol import request_document, result_document, write_json
 
@@ -14,7 +17,7 @@ class _Adapter:
     capability: str
 
     def implementation(self, node, bindings):
-        sources = [Path(__file__), *sorted(Path(recipe.__file__).parent.glob("*.py"))]
+        sources = [Path(__file__), Path(numeric.__file__), *sorted(Path(recipe.__file__).parent.glob("*.py"))]
         return {
             "id": f"forge.{self.capability}",
             "protocol": "jforge.module.request/1",
@@ -53,7 +56,11 @@ class Calculator(_Adapter):
         implementation["bridge"] = {k: file_digest(here / k) for k in ("portal_io.py", "formulas.py")}
         layout = next(i["value"] for i in node["inputs"] if i["port"] == "layout")
         step = next(i["value"] for i in node["inputs"] if i["port"] == "step")
-        implementation["providers"] = validation.providers(step)
+        try:
+            implementation["providers"] = validation.providers(step)
+        except ProviderError as exc:
+            implementation["problem"] = {"code": exc.code, "message": str(exc)}
+            return implementation
         if implementation["providers"] != layout["providers"]:
             implementation["problem"] = {"code": "module.contract", "message": "Calculator provider changed"}
         return implementation
@@ -78,6 +85,8 @@ class Calculator(_Adapter):
             step = call["inputs"]["step"]
             if validation.providers(step) != call["inputs"]["layout"]["providers"]:
                 raise ValueError("Calculator dependencies changed since planning")
+        except ProviderError as exc:
+            return {"code": exc.code, "message": str(exc)}
         except Exception as exc:
             return {"code": "module.contract", "message": str(exc)}
         return None
@@ -110,6 +119,8 @@ class Calculator(_Adapter):
             if p.is_file() and not p.is_symlink():
                 files[p.relative_to(directory).as_posix()] = file_digest(p)
         if response["status"] == "succeeded":
+            if attempt.workspace.bound and (directory / "bindings.json").is_file():
+                files["bindings.json"] = file_digest(directory / "bindings.json")
             files["saved.json"] = file_digest(directory / "saved.json")
             for name, kind in attempt.workspace.manifest.items():
                 if kind != "dir":
@@ -153,6 +164,10 @@ class Attempt:
                     target = target[part]
                 target[path[-1]] = args[key]
             data = workspace.bind_data(data)
+            if workspace.bound:
+                write_json(workspace.directory / "bindings.json", {
+                    path: json.loads(key)["sha256"] for key, path in workspace.bound.items()
+                })
             for slot in step["input"]:
                 commands.remaining(call, self.deadline)
                 self.phase = "input." + slot["name"]
@@ -171,6 +186,18 @@ class Attempt:
                 )
                 if slot.get("save") or ("kind" in slot and exported):
                     entry["file"] = workspace.freeze("input", slot)
+            references = {}
+            for slot in step["output"]:
+                if "against" in slot:
+                    self.phase = "reference." + slot["name"]
+                    commands.remaining(call, self.deadline)
+                    spec, original = reference.resolve(slot, step["input"])
+                    expected = await io.read(original)
+                    references[slot["name"]] = spec, expected
+                    self.trace.setdefault("references", {})[slot["name"]] = {
+                        "path": original["path"],
+                        "expected": expected,
+                    }
             for index, command in enumerate(step["command"], 1):
                 self.phase = f"command.{command.get('id', index)}"
                 commands.run_command(call, command, index, workspace, self.deadline)
@@ -181,7 +208,13 @@ class Attempt:
                 self.phase = "output." + slot["name"]
                 entry = result["output"][slot["name"]] = {}
                 if "type" in slot:
-                    entry["values"] = await io.read(slot)
+                    spec, expected = references.get(slot["name"], (slot, None))
+                    entry["values"] = await reader.read(io, spec, call, self.deadline)
+                    if expected is not None:
+                        self.trace["references"][slot["name"]]["actual"] = {
+                            key: entry["values"][key] for key in expected
+                        }
+                        reference.compare(slot, expected, entry["values"])
                 if "kind" in slot or slot.get("save"):
                     entry["file"] = workspace.freeze("output", slot)
             self.phase = "publish"

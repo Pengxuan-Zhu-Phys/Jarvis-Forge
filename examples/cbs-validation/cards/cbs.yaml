@@ -1,0 +1,15 @@
+analyses:
+  - ATLAS_EXOT_2019_04
+
+settings:
+  processes: ">>>PROCESSES<<<"
+  output: ./CBS_result.json
+  seed: 1337
+  nominal_weight_name: Weight
+  check_cutflow: true
+  check_histogram: true
+  jet_collection_taus: antikt_R04
+  jet_collections:
+    antikt_R04: {algorithm: antikt, R: 0.4, recombination_scheme: E_scheme, strategy: Best}
+    antikt_R10: {algorithm: antikt, R: 1.0, recombination_scheme: E_scheme, strategy: Best}
+    VRTrackJets: {algorithm: VariableR, rho: 30.0, Rmin: 0.02, Rmax: 0.4, pt_min: 5.0}

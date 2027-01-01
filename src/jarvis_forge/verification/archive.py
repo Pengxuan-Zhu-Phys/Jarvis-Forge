@@ -17,6 +17,9 @@ from .schemaio import audit_plan, validate_execution
 from .values import resolve_inputs
 
 
+COPIED = ("jforge-reuse:", "jforge-resume:")  # Origins of a step that another run executed.
+
+
 def _check(condition, reason):
     if not condition:
         raise ValueError(reason)
@@ -31,20 +34,20 @@ def archive_files(root, result):
     return {p: file_digest(_file(root, p)) for p in result["artifacts"] if p != "result.json"}
 
 
-def load_archive(root: Path, build_result):
+def load_archive(root: Path, build_result, *, children=None):
     if not (root / "completion.json").is_file():
         raise VerificationError([Diagnostic(
             "evidence.incomplete", "The run has no completion mark.", Location(str(root), 1, 1),
         )])
     try:
-        return _load(root, build_result)
+        return _load(root, build_result, children=children)
     except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError) as exc:
         raise VerificationError([Diagnostic(
             "evidence.invalid", f"Invalid run evidence: {exc}", Location(str(root), 1, 1),
         )]) from exc
 
 
-def _load(root, build_result, *, child=False, pending=None):
+def _load(root, build_result, *, child=False, pending=None, children=None):
     result = _json(root, "result.json")
     _check(digest_matches(result), "Invalid result digest.")
     playlist = result["schema"] == "jforge.playlist-result/1"
@@ -60,7 +63,7 @@ def _load(root, build_result, *, child=False, pending=None):
     _check(mark.get("files") == archive_files(root, result), "Run files changed after completion.")
     events = read_events(root, run)
     if playlist:
-        _check_playlist(root, result, events, build_result)
+        _check_playlist(root, result, events, build_result, children)
     else:
         plan = _json(root, "plan.json")
         check_plan(plan, result)
@@ -81,7 +84,7 @@ def read_events(root, run):
     return events
 
 
-def _check_playlist(root, result, events, build_result):
+def _check_playlist(root, result, events, build_result, verified=None):
     _check(result["artifacts"] == ["events.jsonl", "result.json"], "Invalid playlist files.")
     _check(playlist_summary(result["members"]) == result["summary"], "Invalid playlist summary.")
     started = []
@@ -99,6 +102,8 @@ def _check_playlist(root, result, events, build_result):
                and child["context"]["record"] == member["name"]
                and child["context"]["revision"] == member["revision"]
                and child["summary"]["status"] == member["status"], "Child run does not match its member.")
+        if verified is not None:
+            verified[relative] = child
         started.extend([(member["name"], "running"), (member["name"], member_event_status(member["status"]))])
     names = {m["name"] for m in result["members"] if "run_id" in m}
     actual = [(e["instance"], e["status"]) for e in events if e["instance"] in names]
@@ -124,6 +129,7 @@ def check_plan(plan, result):
         _check(all(bindings[tool["id"]][k] == tool[k] for k in ("id", "role", "kind", "name")),
                "Software identity changed.")
     projection = freeze(draft, {"bindings": bindings, "resources": plan["inputs"],
+                                "timeout_default_seconds": plan.get("timeout_default_seconds"),
                                 "environment": plan["environment"], "references": plan.get("references"),
                                 "reference_values": plan.get("reference_values")}, impl)
     _check(projection["digest"] == plan["digest"], "Execution plan disagrees with the draft.")
@@ -229,10 +235,12 @@ def _check_attempt(root, module, node, published, run, plan_digest, state, retry
            and state["returncode"] == 0 and not verify_response(response, expected)
            and response["status"] == "succeeded" and set(response["outputs"]) == set(node["outputs"]),
            "Success does not match the worker receipt.")
-    if response.get("origin", "").startswith("jforge-reuse:"):
+    if response.get("origin", "").startswith(COPIED):
         proof = _json(root, (directory / "reuse.json").as_posix())
+        # Continuing a run by name needs no declaration. Reuse across runs does.
         _check(proof.get("origin") == response["origin"] and proof.get("schema") == "jforge.reuse/1"
-               and node.get("reuse") is True, "Invalid reuse provenance.")
+               and (node.get("reuse") is True or response["origin"].startswith("jforge-resume:")),
+               "Invalid reuse provenance.")
         state["origin"] = response["origin"]
     state["outputs"] = response["outputs"]
     for port, value in response["outputs"].items():

@@ -331,6 +331,25 @@ definitions:
   - Local execution only. No remote service or installation is required.
   review:
     status: draft
+- id: forge.verification.frozen-timeouts
+  title: Freeze module time limits
+  purpose: Verify the same budget is used by planning, dispatch and archive checks.
+  binding:
+    adapter: pytest
+    selector: tests/test_verification_integrity.py::test_frozen_timeouts
+  scenario:
+    inputs:
+      suite: temporary records with leaf, composite and execution limits
+    action: Run each selection and check frozen budgets, a changed budget and a legacy plan.
+  criteria:
+  - id: contract
+    expected: Explicit limits override defaults within the job deadline. Edited budgets fail archive verification.
+    verification: automated
+  failure_meaning: Dispatch could interrupt valid work early or ignore a declared limit.
+  limitations:
+  - Scheduler wall time is independent of the record budget.
+  review:
+    status: draft
 - id: forge.verification.timeout-and-cancellation-reach-the-summary
   title: Propagate timeouts and cancellation
   purpose: Propagate timeouts and cancellation during local verification.

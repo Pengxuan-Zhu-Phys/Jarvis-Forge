@@ -1,11 +1,11 @@
 # The reviewed product commit, original gates and independent project are separate inputs.
 project: hep-validation
-revision: "1.1.1"
+revision: "1.2.0"
 commit: dea120eb47a101833a7912334039433d7a9257ec
 version: "2.1.6"
 plans:
-  acceptance: 02bb1679344045f4b46182d44a5c4c85debfe89d1d07c4f7da8748cc79afded2
-  release: 8b2bec54135748838a8e127e8350c5039f3b97925170242b8c6e92fdd5850e49
+  acceptance: 6d580ed0727d2cda19bdeabffbce3156f1535524dfc70de4396225fe517de069
+  release: a68b91882ddf0e19418a3ec9698ce8012bbe501d3a635407bf98596110262d6f
 identity: distribution.json
 package:
   distribution: Jarvis-HEP
@@ -51,7 +51,9 @@ pairs:
   tests/test_task_schema.py: [runtime.schema]
   tests/test_invocation.py: [runtime.scheduler]
   tests/test_subprocess_scheduler.py: [runtime.scheduler]
-  tests/test_samplers_catalog.py: [runtime.bridson, runtime.grid, runtime.random]
+  tests/test_samplers_catalog.py: [runtime.bridson, runtime.grid, runtime.random,
+    basic.grid, basic.grid-physics, basic.random, basic.random-physics,
+    basic.csv, basic.csv-physics, basic.bridson, basic.bridson-physics]
   tests/test_distributed_acceptance.py: [runtime.scaling]
   tests/test_distributed_resume.py: [runtime.resume]
   tests/test_cli_versions.py: [runtime.distribution]

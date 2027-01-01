@@ -1,0 +1,46 @@
+kind: calculator
+name: analyze
+revision: "1"
+tools: {copy: {capability: command}}
+inputs:
+  card: {type: artifact, kind: file}
+  result: {type: artifact, kind: file}
+  processes: {type: array}
+  readout: {type: array}
+steps:
+  - id: replay
+    data: {processes: "${inputs.processes}"}
+    input:
+      - name: config
+        source: "${inputs.card}"
+        type: YAML
+        path: run.yaml
+        save: true
+        actions:
+          - type: Replace
+            mode: typed
+            variables: [{name: processes, placeholder: ">>>PROCESSES<<<"}]
+      - {name: reference, kind: file, source: "${inputs.result}", path: fixture.json}
+    # Replay a synthetic result. This example never runs a physics program.
+    command:
+      - {tool: copy, cwd: ., argv: [run.yaml, config.yaml]}
+      - {tool: copy, cwd: ., argv: [fixture.json, result.json]}
+    output:
+      - name: effective
+        type: YAML
+        path: config.yaml
+        variables:
+          - {name: processes, entry: [settings, processes]}
+          - {name: weight, entry: [settings, nominal_weight_name]}
+      - name: result
+        type: JSON
+        strict: true
+        path: result.json
+        save: true
+        variables: "${inputs.readout}"
+outputs:
+  count: "${steps.replay.output.result.values.count}"
+  metrics: "${steps.replay.output.result}"
+  effective: "${steps.replay.output.effective.values}"
+  config: "${steps.replay.input.config.file}"
+  result: "${steps.replay.output.result.file}"

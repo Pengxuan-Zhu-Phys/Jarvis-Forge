@@ -190,8 +190,42 @@ def test_whole_slow_module_under_not_slow_selects_nothing(tmp_path, home):
     tests = {"test_slow.py": "import pytest\n\n@pytest.mark.slow\ndef test_long():\n    pass\n"}
     groups = [{"id": "fast", "match": ["tests/test_*.py"], "inputs": INPUTS, "markers": "not slow"}]
     _, path = project(tmp_path, tests, groups=groups)
-    step = steps(testing_run.run(home, path))["fast"]
-    assert step["status"] == "passed" and step["reason"] == "no tests selected" and step["pytest_exit_code"] == 5
+    original = path.read_text()
+    for allowed in (False, True, False):
+        config = yaml.safe_load(original)
+        if allowed:
+            config["groups"][0]["allow_empty"] = True
+        path.write_text(yaml.safe_dump(config, sort_keys=False))
+        assert testing.plan(path)["cards"][0]["steps"][0]["allow_empty"] is allowed
+        result = testing_run.run(home, path)
+        step = steps(result)["fast"]
+        assert step["status"] == ("passed" if allowed else "failed")
+        assert step["reason"] == "no tests selected" and step["pytest_exit_code"] == 5
+        assert step["allow_empty"] is allowed
+        assert (slot(home, path, "fast") is not None) is allowed
+        if allowed:
+            prior = result["runs"][0]["run_id"]
+            assert steps(testing_run.run(home, path))["fast"]["status"] == "reused"
+    assert steps(testing_run.run(home, path, rerun_failed=prior))["fast"]["status"] == "failed"
+    # A mistyped gate marker must not create accepted evidence for a clean tree.
+    config.update(profiles={"acceptance": ["fast"]}, default_profile="acceptance", coverage={"paths": ["tests/test_*.py"]})
+    config["groups"][0].update(markers="physic", skip_allow=[])
+    path.write_text(yaml.safe_dump(config, sort_keys=False))
+    commit(path.parents[1])
+    gate = testing_run.run(home, path, profile="acceptance")
+    assert gate["status"] == "failed" and gate["summary"]["accepted"] is False
+    assert steps(gate)["fast"]["reason"] == "no tests selected"
+    with pytest.raises(ForgeError, match="allow_empty"):
+        testing._group({**groups[0], "allow_empty": "false"})
+    for code in (0, 5):
+        assert testing_run.pytest_status(code, {"tests": 0}, [])[0] == "failed"
+        assert testing_run.pytest_status(code, {"tests": 0}, [], allow_empty=True)[0] == "passed"
+        for xml in ("<testsuites/>", "<testsuite/>", '<testsuite tests="1"/>', "<broken"):
+            junit = tmp_path / "junit.xml"
+            junit.write_text(xml)
+            counts, _, problems = testing_run.parse_junit(junit, tmp_path, tmp_path)
+            assert testing_run.pytest_status(code, counts, problems, allow_empty=True)[0] == "failed"
+    assert testing_run.pytest_status(5, {"tests": 1}, [], allow_empty=True)[0] == "failed"
 
 
 def test_unlisted_skip_fails_the_group_but_xfail_does_not(tmp_path, home):
@@ -349,6 +383,54 @@ def test_summarize_rejects_mixed_shard_sets(tmp_path, home):
     assert report["status"] == "failed" and "group unit misses shard(s) 2/2" in report["entries"][0]["reasons"]
     with pytest.raises(ForgeError, match="No test runs"):
         testing_run.summarize(home, "nothing-here")
+
+
+@pytest.mark.parametrize("features", [False, True])
+def test_shards_judge_zero_tests_as_one_group(tmp_path, home, features):
+    """Sharding cannot change the verdict. A sparse marker passes and a mistyped one still fails."""
+    names = [f"test_{letter}.py" for letter in "abcdef"]
+    count = 2
+    owners = {name: testing.bucket(f"tests/{name}", count) for name in names}
+    assert len(set(owners.values())) == count  # Every shard has files, so none is an empty batch.
+    tests = {name: "import pytest\n\n" + ("@pytest.mark.slow\n" if name == names[0] else "") + "def test_x():\n    pass\n"
+             for name in names}
+    groups = [{"id": "slow", "match": ["tests/test_*.py"], "inputs": INPUTS, "markers": "slow", "skip_allow": []}]
+    fields = {"features": [{"id": "slow-path", "title": "Slow path", "groups": ["slow"],
+                            "gates": ["acceptance"]}], "feature_gate": True} if features else {}
+    _, path = project(tmp_path, tests, groups=groups, profiles={"acceptance": ["slow"]},
+                      coverage={"paths": ["tests/test_*.py"]}, **fields)
+    original = path.read_text()
+
+    def accept(name):
+        found = []
+        for index in range(count):
+            step = steps(testing_run.run(home, path, profile="acceptance", batch=f"{index + 1}/{count}",
+                                         acceptance_id=name))
+            found.append(next(iter(step.values())))
+        return found, testing_run.summarize(home, name)
+
+    shards, report = accept("sparse")
+    assert [s["status"] for s in shards] == ["passed"] * count
+    assert sorted(s["counts"]["tests"] for s in shards) == [0, 1]
+    assert report["status"] == "passed" and report["accepted"] is True, report["entries"][0]["reasons"]
+    again, report = accept("again")
+    assert {s["status"] for s in again} == {"reused"} and report["accepted"] is True
+
+    config = yaml.safe_load(original)
+    config["groups"][0]["markers"] = "slwo"
+    path.write_text(yaml.safe_dump(config, sort_keys=False))
+    commit(path.parents[1])
+    shards, report = accept("typo")
+    assert [s["reason"] for s in shards] == ["no tests selected"] * count
+    assert report["status"] == "failed" and report["accepted"] is False
+    assert "group slow selected no tests" in report["entries"][0]["reasons"]
+    if features:
+        section, = report["features"]
+        assert section["status"] == "failed" and "group slow selected no tests" in section["reasons"]
+    config["groups"][0]["allow_empty"] = True
+    path.write_text(yaml.safe_dump(config, sort_keys=False))
+    commit(path.parents[1])
+    assert accept("declared")[1]["accepted"] is True
 
 
 # Status, history and report

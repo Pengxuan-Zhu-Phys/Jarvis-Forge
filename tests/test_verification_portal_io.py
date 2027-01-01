@@ -53,7 +53,8 @@ def test_slot_preflight(tmp_path):
             "not": {"required": ["source"]},
         }
 
-    bridge = PortalIO(tmp_path, registry=SimpleNamespace(schema_for=schema_for))
+    adapter = SimpleNamespace(write_input=lambda *_: None, read_output=lambda *_: None)
+    bridge = PortalIO(tmp_path, registry=SimpleNamespace(schema_for=schema_for, get=lambda *_: adapter))
     slot = dict(name="card", type="Demo", source="original", path="run/file")
     assert "source" not in bridge.check("input", slot)
     assert slot["source"] == "original"
@@ -153,3 +154,96 @@ def test_private_io(tmp_path, monkeypatch):
     for key in ("null", "missing"):
         with pytest.raises(ValueError, match=key):
             asyncio.run(bridge.read(dict(out, variables=[dict(name=key)])))
+
+
+def test_missing_integrations_are_lazy(tmp_path, monkeypatch):
+    """Artifact-only plans and built-in arithmetic do not resolve optional packages."""
+    from jarvis_forge.verification.calculator import providers, validation
+
+    def missing(name):
+        raise providers.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(providers.metadata, "version", missing)
+    step = {"input": [], "output": [{"name": "out", "kind": "file", "path": "out"}],
+            "command": [{"tool": "program", "cwd": "."}], "data": {}}
+    assert validation.validate(step, {"tools": ["program"]}, tmp_path) is None
+    assert validation.providers(step) == {}
+    assert NumericBindings()("x + 1", {"x": 1}) == 2
+    with pytest.raises(providers.ProviderError, match="Jarvis-Operas") as err:
+        NumericBindings({"math.add"})("math.add(x, 1)", {"x": 1})
+    assert err.value.code == "software.missing"
+    with pytest.raises(providers.ProviderError, match="Jarvis-HEP-Portal") as err:
+        PortalIO(tmp_path)
+    assert "Jarvis-Forge[calculator]" in str(err.value)
+
+
+def test_provider_api_floor_and_import_errors(monkeypatch):
+    """Check version precedence, incomplete installations and missing interfaces."""
+    from jarvis_forge.verification.calculator import providers
+
+    provider = providers.Provider("Example-Distribution", "example", "1.2")
+    for old in ("1.1.9", "1.2rc1", "invalid"):
+        monkeypatch.setattr(providers.metadata, "version", lambda name: old)
+        with pytest.raises(providers.ProviderError, match="requires version >= 1.2") as err:
+            provider.load()
+        assert err.value.code == "software.incompatible"
+    monkeypatch.setattr(providers.metadata, "version", lambda name: "1.2")
+    monkeypatch.setattr(providers, "import_module", lambda name: SimpleNamespace(factory=None))
+    with pytest.raises(providers.ProviderError, match="factory"):
+        provider.load(attribute="factory")
+
+    def broken(name):
+        raise ModuleNotFoundError("missing transitive package")
+
+    monkeypatch.setattr(providers, "import_module", broken)
+    with pytest.raises(providers.ProviderError, match="missing transitive package"):
+        provider.load()
+
+
+def test_effective_adapter_contract(tmp_path):
+    """The current direction, method, schema and action matter even at a matching version."""
+    from jarvis_forge.verification.calculator.providers import ProviderError
+
+    adapter = SimpleNamespace(write_input=lambda *_: None)
+    schema = {"type": "object", "properties": {
+        "actions": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                    "properties": {"type": {"const": "Paint"}, "count": {"type": "integer"}}}}}}
+    registry = SimpleNamespace(get=lambda *_: adapter, schema_for=lambda *_: schema)
+    io = PortalIO(tmp_path, registry=registry)
+    slot = {"name": "x", "type": "Custom", "path": "file"}
+    io.check("input", dict(slot, actions=[{"type": "Paint"}]))
+    with pytest.raises(ProviderError, match="read_output"):
+        io.check("output", slot)
+    for action in ({"type": "Paint", "mode": "fast"}, {"type": "Wash"}):
+        with pytest.raises(ProviderError, match="Custom.*" + action["type"]):
+            io.check("input", dict(slot, actions=[action]))
+    with pytest.raises(ValueError, match="count") as err:
+        io.check("input", dict(slot, actions=[{"type": "Paint", "count": "bad"}]))
+    assert not isinstance(err.value, ProviderError)
+    registry.schema_for = lambda *_: None
+    with pytest.raises(ProviderError, match="missing schema"):
+        io.check("input", slot)
+
+
+def test_preflight_dependency_diagnostic(tmp_path, monkeypatch):
+    """Report the step and slot before an external command can run."""
+    from jarvis_forge.verification.calculator import providers, validation
+    from jarvis_forge.verification.errors import Location, VerificationError
+
+    def missing(name):
+        raise providers.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(providers.metadata, "version", missing)
+    before = set(tmp_path.iterdir())
+    monkeypatch.chdir(tmp_path)
+    step = {"input": [{"type": "Custom", "name": "card", "path": "file"}], "output": [],
+            "command": [{"tool": "tool", "cwd": "."}], "data": {}}
+    node = {"path": "produce", "inputs": [
+        {"port": "step", "value": step}, {"port": "layout", "value": {"tools": ["tool"]}}]}
+    location = Location("recipes/custom.yaml", 4, 1)
+    with pytest.raises(VerificationError) as err:
+        validation.preflight(node, location)
+    diagnostic, = err.value.diagnostics
+    assert diagnostic.code == "software.missing" and diagnostic.location == location
+    assert "produce: input.card:" in diagnostic.message and "Jarvis-Forge[calculator]" in diagnostic.message
+    assert set(tmp_path.iterdir()) == before
