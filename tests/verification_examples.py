@@ -18,7 +18,7 @@ title: Integer addition
 default: daily
 subject: {id: runtime, kind: command, name: python3}
 environment:
-  python: {version: ">=3.11"}
+  python: {version: ">=3.10"}
 parameters: {left: 1, right: 2, expected: 3}
 modules:
   sum:

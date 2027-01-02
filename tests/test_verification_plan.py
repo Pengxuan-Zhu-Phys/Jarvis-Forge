@@ -88,7 +88,7 @@ def test_arithmetic_plans_select_the_addition_case(tmp_path):
         assert plan["tools"][0]["id"] == "runtime"
         assert plan["tools"][0]["status"] == "pending"
         assert plan["environment"]["status"] == "pending"
-        assert plan["environment"]["python"] == {"version": ">=3.11"}
+        assert plan["environment"]["python"] == {"version": ">=3.10"}
         assert plan["execution"] == {"require": "passed", "place": "local", "status": "pending"}
         assert plan["cases"][0]["observe"][0]["unit"] == "1"
         assert {item["kind"] for item in plan["pending"]} == {"implementation", "software", "environment"}

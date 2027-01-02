@@ -172,8 +172,10 @@ elif verb != "update":
     return cli, prefix, ForgeHome(home/'profiles/macos'), writes
 
 
-def test_profile_inventory_selection_and_reversible_shell(setup_brew):
+def test_profile_inventory_selection_and_reversible_shell(setup_brew, monkeypatch):
     cli, prefix, home, writes = setup_brew
+    monkeypatch.delenv("CMAKE_PREFIX_PATH", raising=False)
+    monkeypatch.delenv("PKG_CONFIG_PATH", raising=False)
     assert next(row for row in cli("profile","show")["instances"] if row["id"]=="macos")["backend"] == "homebrew"
     assert cli("env", "list")["profiles"][0]["id"] == "macos"
     assert cli("apt", "search", "eigen")["packages"][0]["name"] == "eigen"

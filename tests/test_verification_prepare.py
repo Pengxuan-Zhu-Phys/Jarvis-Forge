@@ -285,7 +285,7 @@ def test_pure_python_and_external_command_need_no_profile(tmp_path, monkeypatch)
         default: daily
         subject: {id: runtime, kind: command, name: python3}
         environment:
-          python: {version: ">=3.11"}
+          python: {version: ">=3.10"}
         modules:
           work:
             type: python.call
@@ -575,7 +575,7 @@ def test_cpu_abi_and_python_constraints_reject_a_profile(tmp_path, monkeypatch):
         subject: {id: runtime, kind: command, name: python3}
         environment:
           packages: [libdemo]
-          python: {version: ">=3.11"}
+          python: {version: ">=3.10"}
         modules:
           work:
             type: python.call
@@ -828,7 +828,7 @@ def test_missing_python_module_is_blocked_without_install(tmp_path):
         subject: {id: runtime, kind: command, name: python3}
         environment:
           python:
-            version: ">=3.11"
+            version: ">=3.10"
             modules: [zzz_not_installed]
         modules:
           work:

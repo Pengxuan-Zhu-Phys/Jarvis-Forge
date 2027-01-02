@@ -308,7 +308,7 @@ def test_declared_python_source_changes(client, tmp_path, monkeypatch):
     worker.write_text("from queue import Queue\ndef add(x, y): return x + y\n")
     monkeypatch.setenv("PYTHONPATH", str(folder))
     path = root / "bin/arithmetic.yaml"
-    config = path.read_text().replace('version: ">=3.11"', 'version: ">=3.11", modules: [external_worker]')
+    config = path.read_text().replace('version: ">=3.10"', 'version: ">=3.10", modules: [external_worker]')
     path.write_text(config.replace("operator.add", "external_worker.add"))
     args = (root, "--plan", "acceptance")
     client("run", *args)

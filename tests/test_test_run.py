@@ -800,7 +800,7 @@ def test_rerun_failed_passes_absolute_test_ids_in_installed_mode(tmp_path, home,
     root, path = installed_project(tmp_path, installed, tests=tests)
     first = testing_run.run(home, path)
     assert steps(first)["inst"]["counts"]["failed"] == 1
-    (root / "tests" / "helper.py").write_text("VALUE = 8\n")
+    (root / "tests" / "helper.py").write_text("VALUE = 8  # A new size invalidates the cached bytecode.\n")
     step = steps(testing_run.run(home, path, rerun_failed=first["runs"][0]["run_id"]))["inst"]
     assert step["status"] == "passed", step
     assert step["counts"]["tests"] == 1 and step["rerun"]["nodes"] == ["tests/test_inst.py::TestK::test_k"]

@@ -233,7 +233,7 @@ def receipt():
     if request is None:
         return None
     try:
-        from typer._click import get_current_context
+        from typer._click.globals import get_current_context
     except ImportError:
         from click import get_current_context
     ctx = get_current_context(silent=True)

@@ -92,6 +92,7 @@ esac
     args = ["bash", str(SCRIPT), "--python", version]
     scratch = tmp_path / "node-scratch"
     env["SLURM_TMPDIR"] = str(scratch)
+    env["RUSTUP_HOME"] = str(tmp_path / "rustup")  # pip asks rustc for its version.
     retained = []
     if separate:
         args += ["--pyenv-root", str(pyenv_root), "--stage", str(scratch)]

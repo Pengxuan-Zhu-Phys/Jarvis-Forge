@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+### Fixed
+
+- New validation projects from `jforge project create` accept Python 3.10. Their example record required Python 3.11, so it was blocked on a supported interpreter.
+- Runs started with `jforge --config FILE` keep their effective parameters and file digest with recent Typer versions.
+
 ## 1.2.15 — 2027-01-01
 ### Added
 
